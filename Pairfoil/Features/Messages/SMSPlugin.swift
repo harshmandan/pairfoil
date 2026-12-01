@@ -71,11 +71,10 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
               let identifier = packet.string(for: "filename"), !identifier.isEmpty else { return }
         // The phone names the attachment only by its identifier, not its
         // conversation, so every conversation of this phone is searched.
-        let fileURL = Self.attachmentURL(for: identifier)
+        let fileURL: URL
         do {
-            try? FileManager.default.createDirectory(at: Self.attachmentDirectory, withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: fileURL)
-            try FileManager.default.moveItem(at: payloadURL, to: fileURL)
+            fileURL = try Self.storeAttachment(payloadURL, as: identifier,
+                                               from: connection.peerDeviceInfo?.deviceName ?? "Device")
         } catch {
             PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error)")
             return
@@ -84,6 +83,17 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             self.conversations[deviceId] = Self.attaching(fileURL, to: identifier, in: self.conversations[deviceId] ?? [:])
             if self.attachmentsToOpen.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
         }
+    }
+
+    /// Moves a fetched attachment into place, marked as downloaded so
+    /// Gatekeeper checks it before it's opened, as with shared files.
+    nonisolated static func storeAttachment(_ payloadURL: URL, as identifier: String, from deviceName: String) throws -> URL {
+        let fileURL = attachmentURL(for: identifier)
+        try? FileManager.default.createDirectory(at: attachmentDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: fileURL)
+        try FileManager.default.moveItem(at: payloadURL, to: fileURL)
+        Quarantine.mark(fileURL, from: deviceName)
+        return fileURL
     }
 
     /// Points every attachment with this identifier, in any conversation,

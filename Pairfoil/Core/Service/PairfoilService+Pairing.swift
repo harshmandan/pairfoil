@@ -51,6 +51,7 @@ extension PairfoilService {
 
     func unpair(deviceId: String) {
         contactsPlugin.forget(deviceId: deviceId)
+        smsPlugin.forgetReadState(deviceId: deviceId)
         dismissPairingRequestNotification(deviceId: deviceId)
         connectionLock.withLock {
             activeDeviceIds.remove(deviceId)

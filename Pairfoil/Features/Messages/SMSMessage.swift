@@ -56,6 +56,11 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     }
     var phoneKey: PhoneKey? { phoneId.map { PhoneKey(id: $0, milliseconds: Int64(date.timeIntervalSince1970 * 1000)) } }
 
+    /// When it was sent or received, in the phone's milliseconds since 1970.
+    /// Rounded: the date is read back from those milliseconds and may land
+    /// a hair below them.
+    var milliseconds: Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
+
     /// Android's message box: 1 inbox, 2 sent, 4 outbox, 5 failed, 6
     /// queued. Everything but the inbox was written on the phone.
     var isOutgoing: Bool {

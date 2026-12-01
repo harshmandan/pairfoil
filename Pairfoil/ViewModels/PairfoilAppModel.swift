@@ -277,6 +277,9 @@ final class PairfoilAppModel {
             guard let conn = service.connection(for: deviceId) else { return }
             service.smsPlugin.requestEarlierMessages(threadId: threadId, connection: conn)
         }
+        vm.onMarkThreadRead = { threadId in
+            service.smsPlugin.markThreadRead(threadId: threadId, deviceId: deviceId)
+        }
         vm.onSetVolume = { val in service.setPhoneVolume(Int(val * 100), deviceId: deviceId) }
         vm.onMediaAction = { action in service.mediaAction(action, deviceId: deviceId) }
         vm.onChooseMediaPlayer = { player in
@@ -326,7 +329,9 @@ final class PairfoilAppModel {
                     .sorted { $0.date > $1.date }
                     .map(\.thread)
                 update(dev, \.smsThreads, threads)
-                update(dev, \.unreadMessageCount, threads.reduce(0) { $0 + $1.unreadCount })
+                // Read on this Mac counts as read, across reconnects and restarts.
+                update(dev, \.readWatermarks, service.smsPlugin.readState.watermarks(for: id))
+                update(dev, \.unreadMessageCount, dev.unreadCount(in: threads))
             }
             update(dev, \.contacts, service.contactsPlugin.books[id] ?? ContactBook())
             update(dev, \.commands, service.runCommandPlugin.commands)

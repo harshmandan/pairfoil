@@ -30,7 +30,28 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     /// when nothing changed.
     private(set) var revision = 0
 
-    init() {}
+    /// Which texts were read on this Mac. The phone can't be told.
+    let readState: SMSReadStateStore
+
+    init(readState: SMSReadStateStore = .shared) {
+        self.readState = readState
+    }
+
+    /// Marks every message loaded in a thread read on this Mac, so it stays
+    /// read across reconnects and restarts. Texts that arrive later are
+    /// unread again.
+    func markThreadRead(threadId: Int64, deviceId: String) {
+        guard let messages = conversations[deviceId]?[threadId]?.messages,
+              readState.markRead(deviceId: deviceId, threadId: threadId, messages: messages) else { return }
+        // Readers recount when the revision changes.
+        objectWillChange.send()
+        revision &+= 1
+    }
+
+    /// Forgets what was read on a device that's been unpaired.
+    func forgetReadState(deviceId: String) {
+        readState.removeDevice(deviceId)
+    }
 
     /// Asks on every connect: the phone sends new messages as they arrive
     /// only once it has been asked for messages since it connected, and the

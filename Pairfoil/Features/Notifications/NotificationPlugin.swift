@@ -527,6 +527,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             "deviceId": item.deviceId,
             "notifId": item.id,
             "appName": item.appName,
+            "title": item.title,
+            "text": item.text,
             "replyId": item.replyId ?? "",
             "code": item.code ?? ""
         ]
@@ -656,6 +658,26 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             return
         }
 
+        // A text: open its conversation in Messages, or the list when it
+        // can't be told which. Local, so it works once the phone has gone.
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           let route = Self.messagesRoute(for: userInfo, body: response.notification.request.content.body) {
+            Task { @MainActor in
+                let deviceId = route.deviceId ?? PairfoilAppModel.shared.primaryDevice?.id
+                let threadId = deviceId.flatMap { deviceId in
+                    let service = PairfoilService.shared
+                    return SMSNotificationMatcher.threadId(
+                        title: route.title, text: route.text,
+                        threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
+                        contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
+                    )
+                }
+                PairfoilAppModel.shared.openMessages(deviceId: deviceId, threadId: threadId)
+                completionHandler()
+            }
+            return
+        }
+
         guard let deviceId = userInfo["deviceId"] as? String,
               let connection = activeConnections[deviceId] else {
             // The phone has gone since the banner was shown. A typed reply
@@ -692,6 +714,23 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         }
 
         completionHandler()
+    }
+
+    /// Who a text-message notification is from and what it says, or nil
+    /// for any other notification. Both the phone's own notifications from
+    /// a text-message app and the telephony plugin's "Message from" banner.
+    nonisolated static func messagesRoute(for userInfo: [AnyHashable: Any], body: String)
+        -> (deviceId: String?, title: String, text: String)? {
+        let deviceId = (userInfo["deviceId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let text = userInfo["text"] as? String ?? body
+        if userInfo[TelephonyPlugin.smsMarker] as? Bool == true {
+            // The number finds the thread more surely than a contact's name.
+            let number = (userInfo["phoneNumber"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            return (deviceId, number.isEmpty ? userInfo["contactName"] as? String ?? "" : number, text)
+        }
+        guard SMSNotificationMatcher.isSMSApp(appName: userInfo["appName"] as? String ?? "",
+                                              notificationId: userInfo["notifId"] as? String ?? "") else { return nil }
+        return (deviceId, userInfo["title"] as? String ?? "", text)
     }
 
     private static func postReplyNotSent(appName: String) {

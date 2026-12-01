@@ -42,6 +42,9 @@ final class PairfoilAppModel {
     /// Set by the menu bar popover; the main window shows it and clears it.
     var sectionRequest: SectionRequest?
     var isRunning: Bool = false
+    /// Opens or brings forward the main window, from outside a view (a
+    /// notification click). Set by the app, which holds `openWindow`.
+    @ObservationIgnored var openMainWindowAction: (() -> Void)?
 
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var deviceCache: [String: DeviceViewModel] = [:]
@@ -390,6 +393,19 @@ final class PairfoilAppModel {
 
     func unpair(deviceId: String) {
         PairfoilService.shared.unpair(deviceId: deviceId)
+    }
+
+    /// Shows a device's Messages in the main window, on one conversation
+    /// when `threadId` is given, as when a text's notification is clicked.
+    func openMessages(deviceId: String?, threadId: Int64? = nil) {
+        if let deviceId, let device = connectedDevices.first(where: { $0.id == deviceId }) {
+            selectedDeviceId = deviceId
+            if let threadId { device.requestedThreadId = threadId }
+            sectionRequest = SectionRequest(deviceId: deviceId, section: .messages)
+        }
+        guard let openMainWindowAction else { return }
+        openMainWindowAction()
+        NSApp.activate()
     }
 
     func refreshDiscovery(thorough: Bool = true) {

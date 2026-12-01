@@ -98,6 +98,7 @@ struct MessagesPane: View {
             .onAppear {
                 // Catches up on anything missed while the phone was away.
                 device.refreshMessages()
+                showRequestedThread()
                 if selectedThreadId == nil { selectedThreadId = device.smsThreads.first?.id }
                 if startsComposing { startComposing() }
                 markSelectedThreadRead()
@@ -111,10 +112,12 @@ struct MessagesPane: View {
             }
             .onChange(of: device.smsThreads) {
                 selectPendingThread()
+                showRequestedThread()
                 // A text that arrives in the open conversation is read as it lands.
                 markSelectedThreadRead()
             }
             .onChange(of: controlActiveState) { markSelectedThreadRead() }
+            .onChange(of: device.requestedThreadId) { showRequestedThread() }
             .onChange(of: device.composeRequests) { startComposing() }
         }
     }
@@ -127,6 +130,15 @@ struct MessagesPane: View {
         guard controlActiveState == .key, !isComposing, let selectedThread,
               device.unreadCount(for: selectedThread) > 0 else { return }
         device.markThreadRead(selectedThread.id)
+    }
+
+    /// Selects the conversation asked for from outside, leaving a new
+    /// message. Waits while the phone hasn't sent it yet.
+    private func showRequestedThread() {
+        guard let id = device.requestedThreadId, device.smsThreads.contains(where: { $0.id == id }) else { return }
+        device.requestedThreadId = nil
+        isComposing = false
+        selectedThreadId = id
     }
 
     private func startComposing() {

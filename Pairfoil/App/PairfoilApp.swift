@@ -8,6 +8,7 @@ import SwiftUI
 @main
 struct PairfoilApp: App {
     @State private var appModel: PairfoilAppModel
+    @Environment(\.openWindow) private var openWindow
 
     init() {
         // AppKit adds Enter Full Screen to a View menu on its own, which
@@ -58,6 +59,14 @@ struct PairfoilApp: App {
         PhoneFilesController.shared.start()
     }
 
+    /// Lets a notification click open the main window: only a view or the
+    /// app can call `openWindow`.
+    private func installWindowOpener() {
+        guard appModel.openMainWindowAction == nil else { return }
+        let openWindow = openWindow
+        appModel.openMainWindowAction = { openWindow(id: "main") }
+    }
+
     /// Demo data opens the main window at `-PairfoilDemoSection <section>`
     /// (overview when not given).
     private static var demoSection: DeviceSection? {
@@ -70,6 +79,8 @@ struct PairfoilApp: App {
     }
 
     var body: some Scene {
+        let _ = installWindowOpener()
+
         MenuBarExtra {
             MenuBarView(appModel: appModel)
                 .pairfoilMotionPreference()

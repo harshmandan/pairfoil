@@ -62,6 +62,9 @@ final class DeviceViewModel: Identifiable, Hashable {
     var appGlyphs: [String: Data] = [:]
     /// Bumped by the toolbar's New Message button; the Messages pane starts a draft.
     var composeRequests = 0
+    /// A conversation to show, as when a text's notification is clicked;
+    /// the Messages pane selects it and clears it.
+    var requestedThreadId: Int64?
 
     /// True between asking a nearby device to pair and it answering.
     var isAwaitingPairing = false

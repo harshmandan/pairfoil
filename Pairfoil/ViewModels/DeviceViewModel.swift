@@ -287,6 +287,12 @@ final class DeviceViewModel: Identifiable, Hashable {
         thread.unreadCount(readUpTo: readWatermarks[thread.threadId])
     }
 
+    /// The newest conversations with unread texts, newest first.
+    func recentUnreadThreads(limit: Int) -> [SMSConversation] {
+        // Threads are kept newest first.
+        Array(smsThreads.lazy.filter { self.unreadCount(for: $0) > 0 }.prefix(max(0, limit)))
+    }
+
     /// Unread texts across these threads, counting what was read on this Mac.
     func unreadCount(in threads: [SMSConversation]) -> Int {
         threads.reduce(0) { $0 + unreadCount(for: $1) }

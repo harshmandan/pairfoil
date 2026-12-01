@@ -45,6 +45,9 @@ final class PairfoilAppModel {
     /// Opens or brings forward the main window, from outside a view (a
     /// notification click). Set by the app, which holds `openWindow`.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
+    /// Replies being written in the menu bar, by device and thread; kept
+    /// while the popover closes and opens again.
+    private var quickReplyDrafts: [String: String] = [:]
 
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var deviceCache: [String: DeviceViewModel] = [:]
@@ -406,6 +409,36 @@ final class PairfoilAppModel {
         guard let openMainWindowAction else { return }
         openMainWindowAction()
         NSApp.activate()
+    }
+
+    // MARK: - Quick reply
+
+    private static func draftKey(deviceId: String, threadId: Int64) -> String { "\(deviceId):\(threadId)" }
+
+    func quickReplyDraft(deviceId: String, threadId: Int64) -> String {
+        quickReplyDrafts[Self.draftKey(deviceId: deviceId, threadId: threadId)] ?? ""
+    }
+
+    func setQuickReplyDraft(_ text: String, deviceId: String, threadId: Int64) {
+        quickReplyDrafts[Self.draftKey(deviceId: deviceId, threadId: threadId)] = text.isEmpty ? nil : text
+    }
+
+    /// Sends the menu bar's reply to a conversation, from the SIM it uses,
+    /// and counts the conversation as read. False when there's nothing to
+    /// send or nowhere to send it.
+    @discardableResult
+    func sendQuickReply(deviceId: String, threadId: Int64) -> Bool {
+        let key = Self.draftKey(deviceId: deviceId, threadId: threadId)
+        let text = (quickReplyDrafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty,
+              let device = connectedDevices.first(where: { $0.id == deviceId }),
+              let thread = device.smsThreads.first(where: { $0.threadId == threadId }),
+              !thread.addresses.isEmpty else { return false }
+        device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
+                       subId: device.defaultSIM(for: thread))
+        device.markThreadRead(threadId)
+        quickReplyDrafts[key] = nil
+        return true
     }
 
     func refreshDiscovery(thorough: Bool = true) {

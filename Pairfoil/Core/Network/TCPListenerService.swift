@@ -55,7 +55,7 @@ final class TCPListenerService: @unchecked Sendable {
 
     private func bindAndListen(on port: UInt16) -> Bool {
         // IPv4 and IPv6, as KDE Connect desktop listens.
-        let fd = SocketAddress.listener(port: port, reusePort: true)
+        let fd = SocketAddress.listener(port: port)
         guard fd >= 0 else { return false }
 
         guard listen(fd, 10) == 0 else {

@@ -128,6 +128,7 @@ struct PairfoilTests {
             let uploader = PayloadUploader()
             uploader.start(
                 fileURL: url,
+                expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
                 onReady: { offer in continuation.resume(returning: offer.port) },
                 onProgress: { _ in },
                 onComplete: { _ in }
@@ -153,6 +154,7 @@ struct PairfoilTests {
         let received: Data = try await withCheckedThrowingContinuation { continuation in
             uploader.start(
                 fileURL: url,
+                expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
                 onReady: { offer in
                     // Both ends use this Mac's identity on localhost, so pinning to
                     // our own fingerprint exercises the verification path.
@@ -195,6 +197,7 @@ struct PairfoilTests {
         let result: Result<URL, Error> = await withCheckedContinuation { continuation in
             uploader.start(
                 fileURL: url,
+                expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
                 onReady: { offer in
                     PayloadDownloader.download(
                         host: "127.0.0.1",
@@ -211,6 +214,40 @@ struct PairfoilTests {
 
         guard case .failure(let error) = result else {
             Issue.record("download should have been refused")
+            return
+        }
+        guard case PayloadError.certificateMismatch = error else {
+            Issue.record("expected certificateMismatch, got \(error)")
+            return
+        }
+    }
+
+    /// With no pinned certificate there is nothing to match, so the payload is refused.
+    @Test func testPayloadDownloadWithoutPinIsRefused() async throws {
+        let url = try makeTemporaryPayload(bytes: 4096)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let uploader = PayloadUploader()
+        let result: Result<URL, Error> = await withCheckedContinuation { continuation in
+            uploader.start(
+                fileURL: url,
+                expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
+                onReady: { offer in
+                    PayloadDownloader.download(
+                        host: "127.0.0.1",
+                        port: offer.port,
+                        size: offer.size,
+                        expectedPeerFingerprint: nil
+                    ) { continuation.resume(returning: $0) }
+                },
+                onProgress: { _ in },
+                onComplete: { _ in }
+            )
+        }
+        uploader.cancel()
+
+        guard case .failure(let error) = result else {
+            Issue.record("download without a pinned certificate should have been refused")
             return
         }
         guard case PayloadError.certificateMismatch = error else {

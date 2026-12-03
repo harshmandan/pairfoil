@@ -30,6 +30,7 @@ struct PayloadEdgeCaseTests {
         let result: Result<Data, Error> = await withCheckedContinuation { continuation in
             uploader.start(
                 fileURL: file,
+                expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
                 onReady: { offer in
                     handleBox.handle = PayloadDownloader.download(
                         host: "127.0.0.1",

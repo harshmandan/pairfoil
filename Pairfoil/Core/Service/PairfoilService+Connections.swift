@@ -86,7 +86,6 @@ extension PairfoilService {
             }
 
             self.connectedDevices[id] = connection
-            AwayLock.shared.phoneConnected(id)
 
             // Only a verified, paired device gets its plugins started.
             self.activatePlugins(for: connection)
@@ -261,6 +260,8 @@ extension PairfoilService {
               let id = connection.peerDeviceInfo?.deviceId,
               connectedDevices[id] === connection,
               activatedConnections.insert(ObjectIdentifier(connection)).inserted else { return }
+        // Only a verified connection counts as the phone being here.
+        AwayLock.shared.phoneConnected(id)
         for plugin in plugins {
             plugin.onConnected(connection: connection)
         }

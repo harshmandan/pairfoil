@@ -109,6 +109,8 @@ final class DeviceConnection: @unchecked Sendable {
     private static let maxPacketBytes = 32 * 1024 * 1024
     private static let handshakeTimeout: TimeInterval = 10
     private static let writeTimeout: TimeInterval = 15
+    /// All a peer gets before it is verified as paired.
+    private static let preTrustPacketTypes: Set<String> = [PacketType.identity, PacketType.pair]
 
     let host: String
     let port: Int
@@ -702,6 +704,12 @@ final class DeviceConnection: @unchecked Sendable {
         guard let data = try? packet.serialize() else { return }
         connectionQueue.async { [weak self] in
             guard let self, let ctx = self.sslContext, !self.isClosed else { return }
+            // Anything can claim a paired device's ID. Until the peer proves
+            // it with the pinned certificate, it gets no files, links or text.
+            guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
+                PairfoilLog("[DeviceConnection] Not sending \(packet.type) to unverified peer \(self.host)")
+                return
+            }
 
             let status = SocketTLS.writeAll(ctx, fd: self.socketFD, data, deadline: Date().addingTimeInterval(Self.writeTimeout))
             if status != noErr {

@@ -299,12 +299,16 @@ final class DeviceConnection: @unchecked Sendable {
             }
         }
 
-        if let packet = try? NetworkPacket.unserialize(from: lineData) {
-            PairfoilLog("[DeviceConnection] Received incoming plaintext connection packet from \(packet.string(for: "deviceId") ?? "unknown")")
-            self.targetDeviceId = packet.string(for: "deviceId")
-        } else {
-            PairfoilLog("[DeviceConnection] Failed to parse incoming connection packet: \(String(data: lineData, encoding: .utf8) ?? "")")
+        // The device ID names files and folders, so a peer without a valid
+        // identity goes no further.
+        guard let packet = try? NetworkPacket.unserialize(from: lineData),
+              let info = DeviceInfo.from(packet: packet) else {
+            PairfoilLog("[DeviceConnection] Dropping \(host): invalid identity line")
+            disconnect()
+            return
         }
+        PairfoilLog("[DeviceConnection] Received incoming plaintext connection packet from \(info.deviceId)")
+        self.targetDeviceId = info.deviceId
 
         // Incoming connection starts SSL in CLIENT mode (KDE Connect v8 protocol inversion)
         self.startTLS(isServer: false)

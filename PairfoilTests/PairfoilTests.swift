@@ -241,6 +241,16 @@ struct PairfoilTests {
         #expect(target.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path)
     }
 
+    /// A phone's name becomes a folder under Mounts, so it must stay one component there.
+    @MainActor @Test func testPhoneMountNameStaysInsideMounts() {
+        #expect(PhoneMount.mountName("Pixel 8") == "Pixel 8")
+        #expect(PhoneMount.mountName("A/B") == "A-B")
+        #expect(PhoneMount.mountName("..") == "Phone")
+        #expect(PhoneMount.mountName("../../Documents") == "-..-Documents")
+        #expect(PhoneMount.mountName("  ") == "Phone")
+        #expect(PhoneMount.mountName(nil) == "Phone")
+    }
+
     /// Only the user's own, online phones get our identity: shared-in machines,
     /// desktops and offline devices are skipped, and IPv6 addresses ignored.
     @Test func testTailscalePeerFiltering() throws {

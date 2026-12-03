@@ -110,9 +110,6 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
             self.commands.append(command)
             self.saveCommands()
         }
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
-        }
         if let conn = connection {
             sendConfig(to: conn)
         }
@@ -122,9 +119,6 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         lock.withLock {
             self.commands.removeAll(where: { $0.id == id })
             self.saveCommands()
-        }
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
         }
         if let conn = connection {
             sendConfig(to: conn)
@@ -137,9 +131,6 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
                 self.commands[index] = command
                 self.saveCommands()
             }
-        }
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
         }
         if let conn = connection {
             sendConfig(to: conn)
@@ -184,7 +175,9 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
             type: Self.runCommandType,
             body: [
                 "commandList": AnyCodable(jsonString),
-                "canAddCommand": AnyCodable(true)
+                // The phone's Add Command button sends {"setup": true},
+                // which Pairfoil doesn't handle; commands are added on the Mac.
+                "canAddCommand": AnyCodable(false)
             ]
         )
         connection.send(packet: packet)

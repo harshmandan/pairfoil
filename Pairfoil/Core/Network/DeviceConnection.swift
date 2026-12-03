@@ -329,6 +329,8 @@ final class DeviceConnection: @unchecked Sendable {
 
         SSLSetIOFuncs(ctx, kdeSSLRead, kdeSSLWrite)
         SSLSetConnection(ctx, SSLConnectionRef(bitPattern: UInt(UInt32(bitPattern: socketFD))))
+        // KDE Connect for Android and desktop both speak TLS 1.2 or newer.
+        SSLSetProtocolVersionMin(ctx, .tlsProtocol12)
         SSLSetCertificate(ctx, [DeviceIdentity.shared.secIdentity] as CFArray)
         if isServer {
             SSLSetClientSideAuthenticate(ctx, .alwaysAuthenticate)

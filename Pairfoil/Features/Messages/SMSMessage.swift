@@ -62,6 +62,12 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         [2, 4, 5, 6].contains(type)
     }
 
+    /// Who sent an incoming message. The phone lists the sender first;
+    /// outgoing messages list only recipients.
+    var sender: String? {
+        isOutgoing ? nil : addresses.first
+    }
+
     init(
         id: UUID = UUID(),
         event: Int = 1,

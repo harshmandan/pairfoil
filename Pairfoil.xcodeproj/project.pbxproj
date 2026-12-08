@@ -64,6 +64,7 @@
 		380DA5BD306B8D3200598FE4 /* PairfoilUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PairfoilUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		38226D8E307CF7BE00449642 /* PairfoilShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PairfoilShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		38F25CBB307F5E5B00B2D78B /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
+		3800C0F1308A000000A0B001 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -152,6 +153,7 @@
 				380DA5C0306B8D3200598FE4 /* PairfoilUITests */,
 				38226D8F307CF7BE00449642 /* PairfoilShare */,
 				3800AD04308A000000A0B001 /* Vendor */,
+				3800C0F2308A000000A0B001 /* Config */,
 				38F25CBA307F5E5B00B2D78B /* Frameworks */,
 				380DA5A7306B8D3000598FE4 /* Products */,
 			);
@@ -174,6 +176,14 @@
 				38F25CBB307F5E5B00B2D78B /* UniformTypeIdentifiers.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		3800C0F2308A000000A0B001 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				3800C0F1308A000000A0B001 /* Debug.xcconfig */,
+			);
+			path = Config;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -494,10 +504,10 @@
 		};
 		380DA5C6306B8D3200598FE4 /* Debug configuration for PBXNativeTarget "Pairfoil" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3800C0F1308A000000A0B001 /* Debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
-				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -684,8 +694,8 @@
 		};
 		38226D9D307CF7BF00449642 /* Debug configuration for PBXNativeTarget "PairfoilShare" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3800C0F1308A000000A0B001 /* Debug.xcconfig */;
 			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;

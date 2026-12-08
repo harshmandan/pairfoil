@@ -84,23 +84,22 @@ final class ShareInbox {
         pasteboard.clearContents()
 
         let shared = read(entries)
-        let (files, links, texts, skippedFolders) = (shared.files, shared.links, shared.texts, shared.skippedFolders)
-        let total = files.count + links.count + texts.count
+        let total = shared.files.count + shared.links.count + shared.texts.count
         guard total > 0 else {
             PairfoilLog("[ShareInbox] Nothing sendable in \(entries.count) shared item(s)")
-            if skippedFolders > 0 {
+            if shared.skippedFolders > 0 {
                 notify(title: "Folders can't be sent", body: "Pairfoil sends files, not folders. Select the files inside instead.")
             }
             return
         }
         guard let device = targetDevice(chosen: shared.deviceId) else { return }
 
-        PairfoilLog("[ShareInbox] Sending \(files.count) file(s), \(links.count) link(s), \(texts.count) text(s) to \(device.name)")
-        if !files.isEmpty { device.sendFiles(files) }
-        for link in links { PairfoilService.shared.sendURL(link, to: device.id) }
-        for text in texts { PairfoilService.shared.sendText(text, to: device.id) }
+        PairfoilLog("[ShareInbox] Sending \(shared.files.count) file(s), \(shared.links.count) link(s), \(shared.texts.count) text(s) to \(device.name)")
+        if !shared.files.isEmpty { device.sendFiles(shared.files) }
+        for link in shared.links { PairfoilService.shared.sendURL(link, to: device.id) }
+        for text in shared.texts { PairfoilService.shared.sendText(text, to: device.id) }
 
-        notify(title: "Sending to \(device.name)", body: summary(files: files, links: links.count, texts: texts.count, skippedFolders: skippedFolders))
+        notify(title: "Sending to \(device.name)", body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count, skippedFolders: shared.skippedFolders))
     }
 
     /// What the share extension handed over, still fresh enough to send.

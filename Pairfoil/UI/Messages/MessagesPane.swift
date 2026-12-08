@@ -94,7 +94,7 @@ private extension MessagesState {
 
     func startComposing() {
         if selectedThreadId != Self.draftTag { threadBeforeComposing = selectedThreadId }
-        pendingRecipient = nil
+        pendingRecipients = nil
         isComposing = true
         choose(Self.draftTag)
     }
@@ -110,11 +110,11 @@ private extension MessagesState {
 
     /// Selects the conversation a new message started, once the phone reports it.
     func selectPendingThread(in device: DeviceViewModel) {
-        guard let pendingRecipient,
-              let thread = device.smsThreads.first(where: { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], pendingRecipient) })
+        guard let pendingRecipients,
+              let thread = device.smsThreads.first(where: { $0.isWith(pendingRecipients) })
         else { return }
         choose(thread.id)
-        self.pendingRecipient = nil
+        self.pendingRecipients = nil
     }
 }
 
@@ -136,8 +136,8 @@ private struct ConversationColumn: View {
     var body: some View {
         Group {
             if state.isComposing && state.selectedThreadId == MessagesState.draftTag {
-                NewConversationView(device: device, onSent: { number in
-                    state.pendingRecipient = number
+                NewConversationView(device: device, onSent: { numbers in
+                    state.pendingRecipients = numbers
                     state.selectPendingThread(in: device)
                 }, onCancel: { state.cancelComposing(in: device) })
             } else if let selectedThread {

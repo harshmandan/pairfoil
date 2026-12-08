@@ -28,7 +28,8 @@ final class MessagesState {
     /// The conversation to go back to when a new message is cancelled.
     var threadBeforeComposing: Int64?
     /// Who a new message went to, until its conversation shows up to select.
-    var pendingRecipient: String?
+    /// Several for a group.
+    var pendingRecipients: [String]?
 
     /// Opens a conversation someone chose: clicked, arrowed to, asked for
     /// from a notification, or started by a new message.

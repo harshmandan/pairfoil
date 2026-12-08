@@ -195,7 +195,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         let fileURL = Self.attachmentURL(for: attachment.uniqueIdentifier, in: attachmentDirectory(for: deviceId))
         if FileManager.default.fileExists(atPath: fileURL.path) {
             NSWorkspace.shared.open(fileURL)
-        } else if let connection {
+        } else if let connection, attachment.partId >= 0 {
+            // A negative part is one sent from here, which the phone can't
+            // be asked for until it reports the message itself.
             attachmentsToOpen[deviceId, default: []].insert(attachment.uniqueIdentifier)
             requestAttachment(partId: attachment.partId, uniqueIdentifier: attachment.uniqueIdentifier, connection: connection)
         }
@@ -257,11 +259,13 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Sends from SIM `subId` when given, else the one the conversation uses.
+    /// With `attachments`, or more than one address, the phone sends an MMS.
     /// `replacing` names a failed text this sends again: it leaves the thread
     /// as the new copy goes in, so the conversation shows one attempt.
     func sendSMS(text: String, to addresses: [String], threadId: Int64? = nil, subId: Int64? = nil,
-                 replacing failedId: String? = nil, connection: DeviceConnection) {
-        guard !text.isEmpty, !addresses.isEmpty else { return }
+                 attachments: [OutgoingAttachment] = [], replacing failedId: String? = nil,
+                 connection: DeviceConnection) {
+        guard !text.isEmpty || !attachments.isEmpty, !addresses.isEmpty else { return }
 
         // Reply from the SIM the conversation uses, as desktop KDE Connect
         // does. Without it the phone sends from its default SMS SIM, and a
@@ -276,24 +280,21 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         let conversationSubId = threadId.flatMap { conversations[deviceId]?[$0]?.messages.last(where: { $0.subId != nil })?.subId }
         let chosenSubId = (subId ?? conversationSubId).flatMap { activeSIMs.count > 1 && activeSIMs.contains($0) ? $0 : nil }
         let packet = NetworkPacket(type: PacketType.smsRequest,
-                                   body: Self.requestBody(text: text, addresses: addresses, subId: chosenSubId))
+                                   body: MMSAttachments.requestBody(text: text, addresses: addresses, subId: chosenSubId,
+                                                                    attachments: attachments))
         connection.send(packet: packet)
-        PairfoilLog("[SMSPlugin] Dispatched SMS to \(addresses.count) recipient(s), SIM \(chosenSubId.map(String.init) ?? "default")"
+        PairfoilLog("[SMSPlugin] Dispatched SMS to \(addresses.count) recipient(s) with \(attachments.count) attachment(s),"
+            + " SIM \(chosenSubId.map(String.init) ?? "default")"
             + " (asked for \((subId ?? conversationSubId).map(String.init) ?? "none"), phone has \(activeSIMs.sorted()))")
 
         // Optimistically add to local messages
         if let targetThreadId = threadId {
-            let optimisticMessage = SMSMessage(
-                body: text,
-                addresses: addresses,
-                date: Date(),
-                type: 2, // outgoing
-                threadId: targetThreadId,
-                read: true,
-                // Kept so that retrying this one goes from the same SIM.
-                subId: subId ?? conversationSubId,
-                assignedId: "local-\(UUID().uuidString)"
-            )
+            var optimisticMessage = SMSMessage.sending(text, to: addresses, threadId: targetThreadId,
+                                                       subId: subId ?? conversationSubId, attachments: attachments)
+            if !attachments.isEmpty, let assignedId = optimisticMessage.assignedId {
+                optimisticMessage.attachments = keepSent(attachments, as: optimisticMessage.attachments, deviceId: deviceId)
+                rememberFiles(attachments, for: assignedId)
+            }
             if var conv = conversations[deviceId]?[targetThreadId] {
                 if let failedId {
                     // The phone still holds the failed copy and reports it on
@@ -310,30 +311,19 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
-    /// The body of a `kdeconnect.sms.request`, as KDE Connect's Android app
-    /// reads it.
-    nonisolated static func requestBody(text: String, addresses: [String], subId: Int64?) -> [String: Any] {
-        var body: [String: Any] = [
-            "version": 2,
-            "addresses": addresses.map { ["address": $0] },
-            "messageBody": text
-        ]
-        if let subId { body["subID"] = subId }
-        return body
-    }
-
-    /// Sends a text that didn't go out again: the same words, to everyone in
-    /// its conversation, from the SIM it was meant to go from.
+    /// Sends a text that didn't go out again: the same words and files, to
+    /// everyone in its conversation, from the SIM it was meant to go from.
     func retry(messageId: String, threadId: Int64, connection: DeviceConnection) {
         let deviceId = connection.peerDeviceInfo?.deviceId ?? ""
         guard let thread = conversations[deviceId]?[threadId],
               let failed = thread.messages.first(where: { $0.id == messageId }),
-              Self.canRetry(failed) else { return }
+              canRetry(failed) else { return }
         // The conversation's addresses rather than the message's: in a group
         // the retry goes to everyone, as the reply it was.
         let addresses = thread.addresses.isEmpty ? failed.addresses : thread.addresses
+        let files = failed.assignedId.flatMap { sentFiles[$0] } ?? []
         sendSMS(text: failed.body, to: addresses, threadId: threadId, subId: failed.subId,
-                replacing: failed.id, connection: connection)
+                attachments: failed.attachments.isEmpty ? [] : files, replacing: failed.id, connection: connection)
     }
 
     /// Failed texts sent again, by device. The phone keeps the failed copy,
@@ -341,9 +331,44 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// For the session only: after a restart a failed copy shows again.
     private var retriedFailures: [String: Set<SMSMessage.PhoneKey>] = [:]
 
-    /// Whether a failed text can be sent again from here.
-    nonisolated static func canRetry(_ message: SMSMessage) -> Bool {
-        message.isFailed && !message.body.isEmpty
+    /// The files of recent MMS sent from here, by the sent copy's assigned
+    /// ID, which the phone's copy keeps: the phone hands back only previews,
+    /// so a failed MMS can be sent again only from these.
+    private var sentFiles: [String: [OutgoingAttachment]] = [:]
+    private var sentFilesOrder: [String] = []
+    /// Up to 1 MB each, so only the latest few are kept.
+    private static let sentFilesKept = 20
+
+    private func rememberFiles(_ attachments: [OutgoingAttachment], for assignedId: String) {
+        sentFiles[assignedId] = attachments
+        sentFilesOrder.append(assignedId)
+        while sentFilesOrder.count > Self.sentFilesKept { sentFiles[sentFilesOrder.removeFirst()] = nil }
+    }
+
+    /// Writes what was sent where fetched attachments are kept, so the copy
+    /// shown while sending opens like any other attachment.
+    private func keepSent(_ attachments: [OutgoingAttachment], as shown: [SMSAttachment],
+                          deviceId: String) -> [SMSAttachment] {
+        let directory = attachmentDirectory(for: deviceId)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return zip(attachments, shown).map { file, attachment in
+            var attachment = attachment
+            let url = Self.attachmentURL(for: attachment.uniqueIdentifier, in: directory)
+            if (try? file.data.write(to: url, options: .atomic)) != nil { attachment.localURL = url }
+            return attachment
+        }
+    }
+
+    /// Whether a failed text can be sent again from here: one with files
+    /// only while their originals are still held.
+    func canRetry(_ message: SMSMessage) -> Bool {
+        Self.canRetry(message, hasFiles: message.assignedId.map { sentFiles[$0] != nil } ?? false)
+    }
+
+    /// A failed text can be sent again when there's something to send: its
+    /// words, or its files when `hasFiles`.
+    nonisolated static func canRetry(_ message: SMSMessage, hasFiles: Bool = false) -> Bool {
+        message.isFailed && (message.attachments.isEmpty ? !message.body.isEmpty : hasFiles)
     }
 
     /// The thread after a retry: the failed copy gone and the new attempt at

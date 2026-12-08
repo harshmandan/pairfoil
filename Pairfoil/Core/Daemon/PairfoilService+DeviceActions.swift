@@ -23,8 +23,10 @@ protocol DeviceActions: AnyObject {
     func executeCommand(_ commandId: String, on deviceId: String)
     func saveCommand(_ command: RemoteCommand, on deviceId: String)
     func deleteCommand(_ commandId: String, on deviceId: String)
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String)
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String)
     func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String)
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool
     func refreshMessages(on deviceId: String)
     func openThread(_ threadId: Int64, on deviceId: String)
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String)
@@ -78,14 +80,20 @@ extension PairfoilService: DeviceActions {
         runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId))
     }
 
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String) {
         guard let conn = connection(for: deviceId) else { return }
-        smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, connection: conn)
+        smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, attachments: attachments,
+                          connection: conn)
     }
 
     func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {
         guard let conn = connection(for: deviceId) else { return }
         smsPlugin.retry(messageId: messageId, threadId: threadId, connection: conn)
+    }
+
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool {
+        smsPlugin.canRetry(message)
     }
 
     func refreshMessages(on deviceId: String) {

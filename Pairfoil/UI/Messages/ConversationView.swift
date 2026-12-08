@@ -54,9 +54,11 @@ struct ConversationView: View {
             .overlay(alignment: .bottom) {
                 // Nothing behind the message field, hovered or not: it floats,
                 // and only the header takes a band under the pointer.
-                MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { text, sim in
+                MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { message in
                     guard !thread.addresses.isEmpty else { return }
-                    device.sendSMS(to: thread.addresses, message: text, threadId: thread.threadId, subId: sim)
+                    // Every address in the thread, so a group reply reaches everyone.
+                    device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
+                                   subId: message.sim, attachments: message.attachments)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
@@ -223,100 +225,6 @@ struct MessageList: View {
     }
 }
 
-/// Half-typed messages, so switching conversation or section doesn't lose
-/// one. Kept for the session only, and not observed: only the composer that
-/// owns a draft reads it, when it appears.
-@MainActor
-enum MessageDrafts {
-    private static var texts: [String: String] = [:]
-
-    static func key(device: DeviceViewModel, thread: SMSConversation?) -> String {
-        key(deviceId: device.id, threadId: thread?.threadId)
-    }
-    /// A conversation's draft, or the new message's when `threadId` is nil.
-    static func key(deviceId: String, threadId: Int64?) -> String {
-        "\(deviceId):\(threadId.map(String.init) ?? "new")"
-    }
-    static func text(for key: String) -> String { texts[key] ?? "" }
-    static func set(_ text: String, for key: String) { texts[key] = text.isEmpty ? nil : text }
-    /// The text to show after a composer moves from one draft to another:
-    /// the new one's own, or else what was typed, which then moves with it.
-    static func switching(_ typed: String, from oldKey: String, to newKey: String) -> String {
-        let saved = text(for: newKey)
-        guard oldKey != newKey, saved.isEmpty, !typed.isEmpty else { return saved }
-        set(typed, for: newKey)
-        set("", for: oldKey)
-        return typed
-    }
-    /// Drops an unpaired device's half-typed messages.
-    static func forget(deviceId: String) { texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") } }
-}
-
-/// The message field with the SIM menu and send button, under a conversation
-/// or a new message.
-struct MessageComposer: View {
-    let device: DeviceViewModel
-    /// The conversation being replied to, which picks the SIM; nil when new.
-    let thread: SMSConversation?
-    var isEnabled = true
-    var isFocused: FocusState<Bool>.Binding
-    /// The text, and the SIM to send it from when the phone has several.
-    let send: (String, Int64?) -> Void
-
-    @State private var draft = ""
-    @State private var sim: Int64?
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Text Message", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...6)
-                .focused(isFocused)
-                .onSubmit(submit)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .glassCapsule()
-
-            // Centred on the send button, which stays level with the field's last line.
-            HStack(alignment: .center, spacing: 8) {
-                SIMPicker(device: device, selection: $sim)
-                Button("Send", systemImage: "arrow.up.circle.fill", action: submit)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.title)
-                    .foregroundStyle(.tint)
-                    .disabled(!isEnabled || draft.isBlank)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-            .padding(.bottom, 3.5)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .onChange(of: thread?.threadId, initial: true) { oldThreadId, _ in
-            sim = device.defaultSIM(for: thread)
-            // The conversation changes under a composer only in a new
-            // message, when a recipient you already text is picked or
-            // removed. What was typed goes along, unless the conversation
-            // has a half-typed message of its own.
-            draft = MessageDrafts.switching(draft, from: MessageDrafts.key(deviceId: device.id, threadId: oldThreadId),
-                                            to: draftKey)
-        }
-        .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
-        .onChange(of: device.sims) { if sim == nil { sim = device.defaultSIM(for: thread) } }
-    }
-
-    private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var draftKey: String { MessageDrafts.key(device: device, thread: thread) }
-
-    private func submit() {
-        let text = trimmedDraft
-        guard isEnabled, !text.isEmpty else { return }
-        send(text, device.sims.count > 1 ? sim : nil)
-        draft = ""
-        isFocused.wrappedValue = true
-    }
-}
-
 struct MessageBubble: View {
     let message: SMSMessage
     let device: DeviceViewModel
@@ -376,7 +284,7 @@ struct MessageBubble: View {
                     Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
                         .foregroundStyle(.red)
                         .accessibilityHidden(!message.body.isEmpty)
-                    if SMSPlugin.canRetry(message) {
+                    if device.canRetrySMS(message) {
                         // Sends the same words again, to the same people from
                         // the same SIM; the new attempt takes this one's place.
                         Button("Try Again") { device.retrySMS(message) }

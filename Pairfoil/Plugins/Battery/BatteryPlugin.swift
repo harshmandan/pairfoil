@@ -44,6 +44,31 @@ nonisolated struct LowBatteryAlerts: Sendable {
     mutating func forget(deviceId: String) { warned.remove(deviceId) }
 }
 
+/// Decides when a charging phone has reached the level the user asked to
+/// hear about. Only a crossing counts: a report below the level followed by
+/// one at or above it while plugged in. So plugging in at 90%, or the phone
+/// repeating its last report when it reconnects, says nothing, and once it
+/// has alerted it stays quiet until the charge is below the level again.
+/// Unplugging and replugging below the level re-arms it the same way.
+nonisolated struct ChargeAlerts: Sendable {
+    /// The last report from each phone since it connected.
+    private var previous: [String: DeviceBatteryInfo] = [:]
+
+    /// Whether this report crossed `level`, remembering it either way.
+    mutating func shouldAlert(deviceId: String, info: DeviceBatteryInfo, level: Int) -> Bool {
+        let last = previous.updateValue(info, forKey: deviceId)
+        guard info.isCharging, info.currentCharge >= level, let last else { return false }
+        return last.currentCharge < level
+    }
+
+    /// The phone left. What it reports when it's back starts afresh, so a
+    /// phone that comes back above the level isn't announced as if it had
+    /// just got there.
+    mutating func disconnected(deviceId: String) { previous.removeValue(forKey: deviceId) }
+
+    mutating func forget(deviceId: String) { previous.removeValue(forKey: deviceId) }
+}
+
 /// The phone's battery for the Mac, and this Mac's battery for the phone.
 final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     let supportedPacketTypes = [PacketType.battery]
@@ -53,12 +78,25 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     private var lastSent: MacBatteryStatus?
     private let defaults: UserDefaults
     private var lowAlerts = LowBatteryAlerts()
+    private var chargeAlerts = ChargeAlerts()
 
     /// Settings › General › "Warn when your phone's battery is low". On by
     /// default, as in desktop KDE Connect.
     static let lowBatteryAlertsKey = "pairfoil_low_battery_alerts"
+    /// Settings › General › "Alert me when my phone reaches … while charging".
+    /// Off by default; once on, every paired phone is watched.
+    static let chargeAlertKey = "pairfoil_charge_alert"
+    /// The level for that alert, 50–100 in steps of 5. 80 by default: the
+    /// level many people stop charging at to spare the battery.
+    static let chargeAlertLevelKey = "pairfoil_charge_alert_level"
+    nonisolated static let defaultChargeAlertLevel = 80
+    nonisolated static let chargeAlertLevels = 50...100
+    nonisolated static let chargeAlertStep = 5
+
     /// Shows the banner; tests replace it to see what would be shown.
     var postLowBattery: @MainActor (_ deviceId: String, _ deviceName: String, _ charge: Int) -> Void = BatteryPlugin.postLowBatteryBanner
+    /// Shows the charged banner; tests replace it too.
+    var postCharged: @MainActor (_ deviceId: String, _ deviceName: String, _ level: Int) -> Void = BatteryPlugin.postChargedBanner
 
     /// Tests pass their own `defaults` so they never touch the saved charges.
     init(defaults: UserDefaults = .standard) {
@@ -91,6 +129,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
             DispatchQueue.main.async {
                 if !PairfoilService.shared.isDeviceConnected(deviceId: id) {
                     self.deviceBatteries.removeValue(forKey: id)
+                    self.chargeAlerts.disconnected(deviceId: id)
                 }
             }
         }
@@ -99,6 +138,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     /// The device was unpaired: its last charge isn't kept.
     func forget(deviceId: String) {
         lowAlerts.forget(deviceId: deviceId)
+        chargeAlerts.forget(deviceId: deviceId)
         deviceBatteries.removeValue(forKey: deviceId)
         defaults.removeObject(forKey: Self.key(deviceId))
     }
@@ -119,19 +159,69 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
             isCharging: isCharging,
             thresholdBatteryEvent: threshold
         )
+        receive(info, deviceId: deviceId, deviceName: connection.peerDeviceInfo?.deviceName ?? "Phone")
+    }
 
-        defaults.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
+    /// A battery report, once parsed. Separate so tests can feed reports
+    /// without a connection.
+    func receive(_ info: DeviceBatteryInfo, deviceId: String, deviceName: String) {
+        let charge = info.currentCharge
+        defaults.set(["charge": charge, "charging": info.isCharging], forKey: Self.key(deviceId))
         if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
 
-        // Tracked with the setting off too, so turning it on doesn't warn
-        // about a battery that went low an hour ago.
-        if lowAlerts.shouldAlert(deviceId: deviceId, info: info), lowBatteryAlertsEnabled {
-            postLowBattery(deviceId, connection.peerDeviceInfo?.deviceName ?? "Phone", charge)
+        // Tracked with the setting off or Pairfoil paused too, so turning it
+        // on or resuming doesn't warn about a battery that went low an hour ago.
+        let isPaused = PauseState.isPaused(in: defaults)
+        if lowAlerts.shouldAlert(deviceId: deviceId, info: info), lowBatteryAlertsEnabled, !isPaused {
+            postLowBattery(deviceId, deviceName, charge)
+        }
+        // Also tracked with the setting off, for the same reason.
+        let level = chargeAlertLevel
+        if chargeAlerts.shouldAlert(deviceId: deviceId, info: info, level: level), chargeAlertEnabled, !isPaused {
+            postCharged(deviceId, deviceName, level)
         }
     }
 
     private var lowBatteryAlertsEnabled: Bool {
         defaults.object(forKey: Self.lowBatteryAlertsKey) as? Bool ?? true
+    }
+
+    private var chargeAlertEnabled: Bool { defaults.bool(forKey: Self.chargeAlertKey) }
+
+    /// The saved level, kept to the steps Settings offers in case the
+    /// defaults were edited by hand.
+    private var chargeAlertLevel: Int {
+        Self.clampedChargeLevel(defaults.object(forKey: Self.chargeAlertLevelKey) as? Int ?? Self.defaultChargeAlertLevel)
+    }
+
+    nonisolated static func clampedChargeLevel(_ level: Int) -> Int {
+        let stepped = (level + chargeAlertStep / 2) / chargeAlertStep * chargeAlertStep
+        return min(max(stepped, chargeAlertLevels.lowerBound), chargeAlertLevels.upperBound)
+    }
+
+    /// "Pixel 9 Pro is charged to 80%", or "fully charged" at 100%.
+    nonisolated static func chargedText(deviceName: String, level: Int) -> String {
+        level >= 100
+            ? String(localized: "\(deviceName) is fully charged")
+            : String(localized: "\(deviceName) is charged to \(level)%")
+    }
+
+    private static func postChargedBanner(deviceId: String, deviceName: String, level: Int) {
+        PairfoilLog("[Battery] \(deviceName) charged to \(level)%")
+        let content = UNMutableNotificationContent()
+        content.title = chargedText(deviceName: deviceName, level: level)
+        content.body = level >= 100
+            ? String(localized: "You can unplug it.")
+            : String(localized: "It's still charging.")
+        content.sound = .default
+        // Names its phone, so unpairing it can take the banner down.
+        content.userInfo = ["deviceId": deviceId]
+        // One per phone: a later charge replaces the last instead of piling up.
+        let request = UNNotificationRequest(identifier: "pairfoil-battery-charged-\(deviceId)", content: content, trigger: nil)
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
+            if let error { PairfoilLog("[Battery] Couldn't show the charged alert: \(error)") }
+        }
     }
 
     private static func postLowBatteryBanner(deviceId: String, deviceName: String, charge: Int) {

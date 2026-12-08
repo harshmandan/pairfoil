@@ -575,6 +575,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item) else { return }
         // A Focus filter can hold back the banner; the in-app list keeps it.
         guard FocusNotificationFilter.allowsBanner(for: item) else { return }
+        // Paused from the menu bar: the list keeps it, the banner waits.
+        guard quietly || !PauseState.isPaused() else { return }
         let content = UNMutableNotificationContent()
         content.title = item.title.isEmpty ? item.appName : "\(item.appName): \(item.title)"
         content.body = item.text

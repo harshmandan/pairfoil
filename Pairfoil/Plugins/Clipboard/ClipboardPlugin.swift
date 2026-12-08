@@ -108,6 +108,10 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
 
+        // Paused: this copy stays on the Mac, and isn't sent later either,
+        // since the change count has moved past it.
+        guard !PauseState.isPaused() else { return }
+
         // Password managers mark what they copy; it never leaves this Mac.
         // See nspasteboard.org.
         guard !Self.isPrivate(NSPasteboard.general.types ?? []) else { return }
@@ -141,7 +145,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         }
         // Like KDE's connected(): the phone gets this Mac's clipboard with
         // when it last changed, and keeps whichever is newer.
-        if Self.sendsCopies(to: connection),
+        if Self.sendsCopies(to: connection), !PauseState.isPaused(),
            let packet = Self.connectPacket(
                content: NSPasteboard.general.string(forType: .string),
                types: NSPasteboard.general.types ?? [],
@@ -183,6 +187,9 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         // always lands here. The one it sends on connect is automatic: it's
         // used only with automatic sync on, and only if it's newer.
         if packet.type == PacketType.clipboardConnect, !paired.isClipboardSyncEnabled { return }
+        // Paused stops automatic sync only. Send Clipboard on the phone is
+        // asked for, so it still lands, as a file sent from the phone does.
+        if packet.type == PacketType.clipboardConnect, PauseState.isPaused() { return }
         if packet.type == PacketType.clipboardConnect,
            Self.isStale(connectTimestamp: packet.int64(for: "timestamp", default: 0), localChange: lastLocalClipboardTimestamp) {
             PairfoilLog("[ClipboardPlugin] Ignoring the phone's clip from before this Mac's last change, or with no time")

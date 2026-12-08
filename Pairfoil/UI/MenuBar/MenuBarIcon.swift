@@ -5,7 +5,8 @@
 //  The menu bar icon: a phone. Empty when nothing is waiting; with the
 //  count on its screen when notifications or unread texts are. A template image, so
 //  macOS tints it for light, dark and highlighted menu bars. When the user
-//  asks for it, the phone's battery follows as a percentage.
+//  asks for it, the phone's battery follows as a percentage. While Pairfoil
+//  is paused, a pause sign takes the count's place.
 //
 
 import AppKit
@@ -34,11 +35,12 @@ enum MenuBarIcon {
     ///   - count: Notifications and unread texts waiting; above 9 shows "*".
     ///   - isConnected: No phone connected draws the outline faintly.
     ///   - battery: The phone's charge, to show beside it, or nil for none.
-    static func image(count: Int, isConnected: Bool, battery: Int? = nil) -> NSImage {
+    ///   - isPaused: Pairfoil is paused from the menu bar.
+    static func image(count: Int, isConnected: Bool, battery: Int? = nil, isPaused: Bool = false) -> NSImage {
         let text = battery.map { NSAttributedString(string: batteryText($0), attributes: [.font: batteryFont]) }
         let textWidth = text.map { ceil($0.size().width) + gap + trailing } ?? 0
         let image = NSImage(size: NSSize(width: size.width + textWidth, height: size.height), flipped: false) { _ in
-            draw(count: count, isConnected: isConnected)
+            draw(count: count, isConnected: isConnected, isPaused: isPaused)
             if let text {
                 // Centred on the phone, so the digits sit on the menu bar's own line.
                 text.draw(at: NSPoint(x: size.width + gap, y: (size.height - text.size().height) / 2))
@@ -46,7 +48,7 @@ enum MenuBarIcon {
             return true
         }
         image.isTemplate = true
-        var description = count > 0
+        var description = isPaused ? String(localized: "Pairfoil paused") : count > 0
             ? String(localized: "\(count) waiting on your phone")
             : (isConnected ? String(localized: "Phone connected") : String(localized: "No phone connected"))
         if let battery {
@@ -56,7 +58,7 @@ enum MenuBarIcon {
         return image
     }
 
-    private static func draw(count: Int, isConnected: Bool) {
+    private static func draw(count: Int, isConnected: Bool, isPaused: Bool) {
         let ink = NSColor.black.withAlphaComponent(isConnected ? 1 : 0.45)
         let body = NSRect(x: 1, y: 0.5, width: size.width - 2, height: size.height - 1)
 
@@ -71,6 +73,18 @@ enum MenuBarIcon {
         frame.windingRule = .evenOdd
         ink.setFill()
         frame.fill()
+
+        if isPaused {
+            // Two bars, the pause sign everyone knows, in place of the
+            // count: while paused, nothing waiting is announced anyway.
+            let bar = CGSize(width: 1.6, height: glass.height * 0.45)
+            for offset in [-1.6, 1.6] {
+                let rect = NSRect(x: glass.midX + offset - bar.width / 2, y: glass.midY - bar.height / 2,
+                                  width: bar.width, height: bar.height)
+                NSBezierPath(roundedRect: rect, xRadius: 0.4, yRadius: 0.4).fill()
+            }
+            return
+        }
 
         guard count > 0 else { return }
 

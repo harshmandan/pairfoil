@@ -88,6 +88,7 @@ struct MenuBarView: View {
                         UpdateController.shared.showWindow()
                     }
                 }
+                PopoverPause()
                 PopoverKeepAwake()
                 MenuRow(title: "Open Pairfoil", systemImage: "macwindow") { openMainWindow() }
                 MenuRow(title: "Settings…", systemImage: "gearshape", shortcut: ",") {
@@ -220,6 +221,35 @@ private struct PopoverKeepAwake: View {
                 keepAwake.turnOff()
             }
         }
+    }
+}
+
+/// Pausing Pairfoil for a while, or resuming it. A view of its own, so
+/// pausing redraws only these rows.
+private struct PopoverPause: View {
+    var pause = PairfoilPause.shared
+
+    var body: some View {
+        if let until = pause.until {
+            MenuRow(title: "Resume Pairfoil", systemImage: "play.circle",
+                    detail: "Paused until \(Self.endText(until))") {
+                pause.resume()
+            }
+        } else {
+            MenuRow(title: "Pause for 1 Hour", systemImage: "pause.circle") {
+                pause.pause(for: 3600)
+            }
+            MenuRow(title: "Pause Until Tomorrow", systemImage: "moon") {
+                pause.pauseUntilTomorrow()
+            }
+        }
+    }
+
+    /// "14:20", or "Tue 08:00" when the pause ends on another day.
+    static func endText(_ date: Date) -> String {
+        Calendar.autoupdatingCurrent.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }
 

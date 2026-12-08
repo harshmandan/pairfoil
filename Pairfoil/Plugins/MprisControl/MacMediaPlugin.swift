@@ -50,6 +50,19 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
         queue.async {
             guard self.connections[id] === connection else { return }
             self.connections[id] = nil
+            if self.connections.isEmpty { self.stopReaderWhenIdle() }
+        }
+    }
+
+    /// Pausing the Mac's media when the phone leaves (AwayMedia) needs to
+    /// know what's playing half a minute after the last phone dropped, so
+    /// with that on the reader stays a little longer. On the queue.
+    private func stopReaderWhenIdle() {
+        guard UserDefaults.standard.bool(forKey: AwayMedia.settingKey) else {
+            reader.stop()
+            return
+        }
+        queue.asyncAfter(deadline: .now() + AwayMedia.readerLinger) {
             if self.connections.isEmpty { self.reader.stop() }
         }
     }

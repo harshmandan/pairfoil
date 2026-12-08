@@ -5,7 +5,8 @@
 //  Optionally locks the Mac when the phone leaves: half a minute after a
 //  paired phone disconnects, if it hasn't come back. A phone switching
 //  networks reconnects well within that, and when the Mac itself lost its
-//  network the phone didn't go anywhere, so neither locks.
+//  network the phone didn't go anywhere, so neither locks. The same
+//  decision pauses the Mac's media, when AwayMedia's setting is on.
 //
 
 import CoreGraphics
@@ -32,15 +33,26 @@ final class AwayLock {
         pathMonitor.start(queue: .main)
     }
 
-    private var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.settingKey) }
+    private var locks: Bool { UserDefaults.standard.bool(forKey: Self.settingKey) }
+    /// Watching for the phone leaving is needed for either setting.
+    private var isEnabled: Bool { locks || AwayMedia.shared.isEnabled }
 
     func phoneConnected(_ deviceId: String) {
         pending.removeValue(forKey: deviceId)?.cancel()
+        AwayMedia.shared.phoneReturned(deviceId)
     }
 
     /// An unpaired phone leaving is no reason to lock the Mac.
     func forget(_ deviceId: String) {
         pending.removeValue(forKey: deviceId)?.cancel()
+        AwayMedia.shared.forget(deviceId)
+    }
+
+    /// Whether a phone that dropped really left: it isn't back, and the
+    /// Mac's own network didn't change around the time it dropped (then
+    /// every phone drops and none went anywhere).
+    nonisolated static func hasLeft(isBack: Bool, disconnectedAt: Date, networkChangedAt: Date) -> Bool {
+        !isBack && networkChangedAt < disconnectedAt.addingTimeInterval(-5)
     }
 
     func phoneDisconnected(_ deviceId: String, name: String) {
@@ -53,14 +65,27 @@ final class AwayLock {
             pending[deviceId] = nil
             // Only a verified connection means the phone is back: anything
             // could claim its ID.
-            guard isEnabled, PairfoilService.shared.connection(for: deviceId)?.pairState != .paired else { return }
-            // The Mac changed networks around then: every phone dropped, none left.
-            guard networkChangedAt < disconnectedAt.addingTimeInterval(-5) else {
-                PairfoilLog("[AwayLock] \(name) disconnected while this Mac changed networks; not locking")
+            let isBack = PairfoilService.shared.connection(for: deviceId)?.pairState == .paired
+            guard isEnabled, !isBack else { return }
+            guard Self.hasLeft(isBack: isBack, disconnectedAt: disconnectedAt, networkChangedAt: networkChangedAt) else {
+                PairfoilLog("[AwayLock] \(name) disconnected while this Mac changed networks; not treating it as gone")
                 return
             }
+            // Paused first, so nothing plays on behind the lock screen.
+            AwayMedia.shared.phoneLeft(deviceId, anotherPhoneHere: Self.anotherPhoneConnected(than: deviceId))
+            guard locks else { return }
             PairfoilLog("[AwayLock] \(name) left; locking this Mac")
             ScreenLock.lock()
+        }
+    }
+}
+
+extension AwayLock {
+    /// Another paired phone still connected means someone is still here.
+    private static func anotherPhoneConnected(than deviceId: String) -> Bool {
+        PairfoilService.shared.pluginConnections.contains {
+            guard let info = $0.peerDeviceInfo else { return false }
+            return info.deviceId != deviceId && info.deviceType == .phone
         }
     }
 }

@@ -39,6 +39,18 @@ nonisolated struct MacNowPlaying: Sendable, Equatable {
     }
 }
 
+/// Whether the Mac is playing something, as far as the reader knows.
+nonisolated enum NowPlayingStatus: Sendable, Equatable {
+    /// `app` is playing.
+    case playing(app: String)
+    /// Nothing is playing. `app` is the Now Playing app, paused, or nil
+    /// when there is none (or it's Pairfoil showing the phone's track).
+    case notPlaying(app: String?)
+    /// The reader isn't running, hasn't reported yet, or gave up. Callers
+    /// must not guess: a guess pressed ⏯ and started music.
+    case unknown
+}
+
 nonisolated final class NowPlayingReader: @unchecked Sendable {
     static let shared = NowPlayingReader()
 
@@ -55,6 +67,9 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     private var wanted = false
     private var failures = 0
     private(set) var current: MacNowPlaying?
+    /// Set once the running stream has reported, so a nil `current` means
+    /// "nothing playing" rather than "don't know yet".
+    private var hasReport = false
     /// The current track's artwork, read once per track.
     private var artwork: (url: String, data: Data)?
 
@@ -84,11 +99,31 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
             self.wanted = false
             self.process?.terminate()
             self.process = nil
+            self.hasReport = false
         }
     }
 
     func state() -> MacNowPlaying? {
         queue.sync { current }
+    }
+
+    func status() -> NowPlayingStatus {
+        queue.sync {
+            guard hasReport else { return .unknown }
+            guard let current else { return .notPlaying(app: nil) }
+            return current.isPlaying ? .playing(app: current.app) : .notPlaying(app: current.app)
+        }
+    }
+
+    /// Sends an explicit command through the adapter, which macOS lets reach
+    /// the Now Playing app where Pairfoil's own MediaRemote calls may not.
+    /// False when the adapter isn't in the bundle.
+    @discardableResult
+    func send(_ command: MediaRemote.Command) -> Bool {
+        guard let script, let framework else { return false }
+        let process = Self.perl([script.path, framework.path, "send", String(command.rawValue)])
+        DispatchQueue.global(qos: .userInitiated).async { try? process.run() }
+        return true
     }
 
     /// The artwork named `url`, if it's still the current track's.
@@ -134,6 +169,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
             self?.queue.async {
                 guard let self else { return }
                 self.process = nil
+                self.hasReport = false
                 guard self.wanted else { return }
                 // A stream that dies right away won't work on this macOS.
                 self.failures = Date().timeIntervalSince(started) < 10 ? self.failures + 1 : 0
@@ -175,6 +211,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
             buffer.removeSubrange(buffer.startIndex...newline)
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = object["payload"] as? [String: Any] else { continue }
+            hasReport = true
             publish(Self.parse(payload))
         }
     }

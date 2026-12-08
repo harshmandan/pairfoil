@@ -272,9 +272,6 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
             deviceId: deviceId,
             deviceName: deviceName,
             deviceType: .laptop,
-            protocolVersion: NetworkPacket.protocolVersion,
-            incomingCapabilities: DeviceInfo.defaultIncomingCapabilities,
-            outgoingCapabilities: DeviceInfo.defaultOutgoingCapabilities,
             tcpPort: tcpPort ?? advertisedTCPPort
         )
     }

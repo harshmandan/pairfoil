@@ -15,18 +15,7 @@ nonisolated enum DeviceType: String, Codable, Sendable {
 
     static func from(string: String) -> DeviceType {
         let lower = string.lowercased()
-        if lower == "phone" || lower == "smartphone" {
-            return .phone
-        } else if lower == "tablet" {
-            return .tablet
-        } else if lower == "laptop" {
-            return .laptop
-        } else if lower == "desktop" {
-            return .desktop
-        } else if lower == "tv" {
-            return .tv
-        }
-        return .unknown
+        return DeviceType(rawValue: lower) ?? (lower == "smartphone" ? .phone : .unknown)
     }
 
     var systemImageName: String {
@@ -45,29 +34,11 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
     var id: String { deviceId }
     let deviceId: String
     var deviceName: String
-    var deviceType: DeviceType
-    var protocolVersion: Int
-    var incomingCapabilities: Set<String>
-    var outgoingCapabilities: Set<String>
-    var tcpPort: Int?
-
-    init(
-        deviceId: String,
-        deviceName: String,
-        deviceType: DeviceType = .laptop,
-        protocolVersion: Int = NetworkPacket.protocolVersion,
-        incomingCapabilities: Set<String> = DeviceInfo.defaultIncomingCapabilities,
-        outgoingCapabilities: Set<String> = DeviceInfo.defaultOutgoingCapabilities,
-        tcpPort: Int? = 1716
-    ) {
-        self.deviceId = deviceId
-        self.deviceName = deviceName
-        self.deviceType = deviceType
-        self.protocolVersion = protocolVersion
-        self.incomingCapabilities = incomingCapabilities
-        self.outgoingCapabilities = outgoingCapabilities
-        self.tcpPort = tcpPort
-    }
+    var deviceType: DeviceType = .laptop
+    var protocolVersion = NetworkPacket.protocolVersion
+    var incomingCapabilities = DeviceInfo.defaultIncomingCapabilities
+    var outgoingCapabilities = DeviceInfo.defaultOutgoingCapabilities
+    var tcpPort: Int? = 1716
 
     /// Packet types we accept. A peer only sends a type that appears here.
     static let defaultIncomingCapabilities: Set<String> = [
@@ -78,19 +49,14 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.clipboard,
         PacketType.clipboardConnect,
         PacketType.battery,
-        // Media control: state reports from the peer's player.
         PacketType.mpris,
         // The phone's Multimedia control driving this Mac
         PacketType.mprisRequest,
-        // Peer volume reporting.
         PacketType.systemvolume,
         // The phone's volume panel controlling this Mac
         PacketType.systemvolumeRequest,
-        // Lock state reports.
         PacketType.lock,
-        // Cellular signal reports.
         PacketType.connectivityReport,
-        // Call and message events.
         PacketType.telephony,
         // File, text, and URL sharing
         PacketType.shareRequest,
@@ -98,7 +64,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         // Remote input and presenter
         PacketType.mousepadRequest,
         PacketType.presenter,
-        // SMS messages and attachments
         PacketType.smsMessages,
         PacketType.smsAttachmentFile,
         // Contacts, as vCards
@@ -106,7 +71,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.contactsResponseVcards,
         // Phone storage, for Finder
         PacketType.sftp,
-        // Remote commands
         PacketType.runcommandRequest,
         // The phone ringing this Mac
         PacketType.findmyphoneRequest,
@@ -122,17 +86,13 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.clipboard,
         PacketType.clipboardConnect,
         PacketType.battery,
-        // Media transport and state queries.
         PacketType.mprisRequest,
         // This Mac as a player in the phone's Multimedia control
         PacketType.mpris,
-        // Ring request.
         PacketType.findmyphoneRequest,
-        // Peer volume queries and changes.
         PacketType.systemvolumeRequest,
         // This Mac's volume, for the phone's volume panel
         PacketType.systemvolume,
-        // Lock and lock-state requests.
         PacketType.lockRequest,
         // File, text, and URL sharing
         PacketType.shareRequest,
@@ -145,53 +105,38 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.smsRequestConversations,
         PacketType.smsRequestConversation,
         PacketType.smsRequestAttachment,
-        // Contacts
         PacketType.contactsRequestAllUidsTimestamps,
         PacketType.contactsRequestVcardsByUid,
         // Silencing the ringer from an incoming-call notification
         PacketType.telephonyRequestMute,
-        // Remote commands
         PacketType.runcommand,
         PacketType.runcommandOutput
     ]
 
-    // Create UDP discovery packet
+    /// The keys every identity packet carries.
+    private var baseBody: [String: Any] {
+        ["deviceId": deviceId, "deviceName": deviceName, "deviceType": deviceType.rawValue, "protocolVersion": protocolVersion]
+    }
+
     func toUdpDiscoveryPacket() -> NetworkPacket {
-        var body: [String: Any] = [
-            "deviceId": deviceId,
-            "deviceName": deviceName,
-            "deviceType": deviceType.rawValue,
-            "protocolVersion": protocolVersion
-        ]
+        var body = baseBody
         if let port = tcpPort {
             body["tcpPort"] = port
         }
         return NetworkPacket(type: PacketType.identity, body: body)
     }
 
-    // Create TCP initial connection packet
     func toConnectionPacket(targetDeviceId: String, targetProtocolVersion: Int) -> NetworkPacket {
-        let body: [String: Any] = [
-            "deviceId": deviceId,
-            "deviceName": deviceName,
-            "deviceType": deviceType.rawValue,
-            "protocolVersion": protocolVersion,
-            "targetDeviceId": targetDeviceId,
-            "targetProtocolVersion": targetProtocolVersion
-        ]
+        var body = baseBody
+        body["targetDeviceId"] = targetDeviceId
+        body["targetProtocolVersion"] = targetProtocolVersion
         return NetworkPacket(type: PacketType.identity, body: body)
     }
 
-    // Create full encrypted identity packet
     func toFullIdentityPacket() -> NetworkPacket {
-        let body: [String: Any] = [
-            "deviceId": deviceId,
-            "deviceName": deviceName,
-            "deviceType": deviceType.rawValue,
-            "protocolVersion": protocolVersion,
-            "incomingCapabilities": Array(incomingCapabilities),
-            "outgoingCapabilities": Array(outgoingCapabilities)
-        ]
+        var body = baseBody
+        body["incomingCapabilities"] = Array(incomingCapabilities)
+        body["outgoingCapabilities"] = Array(outgoingCapabilities)
         return NetworkPacket(type: PacketType.identity, body: body)
     }
 
@@ -213,7 +158,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         return String(cleaned.prefix(32))
     }
 
-    // Parse from packet
     static func from(packet: NetworkPacket) -> DeviceInfo? {
         guard packet.type == PacketType.identity,
               let deviceId = packet.string(for: "deviceId"),

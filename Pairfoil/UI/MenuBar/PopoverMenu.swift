@@ -65,6 +65,9 @@ struct RoundIcon: View {
 struct PopoverSectionLabel: View {
     let title: String
     var detail: String?
+    /// A spinner at the trailing edge, as the Wi-Fi menu shows while it
+    /// scans.
+    var isBusy = false
 
     var body: some View {
         HStack {
@@ -72,6 +75,11 @@ struct PopoverSectionLabel: View {
             Spacer(minLength: 8)
             if let detail {
                 Text(detail).monospacedDigit()
+            }
+            if isBusy {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel(Text("Searching"))
             }
         }
         .font(PopoverMetrics.labelFont)

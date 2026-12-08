@@ -47,11 +47,9 @@ struct PopoverPairRequest: View {
 }
 
 /// No phone connected: the header says whether none is paired or the
-/// paired ones are away, then the ways to find one, as rows. The search
-/// row shows a spinner only while a search runs.
+/// paired ones are away. The nearby list under it is the way to find one.
 struct PopoverEmpty: View {
     let appModel: PairfoilAppModel
-    let connectByAddress: () -> Void
     /// Opens the window, on the phone that's away.
     let open: () -> Void
 
@@ -77,47 +75,23 @@ struct PopoverEmpty: View {
             .padding(.vertical, 2)
             .accessibilityElement(children: .combine)
         }
-        PopoverSeparator()
-        PopoverSearchRow(appModel: appModel, title: appModel.hasPairedPhone
-                         ? String(localized: "Look Again") : String(localized: "Look for Phones"))
-        MenuRow(title: String(localized: "Connect by Address…"), action: connectByAddress)
     }
 }
 
-/// "Look for Phones" as a menu row. While the search runs it says so with
-/// a small spinner and can't be chosen; when the search's time is up, it's
-/// a plain row again. Once a search finds nothing, the row says so.
-struct PopoverSearchRow: View {
-    let appModel: PairfoilAppModel
-    let title: String
-
-    var body: some View {
-        if appModel.isLooking {
-            MenuRow(title: String(localized: "Looking for Phones…"), focusID: "search") {} trailing: {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityHidden(true)
-            }
-            .disabled(true)
-        } else {
-            MenuRow(title: title,
-                    subtitle: appModel.availableDevices.isEmpty && !appModel.hasPairedPhone
-                        ? String(localized: "No phones found nearby") : nil,
-                    focusID: "search") {
-                appModel.lookForPhones()
-            }
-        }
-    }
-}
-
-/// Phones nearby that aren't paired, as rows with grey icons: choosing one
-/// asks it to pair. While it waits, the row says so and shows the code to
-/// compare; the wait ends by itself (DeviceViewModel.pairingTimeout).
+/// Phones nearby that aren't paired, as the Wi-Fi menu lists other
+/// networks: one label with a spinner at its end while searching, then a
+/// row per phone; choosing one asks it to pair. While it waits, the row
+/// says so and shows the code to compare; the wait ends by itself
+/// (DeviceViewModel.pairingTimeout). Opening the popover searches again.
 struct PopoverNearby: View {
     let appModel: PairfoilAppModel
 
     var body: some View {
-        PopoverSectionLabel(title: String(localized: "Nearby"))
+        PopoverSectionLabel(title: String(localized: "Nearby Phones"), isBusy: appModel.isLooking)
+        if appModel.availableDevices.isEmpty, !appModel.isLooking {
+            MenuRow(title: String(localized: "No Phones Found"), focusID: "nearby-none") {}
+                .disabled(true)
+        }
         ForEach(appModel.availableDevices) { device in
             MenuRow(title: device.name,
                     subtitle: subtitle(for: device),
@@ -137,8 +111,8 @@ struct PopoverNearby: View {
         }
     }
 
-    private func subtitle(for device: DeviceViewModel) -> String {
-        guard device.isAwaitingPairing else { return String(localized: "Click to pair") }
+    private func subtitle(for device: DeviceViewModel) -> String? {
+        guard device.isAwaitingPairing else { return nil }
         guard let key = device.pairingVerificationKey else {
             return String(localized: "Pairing… Accept on \(device.name)")
         }

@@ -78,18 +78,25 @@ struct MenuBarView: View {
                     .staggeredEntrance(1)
             } else {
                 PopoverEmpty(appModel: appModel) {
-                    appModel.isShowingConnectByIP = true
-                    openMainWindow()
-                } open: {
                     if let away = appModel.offlineDevices.first { open(.overview, on: away) } else { openMainWindow() }
                 }
                 .staggeredEntrance(1)
             }
 
-            if !appModel.availableDevices.isEmpty {
+            // With no phone connected the list always shows, so its
+            // spinner says a search is on; with one, only when there's a
+            // phone to pair.
+            let isEmpty = appModel.primaryDevice == nil && appModel.identityProblem == nil
+            if isEmpty || !appModel.availableDevices.isEmpty {
                 Group {
                     PopoverSeparator()
                     PopoverNearby(appModel: appModel)
+                    if isEmpty {
+                        MenuRow(title: String(localized: "Connect by Address…")) {
+                            appModel.isShowingConnectByIP = true
+                            openMainWindow()
+                        }
+                    }
                 }
                 .staggeredEntrance(3)
             }
@@ -181,11 +188,10 @@ struct MenuBarView: View {
         }
     }
 
-    /// With no phone connected, opening the popover starts the service
-    /// searching (it counts as the user looking), so the empty card shows
-    /// its spinner for that while, then offers to look again.
+    /// With no phone connected, opening the popover searches, as opening
+    /// the Wi-Fi menu scans: the nearby list's spinner shows meanwhile.
     private func showSearchIfEmpty() {
-        if appModel.primaryDevice == nil { appModel.showLooking() }
+        if appModel.primaryDevice == nil { appModel.lookForPhones() }
     }
 
     /// Moves the highlight to the next or previous menu row, from the top

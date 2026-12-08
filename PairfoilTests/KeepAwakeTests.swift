@@ -76,7 +76,7 @@ private final class FakePower: PowerAssertions {
         let listed = plugin.phoneCommands
         #expect(Set(listed.map(\.id)).count == listed.count)
         for builtIn in BuiltInCommand.allCases {
-            #expect(listed.filter { $0.id == builtIn.rawValue }.map(\.name) == [builtIn.name])
+            #expect(listed.filter { $0.id == builtIn.rawValue }.map(\.name) == (builtIn.isOnByDefault ? [builtIn.name] : []))
         }
         #expect(!listed.contains { $0.name == "Impostor" })
     }
@@ -133,12 +133,14 @@ private final class FakePower: PowerAssertions {
         #expect(text.hasSuffix("14:20 (from Pixel 9 Pro)"))
     }
 
-    @Test func theThreeBuiltInsAreReservedAndListedStatusFirst() {
-        #expect(BuiltInCommand.allCases == [.status, .keepAwake, .allowSleep])
-        #expect(BuiltInCommand.allCases.map(\.rawValue)
+    nonisolated private static let awakeCommands: [BuiltInCommand] = [.status, .keepAwake, .allowSleep]
+
+    @Test func theThreeAwakeBuiltInsAreReservedAndListedStatusFirst() {
+        #expect(Array(BuiltInCommand.allCases.prefix(3)) == Self.awakeCommands)
+        #expect(Self.awakeCommands.map(\.rawValue)
             == ["pairfoil:awake-status", "pairfoil:keep-awake", "pairfoil:allow-sleep"])
         // The phone sorts by name; in English the status comes first.
-        let names = BuiltInCommand.allCases.map(\.name)
+        let names = Self.awakeCommands.map(\.name)
         #expect(names == ["Is Mac awake?", "Keep Mac awake", "Let Mac sleep"])
         #expect(names.sorted { $0.lowercased() < $1.lowercased() } == names)
 
@@ -150,14 +152,14 @@ private final class FakePower: PowerAssertions {
         for builtIn in BuiltInCommand.allCases {
             plugin.addCommand(RemoteCommand(id: builtIn.rawValue, name: "Impostor", command: "touch /tmp/x"))
         }
-        #expect(plugin.phoneCommands.filter { BuiltInCommand.isReserved($0.id) }.map(\.name) == names)
+        #expect(Array(plugin.phoneCommands.filter { BuiltInCommand.isReserved($0.id) }.map(\.name).prefix(3)) == names)
         #expect(!plugin.phoneCommands.contains { $0.name == "Impostor" })
         plugin.startCommand(key: BuiltInCommand.status.rawValue, connection: nil)
         #expect(plugin.commandLogs[BuiltInCommand.status.rawValue] == ["Sleeping normally"])
     }
 
-    @Test(arguments: BuiltInCommand.allCases)
-    func eachBuiltInRepliesWithTheStateItLeaves(_ builtIn: BuiltInCommand) throws {
+    @Test(arguments: awakeCommands)
+    func eachAwakeBuiltInRepliesWithTheStateItLeaves(_ builtIn: BuiltInCommand) throws {
         let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let keepAwake = KeepAwake(power: power)
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: keepAwake)

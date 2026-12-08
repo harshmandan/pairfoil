@@ -226,6 +226,7 @@ private struct ThreadListColumn: View {
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
                         .background(.white.opacity(0.2), in: .circle)
+                        .accessibilityHidden(true)
                     Text("New Message")
                         .fontWeight(.semibold)
                         .foregroundStyle(.white)
@@ -246,6 +247,9 @@ private struct ThreadListColumn: View {
                     .contentShape(.rect)
                     .onTapGesture { state.choose(summary.id) }
                     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                    // Pressing the row chooses it without relying on the tap
+                    // gesture being turned into a press.
+                    .accessibilityAction { state.choose(summary.id) }
             }
         }
         .listStyle(.inset)
@@ -353,8 +357,6 @@ private struct ThreadRow: View, Equatable {
                         .frame(width: 8, height: 8)
                         .offset(x: -4)
                         .opacity(summary.isUnread ? 1 : 0)
-                        .accessibilityLabel("Unread")
-                        .accessibilityHidden(!summary.isUnread)
                 }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -377,5 +379,10 @@ private struct ThreadRow: View, Equatable {
         }
         .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
         .padding(.vertical, 6)
+        // One stop per conversation, not one for the dot, the name, the
+        // time and the text.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary.spokenLabel)
+        .accessibilityValue(MessageDate.short(summary.date))
     }
 }

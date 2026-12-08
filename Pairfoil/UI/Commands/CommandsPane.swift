@@ -80,6 +80,8 @@ struct CommandsPane: View {
 
             Button("Run") { device.executeCommand(id: command.id) }
                 .glassButton()
+                // Every row has one; the name says which runs.
+                .accessibilityLabel("Run \(command.name)")
             Menu {
                 Button("Edit…") { editing = command }
                 Button("Delete…", role: .destructive) { commandToDelete = command }

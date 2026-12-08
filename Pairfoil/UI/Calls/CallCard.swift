@@ -73,10 +73,13 @@ final class CallCard: CallCardShowing {
     func ringing(deviceId: String, caller: Caller) {
         closeTask?.cancel()
         if self.deviceId != deviceId { isDismissed = false }
+        var isNewRing = self.deviceId != deviceId
+        if case .ringing = phase {} else { isNewRing = true }
         self.deviceId = deviceId
         self.caller = caller
         phase = .ringing(silenced: false)
         update()
+        if isNewRing, !isDismissed { announce(caller) }
     }
 
     /// Answered, or an outgoing call under way.
@@ -131,6 +134,18 @@ final class CallCard: CallCardShowing {
         phase = nil
         isDismissed = false
         hidePanel()
+    }
+
+    /// The card is a panel that never takes focus, so VoiceOver wouldn't
+    /// otherwise notice it: the call is said out loud as it starts ringing.
+    /// Once, not again when the phone repeats the ring with more details.
+    private func announce(_ caller: Caller) {
+        let text = String(localized: "Incoming call from \(caller.name) on \(caller.deviceName)",
+                          comment: "VoiceOver announcement when the call card appears")
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: text,
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
     }
 
     private func update() {

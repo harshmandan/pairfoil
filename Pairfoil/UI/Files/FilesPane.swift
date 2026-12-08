@@ -88,6 +88,7 @@ private struct PhoneDriveSection: View {
                     .foregroundStyle(state == .mounted ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 28)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(for: state))
                         .fontWeight(.semibold)
@@ -111,7 +112,9 @@ private struct PhoneDriveSection: View {
                         Button("Turn On") { files.isEnabled = true }
                             .glassButton()
                     case .mounting:
+                        // The title beside it says "Mounting…".
                         ProgressView().controlSize(.small)
+                            .accessibilityHidden(true)
                     case .notConnected:
                         EmptyView()
                     }
@@ -185,6 +188,7 @@ struct TransferRow: View {
             trailing
         }
         .contentShape(.rect)
+        .accessibilityElement(children: .contain)
         .onTapGesture(count: 2) {
             if let url = item.localURL, item.status == .completed { NSWorkspace.shared.open(url) }
         }
@@ -236,6 +240,7 @@ struct TransferRow: View {
                         .imageScale(.large)
                         .foregroundStyle(.secondary)
                         .help(item.direction == .incoming ? "Stop receiving" : "Stop sending")
+                        .accessibilityLabel(item.direction == .incoming ? "Stop receiving \(item.filename)" : "Stop sending \(item.filename)")
                 }
             }
         case .completed:
@@ -248,6 +253,7 @@ struct TransferRow: View {
                 .imageScale(.large)
                 .foregroundStyle(.secondary)
                 .help("Show in Finder")
+                .accessibilityLabel("Show \(item.filename) in Finder")
             } else {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)

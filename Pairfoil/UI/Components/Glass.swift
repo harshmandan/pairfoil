@@ -90,6 +90,8 @@ struct GlassCircleButton: View {
                 .font(.caption)
                 .lineLimit(1)
                 .fixedSize()
+                // The button already says it: VoiceOver read the name twice.
+                .accessibilityHidden(true)
         }
         .help(title)
     }
@@ -233,6 +235,7 @@ struct PanelHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }

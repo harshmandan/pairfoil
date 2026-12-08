@@ -24,6 +24,24 @@ struct ThreadSummary: Identifiable, Equatable {
 
     var isUnread: Bool { unreadCount > 0 }
 
+    /// The row as VoiceOver says it: who, how many are unread, and the last
+    /// message. The time is the row's value, said after it.
+    var spokenLabel: String {
+        Self.spokenLabel(title: title, unreadCount: unreadCount, snippet: snippet)
+    }
+
+    /// "Alex, 2 unread, last message: See you at 8".
+    static func spokenLabel(title: String, unreadCount: Int, snippet: String) -> String {
+        var parts = [title]
+        if unreadCount > 0 {
+            parts.append(String(localized: "\(unreadCount) unread", comment: "VoiceOver: unread texts in a conversation"))
+        }
+        if !snippet.isEmpty {
+            parts.append(String(localized: "last message: \(snippet)", comment: "VoiceOver: the newest text in a conversation"))
+        }
+        return parts.joined(separator: ", ")
+    }
+
     @MainActor
     init(thread: SMSConversation, device: DeviceViewModel) {
         id = thread.id

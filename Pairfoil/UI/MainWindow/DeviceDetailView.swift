@@ -137,13 +137,16 @@ struct NearbyDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Nearby on your network")
                     .foregroundStyle(.secondary)
             }
 
             if device.isAwaitingPairing {
                 VStack(spacing: 10) {
+                    // The line under it says what's being waited for.
                     ProgressView()
+                        .accessibilityHidden(true)
                     Text("Accept the request on \(device.name) to finish pairing.")
                         .foregroundStyle(.secondary)
                     if let key = device.pairingVerificationKey {
@@ -192,6 +195,7 @@ struct OfflineDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
                 DeviceStatusLine(device: device)
                     .foregroundStyle(.secondary)
             }
@@ -247,6 +251,7 @@ struct OnboardingView: View {
                     .accessibilityHidden(true)
                 Text("Connect Your Android Phone")
                     .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Pairfoil works with the free KDE Connect app.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
@@ -280,6 +285,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
+                        .accessibilityHidden(true)
                     Text("Looking for devices…")
                         .foregroundStyle(.secondary)
                 }
@@ -294,9 +300,12 @@ struct OnboardingView: View {
             Image(systemName: "\(number).circle.fill")
                 .font(.title3)
                 .foregroundStyle(.tint)
-                .accessibilityLabel("Step \(number)")
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
+                // "Step 1, Install KDE Connect…" in one stop; the store
+                // links under it stay links.
                 Text(title)
+                    .accessibilityLabel(Text("Step \(number), \(title)"))
                 detail()
             }
         }
@@ -317,6 +326,7 @@ struct PairRequestSheet: View {
             VStack(spacing: 6) {
                 Text("Pair with \(request.deviceName)?")
                     .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Only accept if you just started pairing on \(request.deviceName).")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -372,6 +382,7 @@ struct ConnectByIPSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connect by Address")
                     .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Use your phone's Wi-Fi IP address (Settings › About phone › Status), or its Tailscale address or name to connect from anywhere.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -397,6 +408,7 @@ struct ConnectByIPSheet: View {
             HStack {
                 if isResolving {
                     ProgressView().controlSize(.small)
+                        .accessibilityLabel("Connecting")
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }

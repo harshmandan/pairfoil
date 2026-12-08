@@ -31,6 +31,12 @@ enum DeviceStatusItem: Hashable {
         items.map(\.text).joined(separator: " · ")
     }
 
+    /// The line as VoiceOver says it, with pauses where the eye sees dots,
+    /// which it otherwise reads out.
+    static func spokenSummary(_ items: [DeviceStatusItem]) -> String {
+        items.map(\.text).joined(separator: ", ")
+    }
+
     /// The words, except for `lastSeen`, which `DeviceStatusLine` keeps
     /// up to date as it ages.
     var text: String {
@@ -140,6 +146,7 @@ struct DeviceStatusLine: View {
                 words(item)
             } else {
                 Text(DeviceStatusItem.summary(items))
+                    .accessibilityLabel(DeviceStatusItem.spokenSummary(items))
             }
         }
     }

@@ -176,6 +176,9 @@ struct NewConversationView: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { if $0 { highlighted = index } }
+                // The arrow keys move this highlight while focus stays in
+                // the To field; VoiceOver hears which one Return would pick.
+                .accessibilityAddTraits(index == highlighted ? .isSelected : [])
             }
         }
         .padding(6)
@@ -233,6 +236,7 @@ struct SIMPicker: View {
             } label: {
                 Label(selectedLabel, systemImage: "simcard")
             }
+            .accessibilityLabel("Send from \(selectedLabel)")
             .menuStyle(.button)
             .buttonStyle(.borderless)
             .fixedSize()

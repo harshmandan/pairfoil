@@ -18,6 +18,7 @@ struct UpdateWindowView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(subtitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -89,8 +90,10 @@ struct UpdateWindowView: View {
             }
 
         case .checking, .idle:
+            // The title over it says it's checking.
             ProgressView()
                 .progressViewStyle(.linear)
+                .accessibilityHidden(true)
 
         case .upToDate:
             HStack {
@@ -126,9 +129,11 @@ struct ReleaseNotesView: View {
                         Text(inline(text))
                             .font(.headline)
                             .padding(.top, 6)
+                            .accessibilityAddTraits(.isHeader)
                     case .bullet(let text):
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("•").foregroundStyle(.secondary)
+                            Text(verbatim: "•").foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                             Text(inline(text))
                         }
                     case .paragraph(let text):

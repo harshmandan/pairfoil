@@ -123,6 +123,7 @@ struct RingingView: View {
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(.tint)
                 .symbolEffect(.bounce, options: .repeating, value: pulse)
+                .accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text("Ringing this Mac")
                     .font(.title2.weight(.bold))

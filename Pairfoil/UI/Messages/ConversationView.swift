@@ -121,6 +121,7 @@ struct ConversationHeader: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Copy \(address)")
+                        .accessibilityLabel("Copy \(address)")
                     }
                 }
             }
@@ -143,13 +144,15 @@ struct MessageList: View {
     private enum Entry: Identifiable {
         case stamp(Date)
         /// `startsRun` is false for a message that follows one from the same
-        /// side. `sender` names who wrote an incoming message in a group.
-        case message(SMSMessage, startsRun: Bool, sender: String?)
+        /// side. `sender` names who wrote an incoming message in a group, over
+        /// the first of a run. `speaker` is who wrote an incoming message,
+        /// for VoiceOver, which has no run to see.
+        case message(SMSMessage, startsRun: Bool, sender: String?, speaker: String?)
 
         var id: String {
             switch self {
             case .stamp(let date): "stamp-\(date.timeIntervalSince1970)"
-            case .message(let message, _, _): "message-\(message.id)"
+            case .message(let message, _, _, _): "message-\(message.id)"
             }
         }
     }
@@ -160,6 +163,9 @@ struct MessageList: View {
     private var entries: [Entry] {
         var result: [Entry] = []
         var previous: SMSMessage?
+        let title = device.title(for: thread)
+        /// The group sender last named, who the run under them is from.
+        var runSender: String?
         // The plugin keeps each thread sorted oldest first.
         for message in thread.messages {
             let isNewDay = previous.map { !Calendar.current.isDate(message.date, inSameDayAs: $0.date) } ?? true
@@ -169,8 +175,13 @@ struct MessageList: View {
             // messages, and again at the start of each day.
             let sender = thread.showsSender(of: message, after: isNewDay ? nil : previous)
                 ? message.sender.map(device.name(for:)) : nil
+            if let sender { runSender = sender }
+            // A group message with no name over it is from the run's sender;
+            // anything else incoming is from the conversation's one person.
+            let speaker: String? = message.isOutgoing ? nil
+                : sender ?? (thread.isGroup && message.sender != nil ? runSender : nil) ?? title
             result.append(.message(message, startsRun: isNewStretch || previous?.isOutgoing != message.isOutgoing,
-                                   sender: sender))
+                                   sender: sender, speaker: speaker))
             previous = message
         }
         return result
@@ -191,8 +202,11 @@ struct MessageList: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 16)
                             .padding(.bottom, 6)
-                    case .message(let message, let startsRun, let sender):
-                        MessageBubble(message: message, device: device, senderName: sender)
+                            // A heading per stretch, so VoiceOver can jump
+                            // through the conversation by time.
+                            .accessibilityAddTraits(.isHeader)
+                    case .message(let message, let startsRun, let sender, let speaker):
+                        MessageBubble(message: message, device: device, senderName: sender, speaker: speaker)
                             .padding(.top, startsRun || sender != nil ? 8 : 2)
                     }
                 }
@@ -308,6 +322,10 @@ struct MessageBubble: View {
     let device: DeviceViewModel
     /// Shown above an incoming message in a group, so you know who wrote it.
     var senderName: String? = nil
+    /// Who wrote an incoming message, said by VoiceOver on every bubble.
+    var speaker: String? = nil
+
+    private var spokenSender: String? { message.isOutgoing ? nil : speaker ?? senderName }
 
     private var alignment: Alignment { message.isOutgoing ? .trailing : .leading }
     /// Sent (or sending, or failed) texts fill with the accent colour.
@@ -321,10 +339,12 @@ struct MessageBubble: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .padding(.leading, 12)
+                    // Said with the bubble instead.
+                    .accessibilityHidden(true)
             }
             // Pictures sit above the bubble on their own, as in Messages.
             ForEach(message.attachments) { attachment in
-                AttachmentView(attachment: attachment) { device.openAttachment(attachment) }
+                AttachmentView(attachment: attachment, sender: spokenSender) { device.openAttachment(attachment) }
             }
             if !message.body.isEmpty {
                 Text(message.body)
@@ -343,17 +363,25 @@ struct MessageBubble: View {
                                 .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     }
+                    // Who and what, then when: the side and the hover tag
+                    // that show these aren't seen by VoiceOver.
+                    .accessibilityLabel(MessageSpeech.label(body: message.body, from: spokenSender))
+                    .accessibilityValue(MessageSpeech.value(date: message.date, isFailed: message.isFailed,
+                                                            isDraft: message.isDraft))
             }
             // As in Messages: a text that didn't go out says so under it,
             // rather than looking sent.
+            // The bubble's value says these when there is a bubble.
             if message.isFailed {
                 Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .accessibilityHidden(!message.body.isEmpty)
             } else if message.isDraft {
                 Text("Draft")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityHidden(!message.body.isEmpty)
             }
         }
         .help(message.date.formatted(date: .abbreviated, time: .shortened))
@@ -368,6 +396,8 @@ struct MessageBubble: View {
 /// else the file's kind. A click opens it, fetching it from the phone first.
 struct AttachmentView: View {
     let attachment: SMSAttachment
+    /// Who sent it, for VoiceOver; nil when it was this Mac's user.
+    var sender: String? = nil
     let open: () -> Void
 
     /// The phone's preview, decoded once per attachment.
@@ -397,7 +427,36 @@ struct AttachmentView: View {
         }
         .buttonStyle(.plain)
         .help(attachment.localURL == nil ? "Get from phone and open" : "Open")
-        .accessibilityLabel(kind)
+        .accessibilityLabel(MessageSpeech.attachmentLabel(kind: kind, from: sender))
+        .accessibilityHint(attachment.localURL == nil ? "Gets it from the phone and opens it" : "Opens it")
+    }
+}
+
+/// How VoiceOver says a text: who sent it and what it says, then when.
+/// The screen shows who by the bubble's side and the name over a run, and
+/// when by a stamp over a stretch, neither of which a bubble alone carries.
+enum MessageSpeech {
+    /// "You: On my way" or "Alex: See you at 8". `sender` is nil for a
+    /// text this Mac's user sent.
+    static func label(body: String, from sender: String?) -> String {
+        let who = sender ?? String(localized: "You", comment: "VoiceOver: who sent a text, when it was the user")
+        return String(localized: "\(who): \(body)", comment: "VoiceOver: a text, as sender: message")
+    }
+
+    /// "Photo from Alex", or "Photo you sent".
+    static func attachmentLabel(kind: String, from sender: String?) -> String {
+        guard let sender else {
+            return String(localized: "\(kind) you sent", comment: "VoiceOver: an attachment the user sent, such as Photo")
+        }
+        return String(localized: "\(kind) from \(sender)", comment: "VoiceOver: an attachment and who sent it")
+    }
+
+    /// When it was sent, and whether it didn't go out.
+    static func value(date: Date, isFailed: Bool, isDraft: Bool) -> String {
+        let when = date.formatted(date: .abbreviated, time: .shortened)
+        if isFailed { return String(localized: "\(when), not delivered", comment: "VoiceOver: a text that failed to send") }
+        if isDraft { return String(localized: "\(when), draft", comment: "VoiceOver: a text not sent yet") }
+        return when
     }
 }
 

@@ -133,6 +133,7 @@ struct PopoverMessageRow: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Cancel reply")
+                        .accessibilityLabel("Cancel reply")
                 } else {
                     Text(date, format: .dateTime.hour().minute())
                         .font(.caption)
@@ -141,6 +142,8 @@ struct PopoverMessageRow: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Reply")
+                        // Several rows each have one; the name says which.
+                        .accessibilityLabel("Reply to \(preview.title)")
                 }
             }
 

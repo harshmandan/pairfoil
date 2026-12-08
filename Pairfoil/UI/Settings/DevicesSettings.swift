@@ -37,6 +37,7 @@ struct DevicesSettings: View {
                         Spacer()
                         Button("Unpair…", role: .destructive) { deviceToUnpair = device }
                             .controlSize(.small)
+                            .accessibilityLabel("Unpair \(device.deviceName)…")
                     }
                 }
             }

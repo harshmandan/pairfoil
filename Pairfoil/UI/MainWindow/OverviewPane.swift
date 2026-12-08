@@ -93,6 +93,7 @@ struct OverviewPane: View {
                     Text(device.name)
                         .font(.largeTitle.weight(.bold))
                         .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
                     DeviceStatusLine(device: device, style: .pills)
                 }
             }
@@ -268,6 +269,7 @@ private struct NowPlayingPanel: View {
                                 .lineLimit(1)
                         }
                     }
+                    .accessibilityElement(children: .combine)
                     Spacer(minLength: 8)
                     HStack(spacing: 18) {
                         Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
@@ -286,6 +288,7 @@ private struct NowPlayingPanel: View {
 
                 HStack(spacing: 10) {
                     Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                     Slider(value: $draftVolume, in: 0...1) { Text("Volume") } onEditingChanged: { editing in
                         isEditingVolume = editing
                         // Where the drag ended, whatever was sent on the way.
@@ -293,6 +296,7 @@ private struct NowPlayingPanel: View {
                     }
                     .labelsHidden()
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
                 .disabled(!device.canSetVolume)
                 .help(device.canSetVolume ? "Media volume on \(device.name)" : "Start playing something on \(device.name) to change its volume")
@@ -399,6 +403,7 @@ private struct RemoteInputRow: View {
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.tint)
                     .frame(width: 32)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Use your phone as a trackpad")
                         .fontWeight(.semibold)

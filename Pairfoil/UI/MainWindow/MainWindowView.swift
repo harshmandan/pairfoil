@@ -254,6 +254,8 @@ private struct DeviceSidebarRow: View {
                 ForEach(Self.childSections) { section in
                     Label(section.title, systemImage: section.systemImage)
                         .badge(badgeCount(for: section))
+                        // The badge is a bare number; said with what it counts.
+                        .accessibilityValue(spokenBadge(for: section))
                         .tag(SidebarItem.section(device.id, section))
                 }
             } label: {
@@ -275,6 +277,18 @@ private struct DeviceSidebarRow: View {
         case .messages: device.unreadMessageCount
         case .files: device.activeTransferCount
         case .overview, .commands: 0
+        }
+    }
+
+    /// What a section's badge counts, in words.
+    private func spokenBadge(for section: DeviceSection) -> Text {
+        let count = badgeCount(for: section)
+        guard count > 0 else { return Text(verbatim: "") }
+        return switch section {
+        case .messages: Text("\(count) unread")
+        case .notifications: Text("^[\(count) notification](inflect: true)")
+        case .files: Text("^[\(count) transfer](inflect: true) in progress")
+        case .overview, .commands: Text(verbatim: "")
         }
     }
 
@@ -301,7 +315,8 @@ private struct NearbySidebarRow: View {
 
     var body: some View {
         Label(device.name, systemImage: device.deviceType.systemImageName)
-            .badge(Text(device.isAwaitingPairing ? "Waiting…" : ""))
+            // No badge at all unless waiting: an empty one was still a badge.
+            .badge(device.isAwaitingPairing ? Text("Waiting…") : nil)
             .tag(SidebarItem.device(device.id))
     }
 }
@@ -341,7 +356,10 @@ private struct DeviceLabel: View {
         .foregroundStyle(device.isConnected ? .primary : .secondary)
         .badge(pending)
         .help(detail)
-        .accessibilityLabel("\(device.name), \(detail)")
+        .accessibilityLabel("\(device.name), \(DeviceStatusItem.spokenSummary(device.statusItems))")
+        // The badge isn't read under a label of its own, so the count is
+        // said here: a folded device still tells what's waiting.
+        .accessibilityValue(pending > 0 ? Text("\(pending) waiting") : Text(verbatim: ""))
     }
 
     /// "Wi-Fi · 27% · LTE", or when it was last seen.

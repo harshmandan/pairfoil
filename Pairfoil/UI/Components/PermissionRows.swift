@@ -101,11 +101,15 @@ struct PermissionRow<Action: View>: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The words are one element, "Notifications, Off, Show phone
+            // notifications…"; the action stays its own, so a switch keeps
+            // its state and can be flipped where it is.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             action
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder

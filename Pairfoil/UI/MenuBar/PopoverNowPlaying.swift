@@ -36,6 +36,8 @@ struct PopoverNowPlaying: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                // "Song, Artist" in one stop, as the two lines read.
+                .accessibilityElement(children: .combine)
 
                 Spacer(minLength: 4)
 

@@ -20,6 +20,7 @@ struct AboutSettings: View {
                         .accessibilityHidden(true)
                     Text("Pairfoil")
                         .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(PairfoilCredits.version)
                         .font(.callout)
                         .foregroundStyle(.secondary)

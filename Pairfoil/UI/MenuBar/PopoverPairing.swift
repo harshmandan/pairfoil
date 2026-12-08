@@ -22,6 +22,7 @@ struct PopoverPairRequest: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Pairing Request")
                             .font(.subheadline.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
                         Text("\(request.deviceName) wants to pair")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -57,8 +58,10 @@ struct PopoverEmpty: View {
     var body: some View {
         PopoverCard {
             HStack(spacing: 10) {
+                // The text beside it says it's looking.
                 ProgressView()
                     .controlSize(.small)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(appModel.offlineDevices.isEmpty ? "No Devices" : "Not Connected")
                         .font(.subheadline.weight(.medium))
@@ -85,6 +88,7 @@ struct PopoverNearby: View {
                 Text("Nearby")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
                 ForEach(appModel.availableDevices) { device in
                     HStack(spacing: 10) {
                         DeviceSymbol(type: device.deviceType, isActive: false)
@@ -94,9 +98,11 @@ struct PopoverNearby: View {
                         Spacer()
                         if device.isAwaitingPairing {
                             ProgressView().controlSize(.small)
+                                .accessibilityLabel("Waiting for \(device.name)")
                         } else {
                             Button("Pair") { device.pair() }
                                 .controlSize(.small)
+                                .accessibilityLabel("Pair with \(device.name)")
                         }
                     }
                     if device.isAwaitingPairing, let key = device.pairingVerificationKey {

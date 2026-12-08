@@ -48,6 +48,9 @@ struct NotificationsPane: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                     }
+                    // "WhatsApp, 3", a heading to jump between apps by.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 4)
                     .padding(.top, 20)
                     .padding(.bottom, 6)
@@ -148,6 +151,8 @@ private struct NotificationRow: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
+        // One group per notification, its buttons inside it.
+        .accessibilityElement(children: .contain)
         .contextMenu {
             if let code = notification.code {
                 Button("Copy Code \(code)") { NotificationPlugin.copyToPasteboard(code) }

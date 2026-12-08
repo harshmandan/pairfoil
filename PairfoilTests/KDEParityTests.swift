@@ -75,6 +75,18 @@ struct PayloadEdgeCaseTests {
         }
     }
 
+    @Test func sendsTheWholeFileASymlinkPointsTo() async throws {
+        let file = try temporaryFile(bytes: 200 * 1024)
+        let link = file.deletingLastPathComponent().appendingPathComponent("pairfoil-edge-link-\(UUID().uuidString).bin")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        defer {
+            try? FileManager.default.removeItem(at: link)
+            try? FileManager.default.removeItem(at: file)
+        }
+        let received = try await transfer(link, announcedSize: { $0 }).get()
+        #expect(received == (try Data(contentsOf: file)))
+    }
+
     @Test func makesAnEmptyFileWithoutATransfer() async throws {
         let result: Result<URL, Error> = await withCheckedContinuation { continuation in
             // Nothing listens on this port: a zero-byte file mustn't need one.
@@ -278,6 +290,54 @@ struct MediaPlayerChoiceTests {
         let states = ["Spotify": state("Spotify", playing: false), "YouTube": state("YouTube", playing: false)]
         #expect(MediaControlPlugin.playerToShow(chosen: nil, shown: nil, states: states, order: ["YouTube", "Spotify"]) == "YouTube")
         #expect(MediaControlPlugin.playerToShow(chosen: nil, shown: nil, states: [:], order: []) == nil)
+    }
+}
+
+struct SendFileCheckTests {
+    private func temporaryFolder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-send-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @Test func sendsASymlinksTargetAndItsSize() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("photo.jpg")
+        try Data(count: 100_000).write(to: file)
+        let link = folder.appendingPathComponent("link.jpg")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+
+        guard case .file(let target, let size) = SharePlugin.sendCheck(link) else {
+            Issue.record("expected a file, got \(SharePlugin.sendCheck(link))")
+            return
+        }
+        #expect(size == 100_000)
+        #expect(target.resolvingSymlinksInPath() == file.resolvingSymlinksInPath())
+        #expect(SharePlugin.sendCheck(file) == .file(file.resolvingSymlinksInPath(), size: 100_000))
+    }
+
+    @Test func refusesFoldersAndPackages() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let package = folder.appendingPathComponent("Report.pages", isDirectory: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        let linkToFolder = folder.appendingPathComponent("shortcut")
+        try FileManager.default.createSymbolicLink(at: linkToFolder, withDestinationURL: package)
+
+        #expect(SharePlugin.sendCheck(folder) == .folder)
+        #expect(SharePlugin.sendCheck(package) == .folder)
+        #expect(SharePlugin.sendCheck(linkToFolder) == .folder)
+    }
+
+    @Test func skipsBrokenLinksAndMissingFiles() throws {
+        let folder = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let broken = folder.appendingPathComponent("broken")
+        try FileManager.default.createSymbolicLink(at: broken, withDestinationURL: folder.appendingPathComponent("gone"))
+
+        #expect(SharePlugin.sendCheck(broken) == .unreadable)
+        #expect(SharePlugin.sendCheck(folder.appendingPathComponent("missing")) == .unreadable)
     }
 }
 

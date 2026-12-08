@@ -156,19 +156,67 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             // Without them, KDE Connect on Android treats each file as a
             // separate legacy transfer, and in a multi-file send it kept only
             // the last one.
-            let files = urls.compactMap { url -> (URL, Int64)? in
-                guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else {
-                    PairfoilLog("[SharePlugin] Skipping unreadable file \(url.path)")
-                    return nil
+            var files: [(url: URL, file: URL, size: Int64)] = []
+            var folders: [URL] = []
+            for url in urls {
+                switch Self.sendCheck(url) {
+                case .file(let file, let size): files.append((url, file, size))
+                case .folder: folders.append(url)
+                case .unreadable: PairfoilLog("[SharePlugin] Skipping unreadable file \(url.path)")
                 }
-                return (url, size.int64Value)
             }
-            let batch = Batch(numberOfFiles: files.count, totalPayloadSize: files.reduce(0) { $0 + $1.1 })
-            for (url, _) in files {
-                self.sendSingleFileSynchronously(url: url, batch: batch, deviceId: deviceId, deviceName: deviceName,
+            if !folders.isEmpty {
+                DispatchQueue.main.async { self.refuseFolders(folders, deviceId: deviceId, deviceName: deviceName) }
+            }
+            let batch = Batch(numberOfFiles: files.count, totalPayloadSize: files.reduce(0) { $0 + $1.size })
+            for (url, file, _) in files {
+                self.sendSingleFileSynchronously(url: url, file: file, batch: batch, deviceId: deviceId, deviceName: deviceName,
                                                  connection: connection, currentConnection: currentConnection)
             }
         }
+    }
+
+    /// What a URL handed to Send Files turns out to be.
+    nonisolated enum SendCheck: Equatable {
+        /// A regular file: the file itself (a symlink's target) and its size.
+        case file(URL, size: Int64)
+        /// A folder or a package (an app, a Pages document): the phone would
+        /// get one broken file, since only single files can be sent.
+        case folder
+        case unreadable
+    }
+
+    /// Follows symlinks, so a link sends its target's bytes and size; the
+    /// link's own size is just the length of the path it holds, and sending
+    /// that many bytes of the target cut the file short.
+    nonisolated static func sendCheck(_ url: URL) -> SendCheck {
+        let file = url.resolvingSymlinksInPath()
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let type = attributes[.type] as? FileAttributeType else { return .unreadable }
+        switch type {
+        case .typeDirectory:
+            return .folder
+        case .typeRegular:
+            guard let size = (attributes[.size] as? NSNumber)?.int64Value else { return .unreadable }
+            return .file(file, size: size)
+        default:
+            // A broken link, a socket, a device: nothing to read as a file.
+            return .unreadable
+        }
+    }
+
+    /// Folders and packages aren't sent. Each shows as a failed transfer,
+    /// in the Files pane a drop on the window opens, and a notification
+    /// says so for a drop on the menu bar, where transfers aren't listed.
+    private func refuseFolders(_ folders: [URL], deviceId: String, deviceName: String) {
+        let reason = "Folders and packages can't be sent. Send the files inside instead."
+        for folder in folders {
+            addTransfer(TransferItem(deviceId: deviceId, deviceName: deviceName, filename: folder.lastPathComponent,
+                                     totalBytes: 0, direction: .outgoing, status: .failed(reason), localURL: folder))
+        }
+        let what = folders.count == 1 ? folders[0].lastPathComponent : "\(folders.count) folders"
+        notify(title: "Couldn't send \(what)", body: reason)
+        PairfoilLog("[SharePlugin] Refused \(folders.count) folder(s) or package(s) for \(deviceName)")
     }
 
     /// The whole multi-file send, announced in every file's packet.
@@ -177,10 +225,12 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         let totalPayloadSize: Int64
     }
 
-    nonisolated private func sendSingleFileSynchronously(url: URL, batch: Batch, deviceId: String, deviceName: String,
+    /// Sends `file` (the target, if `url` is a symlink) under `url`'s name,
+    /// the name the person dropped or picked.
+    nonisolated private func sendSingleFileSynchronously(url: URL, file: URL, batch: Batch, deviceId: String, deviceName: String,
                                                          connection: DeviceConnection,
                                                          currentConnection: (String) -> DeviceConnection?) {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
               let size = (attributes[.size] as? NSNumber)?.int64Value else {
             PairfoilLog("[SharePlugin] Failed to read attributes for file \(url.path)")
             return
@@ -210,7 +260,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         var result: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
         for attempt in 1...2 {
             let current = currentConnection(deviceId) ?? connection
-            result = upload(url: url, attributes: attributes, batch: batch, itemId: itemId, size: size, connection: current)
+            result = upload(url: url, file: file, attributes: attributes, batch: batch, itemId: itemId, size: size, connection: current)
             guard case .failure(PayloadError.connectionTimeout) = result, attempt == 1 else { break }
             PairfoilLog("[SharePlugin] \(deviceName) didn't pick up \(filename); announcing it again")
         }
@@ -231,7 +281,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// Offers one file on a payload port, announces it, and waits until the
     /// phone has fetched it or gave up.
-    nonisolated private func upload(url: URL, attributes: [FileAttributeKey: Any], batch: Batch, itemId: UUID, size: Int64,
+    nonisolated private func upload(url: URL, file: URL, attributes: [FileAttributeKey: Any], batch: Batch, itemId: UUID, size: Int64,
                         connection: DeviceConnection) -> Result<Void, Error> {
         let filename = url.lastPathComponent
         let uploader = PayloadUploader()
@@ -243,7 +293,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         var outcome: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
 
         uploader.start(
-            fileURL: url,
+            fileURL: file,
             expectedPeerFingerprint: connection.peerCertificateFingerprint,
             onReady: { offer in
                 let creationDate = (attributes[.creationDate] as? Date) ?? Date()

@@ -239,7 +239,12 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
         onProgress: @escaping (Double) -> Void,
         onComplete: @escaping (Result<Void, Error>) -> Void
     ) {
+        // attributesOfItem doesn't follow a symlink: its size would be the
+        // link's, and only that many bytes of the target would be sent.
+        // Only a regular file can be streamed; a folder fails on its first read.
+        let fileURL = fileURL.resolvingSymlinksInPath()
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
               let size = (attributes[.size] as? NSNumber)?.int64Value else {
             onComplete(.failure(PayloadError.fileUnreadable(fileURL)))
             return

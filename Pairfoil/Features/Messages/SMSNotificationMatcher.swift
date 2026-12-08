@@ -46,8 +46,8 @@ enum SMSNotificationMatcher {
         guard !title.isEmpty, !threads.isEmpty else { return nil }
 
         // A number, however it's written.
-        if let key = ContactBook.key(for: title) {
-            let matches = threads.filter { $0.addresses.count == 1 && ContactBook.key(for: $0.addresses[0]) == key }
+        if ContactBook.isPhoneNumber(title) {
+            let matches = threads.filter { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], title) }
             if let found = unique(matches, text: text) { return found }
         }
 

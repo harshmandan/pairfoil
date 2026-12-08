@@ -19,7 +19,6 @@ nonisolated private func kdeSSLRead(connection: SSLConnectionRef, data: UnsafeMu
             totalRead += n
             ptr = ptr.advanced(by: n)
         } else if n == 0 {
-            // EOF: peer closed socket
             dataLength.pointee = totalRead
             return totalRead == requested ? noErr : (totalRead > 0 ? OSStatus(errSSLWouldBlock) : OSStatus(errSSLClosedGraceful))
         } else {
@@ -243,7 +242,6 @@ final class DeviceConnection: @unchecked Sendable {
         self.socketFD = fd
         PairfoilLog("[DeviceConnection] TCP connection established to \(host):\(port)")
 
-        // Send initial plaintext connection packet
         guard let targetId = targetDeviceId else {
             PairfoilLog("[DeviceConnection] Missing targetDeviceId for outgoing connection")
             self.disconnect()
@@ -349,7 +347,6 @@ final class DeviceConnection: @unchecked Sendable {
         extractPeerCertificate()
         setupReadSource()
 
-        // Send full encrypted identity packet
         let fullIdentity = DeviceIdentity.shared.toDeviceInfo().toFullIdentityPacket()
         send(packet: fullIdentity)
     }
@@ -456,7 +453,6 @@ final class DeviceConnection: @unchecked Sendable {
             }
         }
 
-        // Handle pairing packet
         if packet.type == PacketType.pair {
             handlePairPacket(packet)
             return

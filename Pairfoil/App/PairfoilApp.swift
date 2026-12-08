@@ -49,9 +49,7 @@ struct PairfoilApp: App {
         QuitOnTerminateSignal.install()
         // Eagerly initialize identity on main thread
         _ = DeviceIdentity.shared
-        // Start background discovery and network services
         PairfoilService.shared.start()
-        // Receive what's shared from the Share menu
         ShareInbox.shared.start()
         // Look for a newer release once a day
         UpdateController.shared.start()

@@ -111,7 +111,6 @@ nonisolated struct NetworkPacket: Codable, Sendable {
         return current
     }
 
-    // Body getters
     func string(for key: String) -> String? {
         unwrappedValue(for: key) as? String
     }
@@ -217,7 +216,6 @@ nonisolated struct NetworkPacket: Codable, Sendable {
         return []
     }
 
-    // Packet serialization
     func serialize() throws -> Data {
         let encoder = JSONEncoder()
         var data = try encoder.encode(self)

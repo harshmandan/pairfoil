@@ -181,7 +181,6 @@ final class UDPDiscoveryService: @unchecked Sendable {
             return
         }
 
-        // Ignore our own broadcast
         if deviceInfo.deviceId == DeviceIdentity.shared.deviceId {
             return
         }

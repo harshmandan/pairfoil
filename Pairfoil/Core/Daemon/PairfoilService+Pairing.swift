@@ -14,13 +14,7 @@ extension PairfoilService {
         if let conn = connectedDevices[deviceInfo.deviceId], !conn.isDisconnected {
             conn.requestPairing()
         } else if let endpoint = discoveredDeviceEndpoints[deviceInfo.deviceId] {
-            let key = "out_\(deviceInfo.deviceId)"
-            let connection = DeviceConnection(host: endpoint.host, port: endpoint.port, targetDeviceId: deviceInfo.deviceId, isOutgoing: true)
-            connection.pendingPairingRequest = true
-            connection.delegate = self
-            self.pendingConnections[key] = connection
-            connectingDeviceIds.insert(deviceInfo.deviceId)
-            connection.connect()
+            dial(deviceInfo.deviceId, host: endpoint.host, port: endpoint.port, requestPairing: true)
         }
     }
 
@@ -72,8 +66,10 @@ extension PairfoilService {
         let content = UNMutableNotificationContent()
         content.title = "Pairing Request"
         content.subtitle = info.deviceName
-        if let fp = connection.peerCertificateFingerprint {
-            content.body = "Verification Key:\n\(fp.prefix(23))..."
+        // The same code KDE Connect shows on the phone. Comparing the two is
+        // what tells the user nobody is in between.
+        if let key = connection.verificationKey {
+            content.body = "Verification key: \(key)\nCheck that \(info.deviceName) shows the same key."
         } else {
             content.body = "\(info.deviceName) wants to pair with this Mac."
         }

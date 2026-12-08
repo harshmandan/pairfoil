@@ -43,6 +43,84 @@ nonisolated enum SocketTLS {
         }
     }
 
+    enum LineError: Error, Equatable {
+        case timedOut, tooLong, closed
+    }
+
+    /// Reads one newline-terminated line from a non-blocking socket, without
+    /// the newline, and nothing after it: the bytes that follow are the TLS
+    /// handshake, which SecureTransport must read itself.
+    ///
+    /// The whole line has to arrive by `deadline`, so a peer that trickles
+    /// bytes can't hold the connection open. Each wait peeks at what has
+    /// arrived and consumes only up to the newline; bytes before it are
+    /// consumed as they come, so poll() doesn't keep reporting them.
+    static func readLine(fd: Int32, maxBytes: Int, deadline: Date) -> Result<Data, LineError> {
+        var line = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            guard wait(fd: fd, for: POLLIN, until: deadline) else { return .failure(.timedOut) }
+            // One byte past the limit is enough to know the line is too long.
+            let room = min(chunk.count, maxBytes + 1 - line.count)
+            let peeked = recv(fd, &chunk, room, MSG_PEEK)
+            if peeked == 0 { return .failure(.closed) }
+            if peeked < 0 {
+                if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                return .failure(.closed)
+            }
+            let newline = chunk[0..<peeked].firstIndex(of: UInt8(ascii: "\n"))
+            // Take the bytes up to and including the newline, or all of them.
+            let take = newline.map { $0 + 1 } ?? peeked
+            var taken = 0
+            while taken < take {
+                let n = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress! + taken, take - taken, 0) }
+                if n > 0 { taken += n; continue }
+                if n < 0, errno == EINTR { continue }
+                return .failure(.closed)
+            }
+            line.append(contentsOf: chunk[0..<(newline ?? take)])
+            if line.count > maxBytes { return .failure(.tooLong) }
+            if newline != nil { return .success(line) }
+        }
+    }
+
+    /// Connects a socket within `timeout` instead of the kernel's 75 s, so
+    /// an address that no longer answers doesn't hold up the redial schedule
+    /// or a thread. Leaves the socket non-blocking. Returns 0 or an errno.
+    static func connect(_ fd: Int32, to address: sockaddr_storage, length: socklen_t, deadline: Date) -> Int32 {
+        SocketAddress.setNonBlocking(fd)
+        var address = address
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) }
+        }
+        if result == 0 { return 0 }
+        guard errno == EINPROGRESS || errno == EINTR else { return errno }
+        guard wait(fd: fd, for: POLLOUT, until: deadline) else { return ETIMEDOUT }
+        var error: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 else { return errno }
+        return error
+    }
+
+    /// Writes all of `data` to a non-blocking socket before `deadline`.
+    static func writeAll(fd: Int32, _ data: Data, deadline: Date) -> Bool {
+        data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return true }
+            var written = 0
+            while written < data.count {
+                let n = Darwin.write(fd, base + written, data.count - written)
+                if n > 0 { written += n; continue }
+                if n < 0, errno == EINTR { continue }
+                if n < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                    guard wait(fd: fd, for: POLLOUT, until: deadline) else { return false }
+                    continue
+                }
+                return false
+            }
+            return true
+        }
+    }
+
     /// Drives `SSLHandshake` to completion, sleeping in poll() between steps.
     ///
     /// Peer authentication is deliberately left to the caller: KDE Connect peers
@@ -131,13 +209,17 @@ nonisolated enum SocketTLS {
         set(IPPROTO_TCP, TCP_RXT_CONNDROPTIME, 60)
     }
 
-    /// SHA-256 fingerprint of the peer's leaf certificate, lowercase hex with colons.
-    static func peerFingerprint(_ ctx: SSLContext) -> String? {
+    /// The peer's leaf certificate, once the handshake has finished.
+    static func peerCertificate(_ ctx: SSLContext) -> SecCertificate? {
         var trust: SecTrust?
         guard SSLCopyPeerTrust(ctx, &trust) == noErr, let trust,
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first else { return nil }
-        return fingerprint(of: leaf)
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return nil }
+        return chain.first
+    }
+
+    /// SHA-256 fingerprint of the peer's leaf certificate, lowercase hex with colons.
+    static func peerFingerprint(_ ctx: SSLContext) -> String? {
+        peerCertificate(ctx).map(fingerprint(of:))
     }
 
     static func fingerprint(of certificate: SecCertificate) -> String {

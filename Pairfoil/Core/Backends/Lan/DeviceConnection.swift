@@ -76,10 +76,21 @@ nonisolated protocol DeviceConnectionDelegate: AnyObject, Sendable {
 /// the main actor; what the main thread reads goes through `stateLock`.
 nonisolated final class DeviceConnection: @unchecked Sendable {
     /// Upper bound for the plaintext identity line read before TLS starts.
-    private static let maxIdentityLineBytes = 64 * 1024
-    /// Upper bound for one JSON packet. Large SMS syncs reach a few MB; anything
-    /// beyond this is a broken or hostile peer, and the stream cannot be resynced.
-    private static let maxPacketBytes = 32 * 1024 * 1024
+    /// KDE Connect's limit: an identity with every capability is about 2 KB.
+    static let maxIdentityLineBytes = 8 * 1024
+    /// Upper bound for one JSON packet from a paired device. Large SMS syncs
+    /// reach a few MB; anything beyond this is a broken or hostile peer, and
+    /// the stream cannot be resynced.
+    static let maxPacketBytes = 32 * 1024 * 1024
+    /// Before pairing a peer may only send its identity and pair packets, a
+    /// few KB at most, so anyone on the network can't make us buffer 32 MB.
+    static let maxUnpairedPacketBytes = 64 * 1024
+    /// How long a peer has to send its identity, before TLS and again after.
+    /// KDE Connect allows 1 s; a phone that just woke its Wi-Fi can be slower.
+    static let identityTimeout: TimeInterval = 2
+    /// How long an outgoing connection may take to be accepted, instead of
+    /// the kernel's 75 s, so a phone that left doesn't stall the redials.
+    static let connectTimeout: TimeInterval = 5
     private static let handshakeTimeout: TimeInterval = 10
     private static let writeTimeout: TimeInterval = 15
     /// All a peer gets before it is verified as paired.
@@ -88,7 +99,19 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     let host: String
     let port: Int
     let isOutgoing: Bool
+    /// Outgoing: the device we dialled. Incoming: the device the plaintext
+    /// identity named. The identity sent after TLS must name the same one.
     var targetDeviceId: String?
+    /// The key PairfoilService filed this connection under while it was
+    /// pending ("out_<id>" or "in_<host>:<port>"). Kept here so it is removed
+    /// by that key even if the peer turns out to be another device.
+    var pendingKey: String?
+    /// The largest packet an unpaired peer may send. Set before `connect()`;
+    /// tests raise it to move large packets without pairing.
+    var unpairedPacketLimit = DeviceConnection.maxUnpairedPacketBytes
+    /// The protocol version the plaintext identity gave, which the one after
+    /// TLS must repeat. Only touched on the connection's queue.
+    private var plaintextProtocolVersion: Int?
 
     // State the connection's queue changes and the main thread reads, so
     // every access goes through stateLock.
@@ -108,6 +131,20 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         get { stateLock.withLock { _peerCertificateFingerprint } }
         set { stateLock.withLock { _peerCertificateFingerprint = newValue } }
     }
+    /// The peer's certificate in DER, for the pairing verification key.
+    private var _peerCertificateData: Data?
+    private(set) var peerCertificateData: Data? {
+        get { stateLock.withLock { _peerCertificateData } }
+        set { stateLock.withLock { _peerCertificateData = newValue } }
+    }
+    /// The timestamp of the pairing request in progress: ours when we asked,
+    /// the peer's when it did. Both devices hash the same one into the
+    /// verification key, as KDE Connect does.
+    private var _pairingTimestamp: Int64?
+    private(set) var pairingTimestamp: Int64? {
+        get { stateLock.withLock { _pairingTimestamp } }
+        set { stateLock.withLock { _pairingTimestamp = newValue } }
+    }
     private(set) var pairState: PairState {
         get { stateLock.withLock { _pairState } }
         set { stateLock.withLock { _pairState = newValue } }
@@ -117,6 +154,16 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     private(set) var hasCertificateMismatch: Bool {
         get { stateLock.withLock { _hasCertificateMismatch } }
         set { stateLock.withLock { _hasCertificateMismatch = newValue } }
+    }
+
+    /// The code KDE Connect shows on the phone while pairing, or nil when no
+    /// pairing is in progress (as KDE: the key only means something for the
+    /// request it was made from).
+    var verificationKey: String? {
+        guard pairState == .requested || pairState == .requestedByPeer,
+              let timestamp = pairingTimestamp, let peer = peerCertificateData else { return nil }
+        return VerificationKey.make(certificate: DeviceIdentity.shared.certificateData,
+                                    peerCertificate: peer, timestamp: timestamp)
     }
 
     weak var delegate: DeviceConnectionDelegate?
@@ -182,7 +229,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
-        guard var address = SocketAddress.make(host: host, port: tcpPort) else {
+        guard let address = SocketAddress.make(host: host, port: tcpPort) else {
             PairfoilLog("[DeviceConnection] Invalid IP address: \(host)")
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
@@ -197,18 +244,13 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         SocketAddress.set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1)
         SocketTLS.detectDeadPeerQuickly(fd)
 
-        var tv = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        let connectResult = withUnsafePointer(to: &address.storage) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, address.length)
-            }
-        }
-
-        guard connectResult == 0 else {
-            PairfoilLog("[DeviceConnection] Failed to connect to \(host):\(port) (errno: \(errno))")
+        // A blocking connect() to an address nobody answers waits 75 s, and
+        // SO_SNDTIMEO doesn't shorten it.
+        let connectError = SocketTLS.connect(fd, to: address.storage, length: address.length,
+                                             deadline: Date().addingTimeInterval(Self.connectTimeout))
+        guard connectError == 0 else {
+            let reason = connectError == ETIMEDOUT ? "timed out" : String(cString: strerror(connectError))
+            PairfoilLog("[DeviceConnection] Failed to connect to \(host):\(port): \(reason)")
             close(fd)
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
@@ -232,11 +274,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         }
 
         PairfoilLog("[DeviceConnection] Sending initial plaintext connection packet to \(host):\(port)")
-        let bytesWritten = data.withUnsafeBytes { rawBuffer in
-            Darwin.write(fd, rawBuffer.baseAddress, data.count)
-        }
-
-        guard bytesWritten == data.count else {
+        guard SocketTLS.writeAll(fd: fd, data, deadline: Date().addingTimeInterval(Self.identityTimeout)) else {
             PairfoilLog("[DeviceConnection] Failed to write initial connection packet")
             self.disconnect()
             return
@@ -248,23 +286,28 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
     private func performIncomingHandshake() {
         PairfoilLog("[DeviceConnection] Handling incoming connection from \(host):\(port)")
-        var tv = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(socketFD, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        SocketAddress.setNonBlocking(socketFD)
 
-        // Read initial plaintext connection packet byte-by-byte so we NEVER consume TLS bytes
-        var lineData = Data()
-        var byte: UInt8 = 0
-
-        while Darwin.read(socketFD, &byte, 1) == 1 {
-            if byte == UInt8(ascii: "\n") {
-                break
-            }
-            lineData.append(byte)
-            if lineData.count > Self.maxIdentityLineBytes {
-                PairfoilLog("[DeviceConnection] Identity line from \(host) exceeded \(Self.maxIdentityLineBytes) bytes; dropping")
-                disconnect()
-                return
-            }
+        // One deadline for the whole line, as KDE Connect: anyone on the
+        // network can connect, and a peer that sends a byte now and then
+        // must not keep a socket and a thread for as long as it likes.
+        let lineData: Data
+        switch SocketTLS.readLine(fd: socketFD, maxBytes: Self.maxIdentityLineBytes,
+                                  deadline: Date().addingTimeInterval(Self.identityTimeout)) {
+        case .success(let line):
+            lineData = line
+        case .failure(.tooLong):
+            PairfoilLog("[DeviceConnection] Identity line from \(host) exceeded \(Self.maxIdentityLineBytes) bytes; dropping")
+            disconnect()
+            return
+        case .failure(.timedOut):
+            PairfoilLog("[DeviceConnection] No identity from \(host) within \(Self.identityTimeout) s; dropping")
+            disconnect()
+            return
+        case .failure(.closed):
+            PairfoilLog("[DeviceConnection] \(host) closed the connection before sending its identity")
+            disconnect()
+            return
         }
 
         // The device ID names files and folders, so a peer without a valid
@@ -275,8 +318,22 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             disconnect()
             return
         }
+        // A connection meant for another device or protocol is not ours to
+        // answer (KDE Connect checks the same two fields).
+        if let target = packet.string(for: "targetDeviceId"), !target.isEmpty, target != DeviceIdentity.shared.deviceId {
+            PairfoilLog("[DeviceConnection] Dropping \(host): it was looking for \(target), not this Mac")
+            disconnect()
+            return
+        }
+        if packet.has("targetProtocolVersion"),
+           packet.int(for: "targetProtocolVersion", default: NetworkPacket.protocolVersion) != NetworkPacket.protocolVersion {
+            PairfoilLog("[DeviceConnection] Dropping \(host): it asked for another protocol version")
+            disconnect()
+            return
+        }
         PairfoilLog("[DeviceConnection] Received incoming plaintext connection packet from \(info.deviceId)")
         self.targetDeviceId = info.deviceId
+        self.plaintextProtocolVersion = info.protocolVersion
 
         // Incoming connection starts SSL in CLIENT mode (KDE Connect v8 protocol inversion)
         self.startTLS(isServer: false)
@@ -321,6 +378,12 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
         extractPeerCertificate()
         setupReadSource()
+        // The identity after TLS gets the same short time as the one before.
+        connectionQueue.asyncAfter(deadline: .now() + Self.identityTimeout) { [weak self] in
+            guard let self, !self.isDisconnected, self.peerDeviceInfo == nil else { return }
+            PairfoilLog("[DeviceConnection] No identity from \(self.host) within \(Self.identityTimeout) s of TLS; dropping")
+            self.disconnect()
+        }
 
         let fullIdentity = DeviceIdentity.shared.toDeviceInfo().toFullIdentityPacket()
         send(packet: fullIdentity)
@@ -351,13 +414,13 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
                 lock.withLock {
                     readBuffer.append(readChunk, count: bytesRead)
                 }
-                processReadBuffer()
+                guard processReadBuffer() else { return }
                 // Whatever is left is an incomplete packet. If it is already too big
                 // the peer is broken; clearing it would desync the stream, so drop
                 // the connection instead.
                 let pending = lock.withLock { readBuffer.count }
-                if pending > Self.maxPacketBytes {
-                    PairfoilLog("[DeviceConnection] Packet from \(host) exceeded \(Self.maxPacketBytes) bytes without a terminator; disconnecting")
+                if pending > packetLimit {
+                    PairfoilLog("[DeviceConnection] Packet from \(host) exceeded \(packetLimit) bytes without a terminator; disconnecting")
                     disconnect()
                     return
                 }
@@ -385,7 +448,15 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         }
     }
 
-    private func processReadBuffer() {
+    /// How big one packet may be: small until the peer has proved it is a
+    /// paired device, since anyone on the network can get this far.
+    private var packetLimit: Int {
+        pairState == .paired ? Self.maxPacketBytes : unpairedPacketLimit
+    }
+
+    /// Handles every complete packet in the buffer. False if the connection
+    /// was dropped and nothing more should be read.
+    private func processReadBuffer() -> Bool {
         var linesToProcess: [Data] = []
         lock.withLock {
             // Only bytes not yet searched, and what's been read is removed
@@ -402,50 +473,80 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         }
 
         for lineData in linesToProcess {
+            // Checked per packet: the identity that verifies a paired
+            // device can arrive in the same read as its first large packet.
+            if lineData.count > packetLimit {
+                PairfoilLog("[DeviceConnection] Packet of \(lineData.count) bytes from \(host) exceeds \(packetLimit); disconnecting")
+                disconnect()
+                return false
+            }
             do {
                 let packet = try NetworkPacket.unserialize(from: lineData)
-                handlePacket(packet)
+                guard handlePacket(packet) else { return false }
             } catch {
                 PairfoilLog("[DeviceConnection] Failed to parse JSON packet: \(error)")
             }
         }
+        return true
     }
 
-    private func handlePacket(_ packet: NetworkPacket) {
-        // Handshake stage: receiving full encrypted identity
-        if peerDeviceInfo == nil, packet.type == PacketType.identity {
-            if let info = DeviceInfo.from(packet: packet) {
-                self.peerDeviceInfo = info
-                checkTrustStatus()
-                PairfoilLog("[DeviceConnection] Received full identity from \(info.deviceName) (\(info.deviceId))")
-                delegate?.deviceConnectionDidConnect(self)
-
-                if self.pendingPairingRequest && self.pairState != .paired {
-                    self.pendingPairingRequest = false
-                    self.requestPairingNow()
-                }
-                return
+    /// False if the packet ended the connection.
+    private func handlePacket(_ packet: NetworkPacket) -> Bool {
+        // The first packet after TLS must be the full identity, and it must
+        // name the device this connection was opened for: the one we
+        // dialled, or the one the plaintext identity named. Anything else
+        // is a peer changing its story halfway, which KDE Connect refuses
+        // too, and would leave PairfoilService's bookkeeping filed under
+        // the wrong device.
+        if peerDeviceInfo == nil {
+            guard packet.type == PacketType.identity, let info = DeviceInfo.from(packet: packet) else {
+                PairfoilLog("[DeviceConnection] Dropping \(host): sent \(packet.type) before its identity")
+                disconnect()
+                return false
             }
+            if let expected = targetDeviceId, info.deviceId != expected {
+                PairfoilLog("[DeviceConnection] Dropping \(host): it said it was \(expected), then \(info.deviceId)")
+                disconnect()
+                return false
+            }
+            if let version = plaintextProtocolVersion, info.protocolVersion != version {
+                PairfoilLog("[DeviceConnection] Dropping \(host): protocol version changed from \(version) to \(info.protocolVersion)")
+                disconnect()
+                return false
+            }
+            self.peerDeviceInfo = info
+            checkTrustStatus()
+            PairfoilLog("[DeviceConnection] Received full identity from \(info.deviceName) (\(info.deviceId))")
+            delegate?.deviceConnectionDidConnect(self)
+
+            if self.pendingPairingRequest && self.pairState != .paired {
+                self.pendingPairingRequest = false
+                self.requestPairingNow()
+            }
+            return true
         }
 
         if packet.type == PacketType.pair {
             handlePairPacket(packet)
-            return
+            return true
         }
 
         // Everything else is plugin traffic, which only a verified, paired peer may send.
         guard pairState == .paired else {
             PairfoilLog("[DeviceConnection] Dropping \(packet.type) from unpaired peer \(host)")
-            return
+            return true
         }
         delegate?.deviceConnection(self, didReceivePacket: packet)
+        return true
     }
 
     private func extractPeerCertificate() {
-        guard let ctx = sslContext, let fingerprint = SocketTLS.peerFingerprint(ctx) else {
+        guard let ctx = sslContext, let certificate = SocketTLS.peerCertificate(ctx) else {
             PairfoilLog("[DeviceConnection] Warning: could not read the peer certificate from \(host)")
             return
         }
+        let fingerprint = SocketTLS.fingerprint(of: certificate)
+        self.peerCertificateData = SecCertificateCopyData(certificate) as Data
         self.peerCertificateFingerprint = fingerprint
         PairfoilLog("[DeviceConnection] Peer certificate fingerprint: \(fingerprint)")
     }
@@ -551,6 +652,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             PairfoilLog("[DeviceConnection] Ignoring a pairing request from \(info.deviceName): the clocks differ by \(abs(timestamp - now)) seconds")
             return
         }
+        pairingTimestamp = timestamp
         pairState = .requestedByPeer
         startPairingTimeout()
         delegate?.deviceConnection(self, didUpdatePairState: .requestedByPeer)
@@ -593,9 +695,10 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             return
         }
         guard pairState == .notPaired else { return }
+        let timestamp = Int64(Date().timeIntervalSince1970)
+        pairingTimestamp = timestamp
         self.pairState = .requested
         startPairingTimeout()
-        let timestamp = Int64(Date().timeIntervalSince1970)
         let packet = NetworkPacket(
             type: PacketType.pair,
             body: [

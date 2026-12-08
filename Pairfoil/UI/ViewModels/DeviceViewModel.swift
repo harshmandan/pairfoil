@@ -66,6 +66,9 @@ final class DeviceViewModel: Identifiable, Hashable {
 
     /// True between asking a nearby device to pair and it answering.
     var isAwaitingPairing = false
+    /// While this Mac's pairing request waits for an answer: the code the
+    /// device shows for it, which the user should compare.
+    var pairingVerificationKey: String?
     /// Whether the device accepts lock requests. KDE Connect for Android has no
     /// lock feature, so this is only true for desktops running KDE Connect.
     /// Whether there's anything to set the volume of: on Android, a media app

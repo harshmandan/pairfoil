@@ -33,6 +33,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     }
     @Published var connectedDevices: [String: DeviceConnection] = [:]
     @Published var incomingPairRequest: (connection: DeviceConnection, info: DeviceInfo)?
+    /// The verification key of each pairing this Mac asked for and the device
+    /// hasn't answered yet, by device ID. The phone shows the same key.
+    @Published var outgoingPairingKeys: [String: String] = [:]
     @Published var tailscaleStatus: TailscaleStatus = .notInstalled
 
     let trustStore = TrustStore.shared
@@ -126,7 +129,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor [weak self] in self?.redialPairedDevices() }
+            Task { @MainActor [weak self] in
+                // A listener that couldn't bind may be able to now.
+                self?.tcpListener.restartIfNeeded()
+                self?.udpDiscovery.restartIfNeeded()
+                self?.redialPairedDevices()
+            }
         }
         monitor.start(queue: .main)
         pathMonitor = monitor

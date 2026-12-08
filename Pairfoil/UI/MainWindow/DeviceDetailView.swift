@@ -146,8 +146,14 @@ struct NearbyDeviceView: View {
                     ProgressView()
                     Text("Accept the request on \(device.name) to finish pairing.")
                         .foregroundStyle(.secondary)
+                    if let key = device.pairingVerificationKey {
+                        VerificationKeyView(key: key, deviceName: device.name)
+                            .padding(12)
+                            .frame(maxWidth: .infinity)
+                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+                    }
                 }
-                .frame(height: 64)
+                .frame(minHeight: 64)
             } else {
                 Button {
                     device.pair()
@@ -329,20 +335,11 @@ struct PairRequestSheet: View {
                     .multilineTextAlignment(.center)
             }
 
-            if let fingerprint = request.fingerprint {
-                VStack(spacing: 6) {
-                    Text("Device certificate")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    VStack(spacing: 2) {
-                        ForEach(FingerprintFormat.rows(fingerprint), id: \.self) { Text($0) }
-                    }
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity)
-                .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+            if let key = request.verificationKey {
+                VerificationKeyView(key: key, deviceName: request.deviceName)
+                    .padding(12)
+                    .frame(maxWidth: .infinity)
+                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
             }
 
             HStack(spacing: 12) {

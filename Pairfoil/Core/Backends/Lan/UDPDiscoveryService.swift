@@ -31,6 +31,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .userInitiated)
     private var broadcastTimer: DispatchSourceTimer?
     private var isRunning = false
+    private var listenPort = UDPDiscoveryService.defaultPort
+    /// Set while the port couldn't be bound; tries again every 10 s.
+    private var bindRetryTimer: DispatchSourceTimer?
     private var knownTargetIPs = Set<String>()
     /// The user's phones on their Tailscale network, refreshed by PairfoilService.
     private var tailscaleTargetIPs = Set<String>()
@@ -109,16 +112,49 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     func start(listenPort: UInt16 = UDPDiscoveryService.defaultPort) {
         guard !isRunning else { return }
         isRunning = true
+        self.listenPort = listenPort
 
-        setupSocket(port: listenPort)
+        if !setupSocket(port: listenPort) {
+            queue.async { self.scheduleBindRetry() }
+        }
         startBroadcasting()
     }
 
-    private func setupSocket(port: UInt16) {
+    /// Binds again straight away if the port couldn't be bound before, as
+    /// after a network change.
+    func restartIfNeeded() {
+        queue.async {
+            guard self.isRunning, self.socketFD < 0 else { return }
+            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+        }
+    }
+
+    /// Without a socket Pairfoil neither hears phones nor announces itself,
+    /// so a failed bind (another app holding the port) is retried rather
+    /// than given up on for the rest of the session. On `queue`.
+    private func scheduleBindRetry() {
+        guard bindRetryTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.socketFD < 0 else { return }
+            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+        }
+        timer.resume()
+        bindRetryTimer = timer
+    }
+
+    private func cancelBindRetry() {
+        bindRetryTimer?.cancel()
+        bindRetryTimer = nil
+    }
+
+    @discardableResult
+    private func setupSocket(port: UInt16) -> Bool {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             PairfoilLog("[UDPDiscovery] Failed to create UDP socket: \(errno)")
-            return
+            return false
         }
 
         // Behind a socket content filter a blocking send can sleep forever, and this
@@ -141,9 +177,14 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         }
 
         if bindResult < 0 {
-            PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(errno)")
+            let error = errno
+            if error == EADDRINUSE {
+                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again every 10 s")
+            } else {
+                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again every 10 s")
+            }
             close(fd)
-            return
+            return false
         }
 
         self.socketFD = fd
@@ -158,6 +199,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         source.resume()
         self.readSource = source
         PairfoilLog("[UDPDiscovery] Listening for UDP discovery broadcasts on port \(port)")
+        return true
     }
 
     private func readDatagram() {

@@ -35,12 +35,8 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
 
     // MARK: - Lookup
 
-    /// The contact on `deviceId` with this phone number.
-    func contact(for number: String, on deviceId: String) -> Contact? {
-        books[deviceId]?.contact(for: number)
-    }
-
-    /// Same, safe from any thread (the notification plugins run off the main thread).
+    /// The contact on `deviceId` with this phone number, safe from any thread
+    /// (the notification plugins run off the main thread).
     func contactNow(for number: String, on deviceId: String) -> Contact? {
         queue.sync { working[deviceId]?.contact(for: number) }
     }

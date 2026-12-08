@@ -93,20 +93,15 @@ final class SettingsViewModel {
     func setLaunchAtLogin(_ enabled: Bool) {
         let service = SMAppService.mainApp
         do {
-            if enabled {
-                if service.status != .enabled {
-                    try service.register()
-                }
-            } else {
-                if service.status == .enabled {
-                    try service.unregister()
-                }
+            if enabled, service.status != .enabled {
+                try service.register()
+            } else if !enabled, service.status == .enabled {
+                try service.unregister()
             }
-            self.launchAtLogin = (service.status == .enabled)
         } catch {
             PairfoilLog("[SettingsViewModel] Failed to toggle launch at login: \(error)")
-            self.launchAtLogin = (service.status == .enabled)
         }
+        checkLaunchAtLoginStatus()
     }
 
     // MARK: - Mocks for Previews

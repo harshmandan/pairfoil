@@ -298,7 +298,11 @@ extension PairfoilService {
         tailscaleTimer?.cancel()
         tailscaleTimer = nil
         guard poll else { return }
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        // On the main queue: the service is main-actor isolated, so its
+        // handler must run there (Swift 6 traps a main-actor closure called
+        // from a background queue). The handler only reads a setting and
+        // starts the CLI run off the main thread.
+        let timer = DispatchSource.makeTimerSource(queue: .main)
         // Peers come and go as phones sleep or switch networks; a minute keeps
         // reconnection quick without spawning the CLI constantly.
         timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(10))

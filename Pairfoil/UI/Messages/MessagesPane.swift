@@ -359,7 +359,9 @@ private struct ThreadRow: View, Equatable {
                         .fontWeight(.semibold)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(MessageDate.short(summary.date))
+                    // Turns from a time into "Yesterday" at midnight without
+                    // waiting for something else to redraw the row.
+                    RelativeTimeText(summary.date, daily: { date, now in MessageDate.short(date, now: now) })
                         .font(.caption)
                         .foregroundStyle(secondary)
                 }

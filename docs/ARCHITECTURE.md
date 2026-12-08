@@ -70,7 +70,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 | `RemoteControl/` | `plugins/remotecontrol` | moves the phone's pointer through KDE Connect's mouse receiver there; the panel is `UI/Remote/` |
 | `RemoteKeyboard/` | `plugins/remotekeyboard` | types on the phone through KDE Connect's keyboard there; the panel is `UI/Remote/` |
 | `RunCommand/` | `plugins/runcommand` | |
-| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB |
+| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB. `RecentPhotos/` reads the camera roll for the popover |
 | `Share/` | `plugins/share` | |
 | `Sms/` | `plugins/sms` | |
 | `SystemVolume/` | `plugins/systemvolume` | |
@@ -172,6 +172,75 @@ Devices shows the version of each connected device.
   a data race is a compile error and a closure that runs off the actor it was
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
+
+## Photos
+
+The phone's photos on the Mac, read over the same SFTP server as the Finder
+drive, whether or not the drive is on: the popover's strip of the newest 12,
+and each phone's Photos page in the main window
+(`Plugins/Sftp/RecentPhotos/`, `UI/MenuBar/PopoverPhotos.swift`,
+`UI/Photos/`). KDE Connect has no packet for a camera roll.
+
+- **Gates.** Off until Settings › General › Show phone photos is on (the
+  stored key is still `pairfoil_menubar_recent_photos`). Only while the
+  phone is connected and its `sftp` plugin switch is on; the sidebar's
+  Photos row follows both. Over Tailscale both wait for a "Load Anyway",
+  since the phone may be on mobile data.
+- **Folders.** Chosen per phone (Settings › Devices › Photo Folders, or the
+  page's album menu), kept relative to a storage volume under
+  `pairfoil_photos_folders_<device>`, so unpairing removes it with the
+  device's other defaults. Camera (`DCIM/Camera`) and Screenshots to start
+  with; Screenshots stands for both `Pictures/Screenshots` and
+  `DCIM/Screenshots`. The sheet offers what it finds under `DCIM`,
+  `Pictures` and `Movies` plus Download and WhatsApp's folders, and any
+  other folder by browsing the phone. Per phone rather than in General,
+  since every maker files photos differently. Each chosen folder is an
+  album; All is all of them. A volume that is itself DCIM (older Android's
+  shared folders) is handled.
+- **Session.** `PhotoLibrary` (an actor, one per phone, shared by the strip,
+  the page and the folder sheet) has an `SFTPTransport` of its own, so
+  closing it never cuts the drive's session, and closes it 20 s after its
+  last use. Not ADB: its reads stream the whole file.
+- **Listing.** A folder is stat'ed first; its listing (READDIR, which
+  carries each entry's size and date) is reused while the folder's date
+  hasn't moved, for up to 10 minutes in case the phone's storage layer
+  doesn't move folder dates. Kept as `PhonePhoto` (path, size, date, kind)
+  and subfolder names only. A long listing reports its count as replies
+  come, and stops between replies if the page closes. Hidden names
+  (`.trashed-…`, `.pending-…`) are skipped.
+- **Thumbnails.** A JPEG's first 64 KB hold its EXIF thumbnail, which
+  `PhotoThumbnailer` parses by hand (IFD1, turned by IFD0's orientation).
+  Anything else up to 8 MB (PNG screenshots, HEIC) is fetched whole for a
+  thumbnail and then deleted; larger files and videos get a placeholder.
+  At most three at a time go to the phone, newest request first
+  (`RequestGate`), so on a fast scroll the cells on screen go first and a
+  cell scrolled away before its turn costs nothing; a whole-file fetch
+  whose every waiter gave up is cancelled.
+- **The page.** A `LazyVGrid` under pinned date headings (Today, Yesterday,
+  weekdays for the last week, then months; `PhotoSections`). The grid holds
+  300 photos and grows by 300 as its end comes into view (`PhotoPaging`),
+  so a 20,000-photo album isn't laid out at once. Column count is worked
+  out from the width so the arrow keys know a row. Selection as in Finder
+  (`PhotoSelection`). Copy, Save, Open and Quick Look fetch the photos
+  whole, one after another, with progress by bytes and a Cancel that stops
+  the download under way (`PhotoBatch`; `SFTPClient.download` checks for
+  cancellation). Dragging several at once needs macOS 26
+  (`dragContainer`); on 15 a drag carries one photo. Space or a
+  double-click shows one large (`PhotoViewer`), fetching only that one; a
+  video downloads only on Play. Drops on the page don't send files back to
+  the phone.
+- **Cache.** `Caches/Pairfoil/Photos/<device>/`: `Thumbnails/` and, once
+  someone copies, saves, opens, views or drags one, whole photos in
+  `Files/`. Separate caps for every phone together, least recently used
+  first: 256 MB of thumbnails (about 10,000) and 512 MB of whole photos.
+  Apart, so one video opened can't push out a whole roll of thumbnails,
+  each of which costs the phone a read to make again. The file just
+  fetched is never the one dropped. Out of Spotlight. Removed when the
+  phone is unpaired (`forgetDevice`) and when the setting is turned off.
+- **When.** The strip: each time the popover opens, at most every 30 s, and
+  on its Refresh button. The page: when it opens and on Refresh (⌘R).
+  Nothing runs in the background; closing the page stops its listing and
+  thumbnail loads. A Copy or Save already started finishes.
 
 ## Widgets
 

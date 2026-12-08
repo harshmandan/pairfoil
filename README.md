@@ -28,6 +28,7 @@ Pairfoil is a native macOS app for **KDE Connect**, the free Android app. Pair y
 | Notifications | The phone's notifications as Mac banners. Reply inline, dismiss on both sides, copy one-time codes in one click |
 | Messages | Read texts with their photos, and reply or start new ones from the Mac. Contact names and both SIMs |
 | Files | Send files both ways, and browse the phone in Finder as a drive |
+| Photos | The phone's newest photos in the menu bar, and a Photos page with all of them: albums for the folders you choose, newest first, with Quick Look and a large view. Copy, save, open or drag them out. Off until you turn it on |
 | Clipboard | Copy on one, paste on the other. Password-manager copies stay on the Mac |
 | Media | The phone's music in the Mac's Now Playing, and the Mac's music on the phone |
 | Calls | A call card on the Mac, and media pauses while you talk |

@@ -46,6 +46,8 @@ nonisolated struct DeviceStorage: @unchecked Sendable {
     var attachmentsRoot: URL { caches.appendingPathComponent("PairfoilAttachments", isDirectory: true) }
     var notificationImagesRoot: URL { caches.appendingPathComponent("Pairfoil/NotificationImages", isDirectory: true) }
     var appGlyphsRoot: URL { caches.appendingPathComponent("Pairfoil/AppGlyphs", isDirectory: true) }
+    /// Recent Photos' thumbnails and fetched photos, a folder per phone.
+    var recentPhotosRoot: URL { caches.appendingPathComponent("Pairfoil/Photos", isDirectory: true) }
 
     /// The phone drive's staged uploads for one device.
     func driveStaging(for deviceId: String) -> URL {

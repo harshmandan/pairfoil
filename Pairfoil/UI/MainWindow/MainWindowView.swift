@@ -10,7 +10,7 @@ import SwiftUI
 import AppKit
 
 enum DeviceSection: String, CaseIterable, Identifiable {
-    case overview, messages, notifications, files, commands
+    case overview, messages, notifications, files, photos, commands
 
     var id: Self { self }
 
@@ -20,6 +20,7 @@ enum DeviceSection: String, CaseIterable, Identifiable {
         case .messages: String(localized: "Messages")
         case .notifications: String(localized: "Notifications")
         case .files: String(localized: "Files")
+        case .photos: String(localized: "Photos")
         case .commands: String(localized: "Commands")
         }
     }
@@ -30,6 +31,7 @@ enum DeviceSection: String, CaseIterable, Identifiable {
         case .messages: "message"
         case .notifications: "bell"
         case .files: "folder"
+        case .photos: "photo.on.rectangle"
         case .commands: "terminal"
         }
     }
@@ -257,6 +259,9 @@ private struct DeviceSidebarRow: View {
     let device: DeviceViewModel
     @Binding var isExpanded: Bool
     let onUnpair: () -> Void
+    /// Read here so the Photos row comes and goes with the setting, which
+    /// `shows` reads from the defaults.
+    @AppStorage(RecentPhotos.settingKey) private var showsPhotos = false
 
     /// The sections under a device. Its own row is the overview.
     private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
@@ -265,7 +270,7 @@ private struct DeviceSidebarRow: View {
         if device.isConnected {
             DisclosureGroup(isExpanded: $isExpanded) {
                 // A page whose plugin is turned off for the device isn't listed.
-                ForEach(Self.childSections.filter(device.shows)) { section in
+                ForEach(Self.childSections.filter { device.shows($0) && ($0 != .photos || showsPhotos) }) { section in
                     Label(section.title, systemImage: section.systemImage)
                         .badge(badgeCount(for: section))
                         // The badge is a bare number; said with what it counts.
@@ -290,7 +295,7 @@ private struct DeviceSidebarRow: View {
         case .notifications: device.notifications.count
         case .messages: device.unreadMessageCount
         case .files: device.activeTransferCount
-        case .overview, .commands: 0
+        case .overview, .photos, .commands: 0
         }
     }
 
@@ -302,7 +307,7 @@ private struct DeviceSidebarRow: View {
         case .messages: Text("\(count) unread")
         case .notifications: Text("^[\(count) notification](inflect: true)")
         case .files: Text("^[\(count) transfer](inflect: true) in progress")
-        case .overview, .commands: Text(verbatim: "")
+        case .overview, .photos, .commands: Text(verbatim: "")
         }
     }
 

@@ -43,6 +43,7 @@ As of Pairfoil 1.9.1.
 - [x] Files from the phone land in Downloads, with progress
 - [x] Clipboard sync both ways (text)
 - [x] **Your phone as a drive.** While it's connected, the phone is mounted in Finder as a drive named after it, with an eject button. Files are read from the phone as you open them, so videos play right away. Works over Wi-Fi and Tailscale, with an optional ADB mode, and needs no administrator password or system extension. Eject and mount it from the Files tab.
+- [x] **Recent photos in the menu bar.** The phone's newest photos and screenshots as thumbnails, as on a Chromebook's Phone Hub. Click for a larger look; copy, save, open or drag one out. Turn it on in Settings › General.
 
 ### Media and controls
 - [x] See what's playing on the phone, with album art and playback controls

@@ -394,6 +394,9 @@
     "Couldn't find “%@”. Check the address, and that Tailscale is connected if you're using it." : {
 
     },
+    "Couldn't get %@ from the phone. %@" : {
+
+    },
     "Couldn't mount" : {
 
     },
@@ -679,7 +682,13 @@
     "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window." : {
 
     },
+    "Load Anyway" : {
+
+    },
     "Load Earlier Messages" : {
+
+    },
+    "Load photos over Tailscale, which may use your phone's mobile data" : {
 
     },
     "Local Network" : {
@@ -698,6 +707,9 @@
 
     },
     "Look for Devices" : {
+
+    },
+    "Look for new photos" : {
 
     },
     "Looking for %@…" : {
@@ -725,6 +737,9 @@
 
     },
     "Missed call" : {
+
+    },
+    "More" : {
 
     },
     "More for %@" : {
@@ -825,6 +840,9 @@
 
     },
     "No phone connected" : {
+
+    },
+    "No photos or screenshots found." : {
 
     },
     "None" : {
@@ -1020,6 +1038,12 @@
     "Phones aren't mounted as drives. You can change this in Settings › Files." : {
 
     },
+    "Photo, %@" : {
+
+    },
+    "Photos load when your phone is on the same network." : {
+
+    },
     "Ping" : {
 
     },
@@ -1056,7 +1080,13 @@
     "Ready to pair" : {
 
     },
+    "Recent Photos" : {
+
+    },
     "Reduce motion" : {
+
+    },
+    "Refresh" : {
 
     },
     "Reject" : {
@@ -1111,6 +1141,9 @@
 
     },
     "Runs with /bin/sh" : {
+
+    },
+    "Save to %@" : {
 
     },
     "SIM %lld" : {
@@ -1222,6 +1255,9 @@
     "Show phone notifications and let you reply from banners." : {
 
     },
+    "Show recent photos" : {
+
+    },
     "Show the phone's music in Now Playing" : {
 
     },
@@ -1232,6 +1268,9 @@
 
     },
     "Shows %@ in Finder as a drive. Checked when the phone connects." : {
+
+    },
+    "Shows your phone's newest photos and screenshots in the menu bar. Pairfoil reads them over KDE Connect's file sharing and keeps small previews on this Mac until you turn this off." : {
 
     },
     "Shuffle Off" : {
@@ -1531,6 +1570,12 @@
       }
     },
     "Version %@ is the newest version." : {
+
+    },
+    "Video, %@" : {
+
+    },
+    "View" : {
 
     },
     "Volume" : {

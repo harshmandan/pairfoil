@@ -65,6 +65,8 @@ struct MenuBarView: View {
                     PopoverNowPlaying(device: device)
                         .staggeredEntrance(2)
                 }
+                PopoverRecentPhotos(device: device) { open(.photos, on: device) }
+                    .staggeredEntrance(2)
             } else if let problem = appModel.identityProblem {
                 PopoverIdentityProblem(message: problem)
                     .staggeredEntrance(1)
@@ -153,6 +155,8 @@ struct MenuBarView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard popoverWindow.isSender(of: note) else { return }
             readClipboard()
+            // Each opening is a look at the phone; it throttles itself.
+            if let device = appModel.primaryDevice { RecentPhotos.shared.refreshIfStale(device) }
             // The popover is kept between openings, and would open with
             // the row last chosen still highlighted.
             focus = .popover

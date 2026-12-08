@@ -6,6 +6,7 @@
 //  connect to anything. Better than quitting at launch with no word.
 //
 
+import AppKit
 import SwiftUI
 
 struct PopoverIdentityProblem: View {
@@ -33,5 +34,19 @@ struct PopoverIdentityProblem: View {
         .padding(.horizontal, PopoverMetrics.textInset)
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+
+        // The identity is read once at launch, so trying again means
+        // relaunching; macOS asks for the keychain again as it starts.
+        MenuRow(title: String(localized: "Try Again"),
+                subtitle: String(localized: "Relaunches Pairfoil; macOS asks for the keychain again")) {
+            Relauncher.relaunchAfterExit(Bundle.main.bundleURL)
+            NSApp.terminate(nil)
+        }
+        MenuRow(title: String(localized: "Open Keychain Access")) {
+            // Found by bundle ID: macOS has moved Keychain Access between releases.
+            if let keychainAccess = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.keychainaccess") {
+                NSWorkspace.shared.openApplication(at: keychainAccess, configuration: .init())
+            }
+        }
     }
 }

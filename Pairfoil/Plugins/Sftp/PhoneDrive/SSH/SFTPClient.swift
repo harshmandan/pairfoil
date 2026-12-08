@@ -123,7 +123,15 @@ actor SFTPClient {
             await connection.close()
             throw error
         }
-        return try await start(over: connection, receiving: stream)
+        // The SSH session is open by now; if SFTP doesn't start on it (no
+        // VERSION reply, a malformed one), nothing else holds the connection,
+        // so close it here or its socket and reader stay open.
+        do {
+            return try await start(over: connection, receiving: stream)
+        } catch {
+            await connection.close()
+            throw error
+        }
     }
 
     /// Starts SFTP over an open channel. Tests pass an in-memory server here.

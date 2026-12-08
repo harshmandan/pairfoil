@@ -485,6 +485,9 @@
     "Ejected" : {
 
     },
+    "Encryption" : {
+      "comment" : "Settings › Devices: the TLS version of the device's connection, such as TLS 1.2"
+    },
     "Enter the address and port from Wireless debugging." : {
 
     },

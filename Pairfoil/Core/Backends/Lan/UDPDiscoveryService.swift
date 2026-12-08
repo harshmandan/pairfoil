@@ -18,18 +18,10 @@ nonisolated protocol UDPDiscoveryDelegate: AnyObject, Sendable {
 nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     static let defaultPort: UInt16 = 1716
     weak var delegate: UDPDiscoveryDelegate?
-    /// Paired devices, read on `queue`, so the routine announcement can be
-    /// skipped when every one of them is already connected.
-    private var pairedDeviceIds: Set<String> = []
-
-    func setPairedDeviceIds(_ ids: Set<String>) {
-        queue.async { self.pairedDeviceIds = ids }
-    }
 
     private var socketFD: Int32 = -1
     private var readSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .userInitiated)
-    private var broadcastTimer: DispatchSourceTimer?
     private var isRunning = false
     private var listenPort = UDPDiscoveryService.defaultPort
     /// Set while the port couldn't be bound; tries again every 10 s.
@@ -133,7 +125,10 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         if !setupSocket(port: listenPort) {
             queue.async { self.scheduleBindRetry() }
         }
-        startBroadcasting()
+        // Once on start, as KDE Connect desktop does. Later announcements are
+        // PairfoilService's to schedule (DiscoverySchedule): it knows about
+        // sleep, network changes and the user looking.
+        broadcastPresence()
     }
 
     /// Binds again straight away if the port couldn't be bound before, as
@@ -265,8 +260,8 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         delegate?.didDiscoverDevice(host: senderIP, port: tcpPort, deviceInfo: deviceInfo)
     }
 
-    /// Announces this Mac. `routine` is the periodic background announcement:
-    /// it skips devices that are already connected, because KDE Connect on
+    /// Announces this Mac. `routine` is one Pairfoil makes on its own (after
+    /// a wake or network change, or while a paired device is away): it skips devices that are already connected, because KDE Connect on
     /// Android answers every announcement by opening a fresh connection, which
     /// would otherwise churn a healthy one every cycle.
     func broadcastPresence(routine: Bool = false) {
@@ -296,25 +291,6 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
             self.lastDirectPresenceSent[host] = Date()
             self.sendDatagram(data: data, toIP: host)
         }
-    }
-
-    private func startBroadcasting() {
-        // Initial announcement to every candidate, connected phones included
-        broadcastPresence()
-
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + .seconds(15), repeating: .seconds(45), leeway: .seconds(10))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            // With every paired device connected there's nobody to invite;
-            // pairing a new one starts a full search of its own.
-            if !self.pairedDeviceIds.isEmpty,
-               let delegate = self.delegate,
-               self.pairedDeviceIds.allSatisfy(delegate.isDeviceConnected) { return }
-            self.broadcastPresence(routine: true)
-        }
-        timer.resume()
-        self.broadcastTimer = timer
     }
 
     private func getBroadcastAddresses() -> [String] {

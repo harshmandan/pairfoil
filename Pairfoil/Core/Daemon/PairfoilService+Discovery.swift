@@ -6,6 +6,8 @@
 //
 
 import Foundation
+import AppKit
+import Combine
 
 extension PairfoilService {
     // MARK: - UDP Discovery Delegate
@@ -88,10 +90,15 @@ extension PairfoilService {
         }
     }
 
-    /// The broadcast timer doesn't run during sleep, so without this a phone
-    /// waits out whatever was left of the interval. Wi-Fi takes a few seconds
-    /// to come back, hence more than one announcement.
+    /// Nothing is announced while asleep, so without this a phone would wait
+    /// for the next scheduled announcement. Wi-Fi takes a few seconds to come
+    /// back, hence more than one announcement.
     func announceAfterWake() {
+        isSystemAsleep = false
+        // A wake that leaves the displays off posts screensDidSleep again.
+        areDisplaysAsleep = false
+        discoverySchedule.reset(.woke)
+        restartAnnouncements()
         redialPairedDevices()
         wakeTask?.cancel()
         wakeTask = Task {
@@ -99,10 +106,117 @@ extension PairfoilService {
             for second in [1.0, 4, 10] {
                 try? await Task.sleep(for: .seconds(second - elapsed))
                 elapsed = second
-                guard !Task.isCancelled, isRunning else { return }
+                guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
                 udpDiscovery.broadcastPresence(routine: true)
             }
             refreshTailscale()
+        }
+    }
+
+    // MARK: - When to announce
+
+    /// Asleep, or the displays are off. Phones find this Mac by themselves
+    /// meanwhile: KDE Connect announces when it joins a network, and our
+    /// mDNS registration and listeners stay up.
+    var isIdle: Bool { isSystemAsleep || areDisplaysAsleep }
+
+    func observeActivity() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        wakeObserver = workspace.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.announceAfterWake() }
+        workspace.publisher(for: NSWorkspace.willSleepNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.isSystemAsleep = true
+                self?.updateDiscoveryActivity()
+            }
+            .store(in: &activityObservers)
+        workspace.publisher(for: NSWorkspace.screensDidSleepNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.areDisplaysAsleep = true
+                self?.updateDiscoveryActivity()
+            }
+            .store(in: &activityObservers)
+        workspace.publisher(for: NSWorkspace.screensDidWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.displaysDidWake() }
+            .store(in: &activityObservers)
+        // The popover, the main window (Nearby) or Settings coming forward:
+        // the user may be looking for a phone.
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.userOpenedWindow() }
+            .store(in: &activityObservers)
+    }
+
+    /// The user is back; a phone that came home meanwhile hears about us now
+    /// rather than at the end of a long backoff.
+    func displaysDidWake() {
+        areDisplaysAsleep = false
+        guard isRunning, !isSystemAsleep else { return }
+        discoverySchedule.reset(.woke)
+        udpDiscovery.broadcastPresence(routine: true)
+        restartAnnouncements()
+    }
+
+    /// Switching between windows shouldn't announce each time.
+    func userOpenedWindow() {
+        guard isRunning, Date.now.timeIntervalSince(lastUserLook) > 30 else { return }
+        refreshDiscovery(thorough: false)
+    }
+
+    /// KDE Connect desktop announces on every network change. A change comes
+    /// as a burst of path updates, hence the wait. Not while asleep: a dark
+    /// wake (Power Nap) brings the network up without the user.
+    func networkDidChange() {
+        networkChangeTask?.cancel()
+        networkChangeTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, isRunning, !isIdle else { return }
+            discoverySchedule.reset(.networkChanged)
+            udpDiscovery.broadcastPresence(routine: true)
+            restartAnnouncements()
+        }
+    }
+
+    /// Starts the schedule again from its first, shortest wait.
+    func restartAnnouncements() {
+        announceTask?.cancel()
+        announceTask = nil
+        updateDiscoveryActivity()
+    }
+
+    /// Call whenever a paired device connects or leaves, the pairings change,
+    /// or the Mac sleeps or wakes.
+    func updateDiscoveryActivity() {
+        guard isRunning else { return }
+        let paired = Set(trustStore.pairedDevices.keys)
+        let connected = paired.filter(isDeviceConnected)
+        if DiscoverySchedule.shouldAnnounce(paired: paired, connected: connected, idle: isIdle) {
+            if announceTask == nil { scheduleNextAnnouncement() }
+        } else if announceTask != nil || discoverySchedule.round > 0 {
+            announceTask?.cancel()
+            announceTask = nil
+            // The next device to leave starts again at the shortest wait.
+            discoverySchedule.reset(.deviceLeft)
+        }
+    }
+
+    /// The redial after a disconnect is what brings a phone back that only
+    /// dropped; this is for one that went somewhere and may come back
+    /// without announcing itself.
+    private func scheduleNextAnnouncement() {
+        let wait = discoverySchedule.nextInterval()
+        announceTask = Task { [weak self] in
+            // The leeway lets macOS fold the wakeup in with others.
+            try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(wait / 10))
+            guard let self, !Task.isCancelled else { return }
+            self.announceTask = nil
+            guard self.isRunning, !self.isIdle else { return }
+            self.udpDiscovery.broadcastPresence(routine: true)
+            self.updateDiscoveryActivity()
         }
     }
 

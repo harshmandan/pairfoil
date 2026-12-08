@@ -67,7 +67,19 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let mdnsDiscovery = MDNSDiscovery()
     var pairedDevicesObserver: AnyCancellable?
     var wakeObserver: AnyCancellable?
+    /// Sleep, display sleep and windows becoming key.
+    var activityObservers: Set<AnyCancellable> = []
     var wakeTask: Task<Void, Never>?
+    /// The routine announcements while a paired device is away.
+    var discoverySchedule = DiscoverySchedule()
+    var announceTask: Task<Void, Never>?
+    var networkChangeTask: Task<Void, Never>?
+    /// Between willSleep and didWake. A dark wake (Power Nap) runs code but
+    /// posts no didWake, so this stays set through it.
+    var isSystemAsleep = false
+    /// The displays are off: nobody is using the Mac.
+    var areDisplaysAsleep = false
+    var lastUserLook = Date.distantPast
     var redialTasks: [String: Task<Void, Never>] = [:]
     var pathMonitor: NWPathMonitor?
     var reachOutTasks: [String: Task<Void, Never>] = [:]
@@ -142,17 +154,13 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         tcpListener.start()
         udpDiscovery.start()
         mdnsDiscovery.start(advertising: DeviceIdentity.shared.toDeviceInfo(tcpPort: Int(tcpListener.activePort)))
-        udpDiscovery.setPairedDeviceIds(Set(trustStore.pairedDevices.keys))
-        // Sent on the main thread once a change has landed.
+        // Sent on the main thread before the change lands, hence the hop.
         pairedDevicesObserver = trustStore.objectWillChange.sink { [weak self] _ in
-            guard let self else { return }
-            self.udpDiscovery.setPairedDeviceIds(Set(self.trustStore.pairedDevices.keys))
+            DispatchQueue.main.async { self?.updateDiscoveryActivity() }
         }
         startTailscaleDiscovery()
-        wakeObserver = NSWorkspace.shared.notificationCenter
-            .publisher(for: NSWorkspace.didWakeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.announceAfterWake() }
+        observeActivity()
+        updateDiscoveryActivity()
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -161,6 +169,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
                 self?.tcpListener.restartIfNeeded()
                 self?.udpDiscovery.restartIfNeeded()
                 self?.redialPairedDevices()
+                self?.networkDidChange()
             }
         }
         monitor.start(queue: .main)
@@ -197,6 +206,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// on Android answers any announcement by opening a new connection and
     /// dropping its current one.
     func refreshDiscovery(thorough: Bool = true) {
+        lastUserLook = .now
+        discoverySchedule.reset(.userLooked)
+        restartAnnouncements()
         if thorough {
             udpDiscovery.broadcastPresence()
         } else {

@@ -101,34 +101,31 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     // MARK: - Command Management
 
     func addCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            self.commands.append(command)
-            self.saveCommands()
-        }
-        if let conn = connection {
-            sendConfig(to: conn)
-        }
+        edit(connection: connection) { $0.append(command); return true }
     }
 
     func removeCommand(id: String, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            self.commands.removeAll(where: { $0.id == id })
-            self.saveCommands()
-        }
-        if let conn = connection {
-            sendConfig(to: conn)
-        }
+        edit(connection: connection) { $0.removeAll(where: { $0.id == id }); return true }
     }
 
     func updateCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            if let index = self.commands.firstIndex(where: { $0.id == command.id }) {
-                self.commands[index] = command
-                self.saveCommands()
-            }
+        edit(connection: connection) { commands in
+            guard let index = commands.firstIndex(where: { $0.id == command.id }) else { return false }
+            commands[index] = command
+            return true
         }
-        if let conn = connection {
-            sendConfig(to: conn)
+    }
+
+    /// Saves the list if `change` returns true, then sends it to `connection`.
+    private func edit(connection: DeviceConnection?, _ change: (inout [RemoteCommand]) -> Bool) {
+        lock.withLock {
+            var edited = commands
+            guard change(&edited) else { return }
+            commands = edited
+            saveCommands()
+        }
+        if let connection {
+            sendConfig(to: connection)
         }
     }
 

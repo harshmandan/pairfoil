@@ -28,9 +28,6 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
 
     init() {}
 
-    func onConnected(connection: DeviceConnection) {}
-    func onDisconnected(connection: DeviceConnection) {}
-
     // MARK: - Packet Handling
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }

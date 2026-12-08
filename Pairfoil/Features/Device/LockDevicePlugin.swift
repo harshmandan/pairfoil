@@ -20,8 +20,6 @@ final class LockDevicePlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
     init() {}
 
-    func onConnected(connection: DeviceConnection) {}
-
     /// Its state belongs to the device, not the connection, and is kept.
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
 

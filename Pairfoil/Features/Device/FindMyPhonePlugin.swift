@@ -13,8 +13,6 @@ final class FindMyPhonePlugin: PairfoilPlugin, @unchecked Sendable {
 
     init() {}
 
-    func onConnected(connection: DeviceConnection) {}
-    func onDisconnected(connection: DeviceConnection) {}
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard packet.type == PacketType.findmyphoneRequest else { return }
         let name = connection.peerDeviceInfo?.deviceName ?? "Your phone"

@@ -59,8 +59,6 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         }
     }
 
-    func onDisconnected(connection: DeviceConnection) {}
-
     /// Its state belongs to the device, not the connection, and is kept.
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
 

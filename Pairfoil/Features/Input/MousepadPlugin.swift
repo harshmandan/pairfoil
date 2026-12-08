@@ -28,8 +28,6 @@ final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
         PairfoilLog("[MousepadPlugin] Sent keyboardstate {state: true} to \(connection.peerDeviceInfo?.deviceName ?? "device")")
     }
 
-    func onDisconnected(connection: DeviceConnection) {}
-
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard packet.type == Self.requestType else { return }
 

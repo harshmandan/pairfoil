@@ -11,9 +11,6 @@ final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
 
     init() {}
 
-    func onConnected(connection: DeviceConnection) {}
-    func onDisconnected(connection: DeviceConnection) {}
-
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard packet.type == PacketType.ping else { return }
 

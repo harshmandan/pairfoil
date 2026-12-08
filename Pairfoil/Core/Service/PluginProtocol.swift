@@ -38,6 +38,8 @@ protocol PairfoilPlugin: AnyObject, Sendable {
 }
 
 extension PairfoilPlugin {
+    func onConnected(connection: DeviceConnection) {}
+    func onDisconnected(connection: DeviceConnection) {}
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {
         onConnected(connection: new)
         onDisconnected(connection: old)

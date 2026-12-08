@@ -71,8 +71,8 @@ import ScreenCaptureKit
         let release = AvailableRelease(
             version: AppVersion("1.6")!, tag: "v1.6",
             // Release notes are written into dist/ only while releasing.
-            notes: ReleaseFeed.changelog(from: (try? String(contentsOfFile: #filePath.replacingOccurrences(
-                of: "PairfoilTests/UISnapshots.swift", with: "dist/notes-1.5.md"), encoding: .utf8)) ?? ""),
+            notes: (try? String(contentsOfFile: #filePath.replacingOccurrences(
+                of: "PairfoilTests/UISnapshots.swift", with: "dist/notes-1.5.md"), encoding: .utf8)) ?? "",
             pageURL: ReleaseFeed.releasesPage, archiveURL: ReleaseFeed.releasesPage,
             archiveSize: 2_900_000, archiveSHA256: nil)
         let updateStates: [(String, UpdateController.State)] = [

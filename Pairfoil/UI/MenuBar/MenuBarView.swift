@@ -65,7 +65,7 @@ struct MenuBarView: View {
                     PopoverNowPlaying(device: device)
                         .staggeredEntrance(2)
                 }
-                PopoverRecentPhotos(device: device)
+                PopoverRecentPhotos(device: device) { open(.photos, on: device) }
                     .staggeredEntrance(2)
             } else if let problem = appModel.identityProblem {
                 PopoverIdentityProblem(message: problem)

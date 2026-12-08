@@ -150,6 +150,9 @@ final class DeviceViewModel: Identifiable, Hashable {
         case .messages: isPluginEnabled(.sms)
         case .notifications: isPluginEnabled(.notifications)
         case .files: isPluginEnabled(.share) || isPluginEnabled(.sftp)
+        // Photos come over the Filesystem plugin's SFTP server, and only
+        // once the user has turned them on.
+        case .photos: isPluginEnabled(.sftp) && RecentPhotos.isEnabled(in: .standard)
         case .commands: isPluginEnabled(.runcommand)
         }
     }

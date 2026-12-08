@@ -12,6 +12,9 @@ struct DevicesSettings: View {
     @State private var deviceToUnpair: PairedDevice?
     /// The device whose plugins are being chosen.
     @State private var pluginsDevice: PairedDevice?
+    /// The device whose photo folders are being chosen.
+    @State private var photoFoldersDevice: PairedDevice?
+    @AppStorage(RecentPhotos.settingKey) private var showsPhotos = false
 
     var body: some View {
         Form {
@@ -33,6 +36,18 @@ struct DevicesSettings: View {
                     } label: {
                         Text("Plugins")
                         Text(Self.pluginSummary(for: device))
+                    }
+                    // Per phone, not in General beside the switch: each
+                    // maker files photos in its own folders.
+                    if showsPhotos {
+                        LabeledContent {
+                            Button("Choose…") { photoFoldersDevice = device }
+                                .accessibilityLabel("Choose photo folders for \(device.deviceName)…")
+                        } label: {
+                            Text("Photo Folders")
+                            Text(RecentPhotos.shared.folders(for: device.deviceId).folders
+                                .map(PhotoFolderChoice.displayName).formatted(.list(type: .and)))
+                        }
                     }
                     LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
                     // Said as the sidebar and the menu bar say it.
@@ -56,6 +71,7 @@ struct DevicesSettings: View {
         .formStyle(.grouped)
         .unpairConfirmation(for: $deviceToUnpair, name: \.deviceName) { viewModel.unpair(deviceId: $0.deviceId) }
         .sheet(item: $pluginsDevice) { DevicePluginsSettings(viewModel: viewModel, deviceId: $0.deviceId) }
+        .sheet(item: $photoFoldersDevice) { PhotoFoldersSheet(deviceId: $0.deviceId, deviceName: $0.deviceName) }
     }
 
     /// "All on", or which are off.

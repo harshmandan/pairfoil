@@ -12,6 +12,15 @@ struct PairfoilCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     let appModel: PairfoilAppModel
 
+    /// The Photos page on screen, if one is.
+    private var visibleGallery: PhotoGallery? {
+        guard let route = appModel.route, route.section == .photos else { return nil }
+        // Made here if need be, so its visibility is watched from the
+        // start; making one fetches nothing.
+        let gallery = RecentPhotos.shared.gallery(for: route.deviceId)
+        return gallery.isVisible ? gallery : nil
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About Pairfoil") { PairfoilCredits.showAboutPanel() }
@@ -26,8 +35,16 @@ struct PairfoilCommands: Commands {
             }
             .keyboardShortcut("k")
 
-            Button("Look for Devices") { appModel.refreshDiscovery() }
-                .keyboardShortcut("r")
+            // ⌘R refreshes what's in front: the Photos page while it's
+            // open, else the device list.
+            if let gallery = visibleGallery {
+                Button("Refresh Photos") { gallery.refresh() }
+                    .keyboardShortcut("r")
+                Button("Look for Devices") { appModel.refreshDiscovery() }
+            } else {
+                Button("Look for Devices") { appModel.refreshDiscovery() }
+                    .keyboardShortcut("r")
+            }
 
             Button("Can't Find Your Phone?") {
                 openWindow(id: "main")

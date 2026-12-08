@@ -73,8 +73,8 @@ struct GeneralSettings: View {
                 }
                 .disabled(!showsUnreadMessages)
                 Toggle(isOn: $showsRecentPhotos) {
-                    Text("Show recent photos")
-                    Text("Shows your phone's newest photos and screenshots in the menu bar. Pairfoil reads them over KDE Connect's file sharing and keeps small previews on this Mac until you turn this off.")
+                    Text("Show phone photos")
+                    Text("Shows your phone's newest photos in the menu bar, and all of them on a Photos page for each phone. Pairfoil reads them over KDE Connect's file sharing and keeps small previews on this Mac until you turn this off. Choose each phone's folders in Settings › Devices.")
                 }
                 .onChange(of: showsRecentPhotos) {
                     // Nothing from the camera roll stays on the Mac once it's off.

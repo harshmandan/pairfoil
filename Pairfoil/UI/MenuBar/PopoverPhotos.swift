@@ -4,7 +4,7 @@
 //
 //  The phone's newest photos and screenshots as a strip of thumbnails.
 //  Click one for a larger look; right-click to copy, save or open it, or
-//  drag it out. A view of its own, so a thumbnail arriving redraws only it.
+//  drag it out. Show All opens the Photos page. A view of its own, so a thumbnail arriving redraws only it.
 //
 
 import AppKit
@@ -13,6 +13,8 @@ import SwiftUI
 
 struct PopoverRecentPhotos: View {
     let device: DeviceViewModel
+    /// Opens the phone's Photos page in the main window.
+    let showAll: () -> Void
     var photos = RecentPhotos.shared
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
     /// The photo shown large in place of the strip, if any.
@@ -66,6 +68,10 @@ struct PopoverRecentPhotos: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Spacer()
+            Button("Show All", action: showAll)
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .help("Open the phone's photos in the Pairfoil window")
             if feed.isRefreshing {
                 ProgressView()
                     .controlSize(.mini)
@@ -242,36 +248,5 @@ private struct PhotoPreview: View {
             ] as CFDictionary)
         }.value
         if let picture, !Task.isCancelled { image = NSImage(cgImage: picture, size: .zero) }
-    }
-}
-
-/// A cached thumbnail, or a placeholder with a photo or video symbol.
-private struct PhotoImage: View {
-    let url: URL?
-    let isVideo: Bool
-
-    var body: some View {
-        if let url, let image = ThumbnailImages.image(at: url) {
-            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-        } else {
-            Rectangle()
-                .fill(.quaternary)
-                .overlay {
-                    Image(systemName: isVideo ? "video" : "photo")
-                        .foregroundStyle(.secondary)
-                }
-        }
-    }
-}
-
-/// Thumbnails read from the cache once, not on every redraw.
-private enum ThumbnailImages {
-    private static let cache = NSCache<NSURL, NSImage>()
-
-    static func image(at url: URL) -> NSImage? {
-        if let image = cache.object(forKey: url as NSURL) { return image }
-        guard let image = NSImage(contentsOf: url) else { return nil }
-        cache.setObject(image, forKey: url as NSURL)
-        return image
     }
 }

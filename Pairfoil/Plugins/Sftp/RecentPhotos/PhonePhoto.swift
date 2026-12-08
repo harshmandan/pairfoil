@@ -2,34 +2,51 @@
 //  PhonePhoto.swift
 //  Pairfoil
 //
-//  A photo or video in the phone's camera roll, and how the newest ones are
+//  A photo or video in the phone's storage, and how the newest ones are
 //  picked from the folders' listings. KDE Connect has no packet for this, so
-//  Recent Photos reads the folders over the phone's SFTP server, the one
-//  the Finder drive uses.
+//  Photos reads the folders over the phone's SFTP server, the one the
+//  Finder drive uses.
 //
 
 import CryptoKit
 import Foundation
 import UniformTypeIdentifiers
 
+/// Kept small: a gallery holds one for every photo on the phone, tens of
+/// thousands on some, so it's the path, date, size and kind and nothing
+/// that can be worked out from them.
 nonisolated struct PhonePhoto: Identifiable, Hashable, Sendable {
+    enum Kind: UInt8, Sendable { case photo, video }
+
     /// The phone's absolute path.
     let path: String
-    let name: String
     let size: Int64
     let modified: Date
+    let kind: Kind
 
-    /// Names the photo as it is now: the same path rewritten (an edit saved
-    /// over it) gets a new key, so a stale thumbnail is never shown for it.
-    var id: String { cacheKey }
+    init(path: String, size: Int64, modified: Date) {
+        self.path = path
+        self.size = size
+        self.modified = modified
+        let ext = (path as NSString).pathExtension.lowercased()
+        kind = PhotoScan.videoExtensions.contains(ext) ? .video : .photo
+    }
 
-    var cacheKey: String { Self.cacheKey(path: path, modified: modified, size: size) }
+    /// The photo as it is now: the same path rewritten (an edit saved over
+    /// it) has another date or size, so it's another photo, and a stale
+    /// thumbnail is never shown for it. Cheap to hash, unlike `cacheKey`,
+    /// which SwiftUI would otherwise work out for every photo on each redraw.
+    var id: Self { self }
 
-    var isVideo: Bool { PhotoScan.videoExtensions.contains(fileExtension) }
+    var name: String { (path as NSString).lastPathComponent }
 
-    var fileExtension: String { (name as NSString).pathExtension.lowercased() }
+    var isVideo: Bool { kind == .video }
+
+    var fileExtension: String { (path as NSString).pathExtension.lowercased() }
 
     var contentType: UTType { UTType(filenameExtension: fileExtension) ?? (isVideo ? .movie : .image) }
+
+    var cacheKey: String { Self.cacheKey(path: path, modified: modified, size: size) }
 
     /// A short hash of path, date and size: file names can't hold every path
     /// character, and two folders can have files of the same name.
@@ -37,42 +54,20 @@ nonisolated struct PhonePhoto: Identifiable, Hashable, Sendable {
         let text = "\(path)\n\(Int64(modified.timeIntervalSince1970))\n\(size)"
         return SHA256.hash(data: Data(text.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
+
+    /// Newest first; a burst within one second goes by name, which on
+    /// Android carries the time.
+    static func newestFirst(_ a: PhonePhoto, _ b: PhonePhoto) -> Bool {
+        a.modified != b.modified ? a.modified > b.modified : a.path > b.path
+    }
 }
 
 nonisolated enum PhotoScan {
     /// How many photos the popover shows.
     static let limit = 12
 
-    /// Where Android keeps camera photos and screenshots, relative to a
-    /// storage volume. Pixels save screenshots to Pictures/Screenshots,
-    /// Samsung and older phones to DCIM/Screenshots. Messaging apps keep
-    /// theirs under Android/media on recent Android, which is deep and large
-    /// to list, so they're left out.
-    static let folders = ["DCIM/Camera", "DCIM/Screenshots", "Pictures/Screenshots"]
-
     static let imageExtensions: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "webp", "gif", "avif", "dng"]
     static let videoExtensions: Set<String> = ["mp4", "mov", "3gp", "webm", "mkv", "m4v"]
-
-    /// The folders to list on these volumes. A volume can be a folder the
-    /// user picked on the phone (KDE Connect on older Android shares chosen
-    /// folders, such as DCIM itself), so a known folder is also looked for
-    /// under its last part.
-    static func candidateFolders(roots: [String]) -> [String] {
-        var result: [String] = []
-        for root in roots {
-            let last = (root as NSString).lastPathComponent.lowercased()
-            for folder in folders {
-                var parts = folder.split(separator: "/").map(String.init)
-                result.append(joinPath(root, parts.joined(separator: "/")))
-                if parts.count > 1, parts[0].lowercased() == last {
-                    parts.removeFirst()
-                    result.append(joinPath(root, parts.joined(separator: "/")))
-                }
-            }
-        }
-        var seen = Set<String>()
-        return result.filter { seen.insert($0).inserted }
-    }
 
     /// Whether a listed entry is a photo or video to show. Hidden names
     /// cover Android's trash (".trashed-…"), files still being written
@@ -83,17 +78,25 @@ nonisolated enum PhotoScan {
         return imageExtensions.contains(ext) || videoExtensions.contains(ext)
     }
 
-    /// The newest `limit` photos and videos, newest first. Ties (a burst
-    /// within a second) go by name, which on Android carries the time.
-    static func newest(_ files: [RemoteFile], limit: Int = limit) -> [PhonePhoto] {
+    /// The photos and videos in a listing, in no order.
+    static func media(_ files: [RemoteFile]) -> [PhonePhoto] {
+        files.compactMap { file in
+            guard isMedia(file), let modified = file.modified else { return nil }
+            return PhonePhoto(path: file.path, size: file.size, modified: modified)
+        }
+    }
+
+    /// The newest `limit` photos and videos, newest first, each once.
+    static func newest(_ photos: [PhonePhoto], limit: Int = limit) -> [PhonePhoto] {
         var seen = Set<String>()
-        return files
-            .filter { isMedia($0) && seen.insert($0.path).inserted }
-            .compactMap { file in
-                file.modified.map { PhonePhoto(path: file.path, name: file.name, size: file.size, modified: $0) }
-            }
-            .sorted { $0.modified != $1.modified ? $0.modified > $1.modified : $0.name > $1.name }
+        return photos
+            .filter { seen.insert($0.path).inserted }
+            .sorted(by: PhonePhoto.newestFirst)
             .prefix(limit)
             .map { $0 }
+    }
+
+    static func newest(_ files: [RemoteFile], limit: Int = limit) -> [PhonePhoto] {
+        newest(media(files), limit: limit)
     }
 }

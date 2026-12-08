@@ -112,7 +112,6 @@ final class PairfoilAppModel {
             service.smsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.runCommandPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.mediaControlPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            service.remoteVolumePlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.notificationPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.contactsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.clipboardPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher()
@@ -339,18 +338,11 @@ final class PairfoilAppModel {
             update(dev, \.currentMediaPlayer, nowPlaying?.player)
             dev.setAlbumArt(service.mediaControlPlugin.albumArt[id])
 
-            // Same order as PairfoilService.setPhoneVolume: the media player's
-            // volume on a phone, a sink's on a desktop.
             let hasPlayer = !(service.mediaControlPlugin.players[id] ?? []).isEmpty
-            let sinks = service.remoteVolumePlugin.sinks[id]
             if hasPlayer, let nowPlaying {
                 update(dev, \.volume, Float(nowPlaying.volume) / 100)
-                update(dev, \.isMuted, false)
-            } else if let sink = sinks?.first(where: { $0.enabled }) ?? sinks?.first {
-                update(dev, \.volume, Float(sink.fraction))
-                update(dev, \.isMuted, sink.muted)
             }
-            update(dev, \.canSetVolume, hasPlayer || !(sinks ?? []).isEmpty)
+            update(dev, \.canSetVolume, hasPlayer)
         }
     }
 

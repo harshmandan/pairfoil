@@ -52,7 +52,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.mpris,
         // The phone's Multimedia control driving this Mac
         PacketType.mprisRequest,
-        PacketType.systemvolume,
         // The phone's volume panel controlling this Mac
         PacketType.systemvolumeRequest,
         PacketType.lock,
@@ -90,7 +89,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         // This Mac as a player in the phone's Multimedia control
         PacketType.mpris,
         PacketType.findmyphoneRequest,
-        PacketType.systemvolumeRequest,
         // This Mac's volume, for the phone's volume panel
         PacketType.systemvolume,
         PacketType.lockRequest,

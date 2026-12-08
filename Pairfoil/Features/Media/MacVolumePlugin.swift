@@ -7,8 +7,6 @@
 //  desktop KDE Connect on macOS, the Mac offers its current output device,
 //  and tells the phone whenever the volume changes here, however it changed.
 //
-//  RemoteVolumePlugin is the other direction: this Mac controlling the phone.
-//
 
 import CoreAudio
 import Foundation

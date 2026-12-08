@@ -45,7 +45,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let lockDevicePlugin = LockDevicePlugin()
     let connectivityReportPlugin = ConnectivityReportPlugin()
     let telephonyPlugin = TelephonyPlugin()
-    let remoteVolumePlugin = RemoteVolumePlugin()
     let macVolumePlugin = MacVolumePlugin()
     let macMediaPlugin = MacMediaPlugin()
     let sharePlugin = SharePlugin()
@@ -90,7 +89,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             lockDevicePlugin,
             connectivityReportPlugin,
             telephonyPlugin,
-            remoteVolumePlugin,
             macVolumePlugin,
             macMediaPlugin,
             sharePlugin,
@@ -156,16 +154,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// KDE Connect for Android takes volume changes only through its media
     /// controls (`kdeconnect.mpris.request` with `setVolume`), applied to the
     /// active player's stream, so this needs a media app with a session.
-    /// `systemvolume` is the other direction on Android (the phone controlling a
-    /// computer); only desktops report sinks for it.
+    /// It never answers `systemvolume.request`: on Android that plugin is the
+    /// phone controlling a computer.
     func setPhoneVolume(_ volume: Int, deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
-        if !(mediaControlPlugin.players[deviceId] ?? []).isEmpty {
-            mediaControlPlugin.setVolume(volume, connection: conn)
-        } else if let sink = remoteVolumePlugin.sinks[deviceId]?.first(where: { $0.enabled })
-                    ?? remoteVolumePlugin.sinks[deviceId]?.first {
-            remoteVolumePlugin.setVolume(sinkName: sink.name, volume: volume, connection: conn)
-        }
+        guard let conn = connectedDevices[deviceId],
+              !(mediaControlPlugin.players[deviceId] ?? []).isEmpty else { return }
+        mediaControlPlugin.setVolume(volume, connection: conn)
     }
 
     /// `thorough` announces to every candidate, connected phones included, and

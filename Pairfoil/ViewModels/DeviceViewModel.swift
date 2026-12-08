@@ -32,7 +32,6 @@ final class DeviceViewModel: Identifiable, Hashable {
     var sims: [PhoneSIM] = []
 
     var volume: Float = 0.5
-    var isMuted = false
     var nowPlayingTitle: String?
     var nowPlayingArtist: String?
     var nowPlayingAlbum: String?

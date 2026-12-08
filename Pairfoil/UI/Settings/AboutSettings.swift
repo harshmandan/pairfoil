@@ -41,9 +41,6 @@ struct AboutSettings: View {
             }
 
             Section {
-                LabeledContent("Based on") {
-                    Link("Tether by \(PairfoilCredits.author)", destination: PairfoilCredits.originalURL)
-                }
                 LabeledContent("Source code") {
                     Link("github.com/harshmandan/pairfoil", destination: PairfoilCredits.sourceURL)
                 }

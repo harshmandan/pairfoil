@@ -283,6 +283,20 @@ actor PhoneNFSServer {
         name.hasPrefix("._") || name == ".DS_Store"
     }
 
+    /// Refuses a name that isn't a single path component: empty, "." or "..",
+    /// or containing "/" or NUL, or longer than the 255 bytes PATHCONF promises.
+    /// Names are joined onto phone paths and onto the Mac folder that keeps
+    /// Finder's metadata, so "../../x" would otherwise reach outside both.
+    /// The macOS client never sends such names, so refusing them costs nothing.
+    /// LOOKUP may ask for "." and "..", which it answers without joining.
+    private static func checkName(_ name: String, allowDotEntries: Bool = false) throws {
+        if allowDotEntries, name == "." || name == ".." { return }
+        guard name.utf8.count <= 255 else { throw NFSFailure(status: .nameTooLong) }
+        guard !name.isEmpty, name != ".", name != "..",
+              !name.utf8.contains(UInt8(ascii: "/")), !name.utf8.contains(0)
+        else { throw NFSFailure(status: .invalid) }
+    }
+
     /// The folder a path appears in, in the drive's terms (the root is "").
     private func parent(of path: String) -> String {
         if path == PhoneFiles.rootPath || rootEntries.contains(path) { return PhoneFiles.rootPath }
@@ -332,19 +346,49 @@ actor PhoneNFSServer {
         for file in files { attributes[file.path] = file }
     }
 
-    private func metadataURL(for path: String) -> URL {
-        metadataDirectory.appendingPathComponent(String(path.drop { $0 == "/" }))
+    /// Where the Mac keeps a phone path's metadata, or nil if the path would
+    /// land outside `base`. Names are checked as they arrive, but folder paths
+    /// come from the phone's listings, so check the joined result too: after
+    /// resolving "." and "..", it must still be inside the metadata folder.
+    /// The resolving is done here, on the components, rather than by
+    /// standardizedFileURL, which also rewrites "/private/var" and the like
+    /// depending on what exists on disk.
+    nonisolated static func metadataURL(in base: URL, for path: String) -> URL? {
+        guard !path.utf8.contains(0) else { return nil } // the file system would cut the path short there
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            switch component {
+            case ".": continue
+            case "..": guard components.popLast() != nil else { return nil } // would climb out of the folder
+            default: components.append(component)
+            }
+        }
+        guard !components.isEmpty else { return nil }
+        let url = base.appendingPathComponent(components.joined(separator: "/"))
+        let prefix = base.path.hasSuffix("/") ? base.path : base.path + "/"
+        // Belt and braces: whatever the components were, the result is inside.
+        guard url.path.hasPrefix(prefix), url.path.count > prefix.count else { return nil }
+        return url
+    }
+
+    private func metadataURL(for path: String) throws -> URL {
+        guard let url = Self.metadataURL(in: metadataDirectory, for: path) else {
+            PairfoilLog("[NFS] Refused a metadata path outside the metadata folder")
+            throw NFSFailure(status: .access)
+        }
+        return url
     }
 
     /// Opens Finder's saved files for a folder, so they're served like staged ones.
     private func loadSavedMetadata(in folder: String) {
         let real = folder == PhoneFiles.rootPath ? volumeRoot : folder
-        guard let real, let names = try? FileManager.default.contentsOfDirectory(atPath: metadataURL(for: real).path) else { return }
+        guard let real, let folderURL = try? metadataURL(for: real),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folderURL.path) else { return }
         for name in names where Self.isMacMetadata(name) {
             let path = joinPath(real, name)
-            guard staged[path] == nil else { continue }
-            let url = metadataURL(for: path)
-            let descriptor = open(url.path, O_RDWR)
+            guard staged[path] == nil, let url = try? metadataURL(for: path) else { continue }
+            // Pairfoil never makes links here; don't follow one that something else made.
+            let descriptor = open(url.path, O_RDWR | O_NOFOLLOW)
             guard descriptor >= 0 else { continue }
             let file = Staged(url: url, descriptor: descriptor)
             file.persistent = true
@@ -511,6 +555,7 @@ actor PhoneNFSServer {
     private func lookup(_ args: inout XDRReader, _ reply: inout XDRWriter) async throws {
         let folder = try readHandle(&args)
         let name = try args.string()
+        try Self.checkName(name, allowDotEntries: true)
         let child: RemoteFile
         if name == "." {
             child = try await info(folder)
@@ -680,7 +725,7 @@ actor PhoneNFSServer {
         let name = try args.string()
         let mode = try args.uint32()
         if mode == 2 { _ = try args.fixed(8) } else { _ = try SetAttributes(&args) }
-        guard name.utf8.count <= 255 else { throw NFSFailure(status: .nameTooLong) }
+        try Self.checkName(name)
 
         let path = joinPath(try await realFolder(folder), name)
         if mode != 0, try await listing(folder).contains(where: { $0.name == name }) {
@@ -703,6 +748,7 @@ actor PhoneNFSServer {
         let folder = try readHandle(&args)
         let name = try args.string()
         _ = try SetAttributes(&args)
+        try Self.checkName(name)
         let real = try await realFolder(folder)
         let directory = try await transport { try await $0.makeDirectory(folder: real, name: name) }
         attributes[directory.path] = directory
@@ -719,6 +765,7 @@ actor PhoneNFSServer {
     private func remove(_ args: inout XDRReader, _ reply: inout XDRWriter, directory: Bool) async throws {
         let folder = try readHandle(&args)
         let name = try args.string()
+        try Self.checkName(name)
         guard let target = try await listing(folder).first(where: { $0.name == name }) else {
             throw NFSFailure(status: .noEntry)
         }
@@ -747,6 +794,8 @@ actor PhoneNFSServer {
         let fromName = try args.string()
         let toFolder = try readHandle(&args)
         let toName = try args.string()
+        try Self.checkName(fromName)
+        try Self.checkName(toName)
 
         guard let source = try await listing(fromFolder).first(where: { $0.name == fromName }) else {
             throw NFSFailure(status: .noEntry)
@@ -756,9 +805,9 @@ actor PhoneNFSServer {
 
         if let staging = staged[source.path], Self.isMacMetadata(fromName) || Self.isMacMetadata(toName) {
             // Metadata never leaves the Mac; move its saved copy along.
+            let target = staging.persistent ? try metadataURL(for: destination) : nil
             staged.removeValue(forKey: source.path)
-            if staging.persistent {
-                let target = metadataURL(for: destination)
+            if let target {
                 try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? FileManager.default.removeItem(at: target)
                 if (try? FileManager.default.moveItem(at: staging.url, to: target)) != nil { staging.url = target }
@@ -884,12 +933,12 @@ actor PhoneNFSServer {
     private func stage(_ path: String, keepContents: Bool) async throws -> Staged {
         if let existing = staged[path] { return existing }
         let isMetadata = Self.isMacMetadata((path as NSString).lastPathComponent)
-        let url = isMetadata ? metadataURL(for: path) : stagingDirectory.appendingPathComponent(UUID().uuidString)
+        let url = isMetadata ? try metadataURL(for: path) : stagingDirectory.appendingPathComponent(UUID().uuidString)
         if isMetadata {
             try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        let descriptor = open(url.path, O_RDWR)
+        // O_NOFOLLOW: a link planted in the metadata folder can't redirect the write.
+        let descriptor = open(url.path, O_RDWR | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o644)
         guard descriptor >= 0 else { throw NFSFailure(status: .io) }
         let staging = Staged(url: url, descriptor: descriptor)
         staging.persistent = isMetadata

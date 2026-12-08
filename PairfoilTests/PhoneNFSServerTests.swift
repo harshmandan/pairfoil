@@ -391,6 +391,102 @@ struct MountedServer {
     }
 }
 
+// MARK: - Names
+
+@Suite(.serialized) struct NFSNameTests {
+    /// Names that aren't one path component, and the status each should get.
+    static let badNames: [(name: String, status: UInt32)] = [
+        ("", NFSTest.invalid),
+        (".", NFSTest.invalid),
+        ("..", NFSTest.invalid),
+        ("../../x", NFSTest.invalid),
+        ("../../../../../../Users/someone/Library/X/._p", NFSTest.invalid),
+        ("a/b", NFSTest.invalid),
+        ("/", NFSTest.invalid),
+        ("._/../../p", NFSTest.invalid),
+        ("a\u{0}b", NFSTest.invalid),
+        (String(repeating: "a", count: 256), NFSTest.nameTooLong),
+        (String(repeating: "é", count: 128), NFSTest.nameTooLong), // 256 bytes
+    ]
+
+    @Test func refusesBadNamesInEveryProcedure() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+
+        for (name, status) in Self.badNames {
+            let label = name.debugDescription
+            #expect(try mounted.create(name).status == status, "CREATE \(label)")
+            #expect(try mounted.mkdir(name) == status, "MKDIR \(label)")
+            #expect(try mounted.remove(name) == status, "REMOVE \(label)")
+            #expect(try mounted.remove(name, directory: true) == status, "RMDIR \(label)")
+            #expect(try mounted.rename("hello.txt", to: name) == status, "RENAME to \(label)")
+            #expect(try mounted.rename(name, to: "x.txt") == status, "RENAME from \(label)")
+            if name != "." && name != ".." {
+                #expect(try mounted.lookup(name) == status, "LOOKUP \(label)")
+            }
+        }
+
+        #expect(await mounted.phone.changes.isEmpty)
+        #expect(await mounted.phone.files.keys.sorted() == ["/sdcard/hello.txt"])
+        // Nothing was written next to or above the metadata folder.
+        let parent = mounted.metadata.deletingLastPathComponent()
+        #expect(!FileManager.default.fileExists(atPath: parent.appendingPathComponent("x").path))
+        #expect(!FileManager.default.fileExists(atPath: mounted.metadata.appendingPathComponent("p").path))
+    }
+
+    @Test func acceptsOrdinaryNames() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+
+        #expect(try mounted.lookup("hello.txt") == NFSTest.ok)
+        #expect(try mounted.lookup(".") == NFSTest.ok)
+        #expect(try mounted.lookup("..") == NFSTest.ok)
+        #expect(try mounted.lookup("missing.txt") == NFSTest.noEntry)
+
+        let longest = String(repeating: "b", count: 255)
+        #expect(try mounted.create(longest).status == NFSTest.ok)
+        #expect(try mounted.create("..notes. txt").status == NFSTest.ok)
+        #expect(try mounted.mkdir("New Folder") == NFSTest.ok)
+        #expect(try mounted.rename("hello.txt", to: "renamed.txt") == NFSTest.ok)
+        let changes = await mounted.phone.changes
+        #expect(changes == ["mkdir /sdcard/New Folder", "move /sdcard/hello.txt /sdcard/renamed.txt"])
+    }
+
+    @Test func keepsFinderMetadataInsideTheMetadataFolder() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+
+        let (status, handle) = try mounted.create("._hello.txt")
+        #expect(status == NFSTest.ok)
+        #expect(try mounted.write(try #require(handle), Data("finder".utf8)) == NFSTest.ok)
+        let saved = mounted.metadata.appendingPathComponent("sdcard/._hello.txt")
+        #expect(try Data(contentsOf: saved) == Data("finder".utf8))
+        #expect(await mounted.phone.changes.isEmpty) // metadata never goes to the phone
+    }
+
+    @Test func metadataPathsStayInsideTheFolder() {
+        let base = URL(fileURLWithPath: "/tmp/PairfoilMeta/device", isDirectory: true)
+        func url(_ path: String) -> String? { PhoneNFSServer.metadataURL(in: base, for: path)?.path }
+
+        #expect(url("/sdcard/._a") == "/tmp/PairfoilMeta/device/sdcard/._a")
+        #expect(url("/storage/emulated/0/DCIM/.DS_Store") == "/tmp/PairfoilMeta/device/storage/emulated/0/DCIM/.DS_Store")
+        #expect(url("/sdcard/a/../b/._x") == "/tmp/PairfoilMeta/device/sdcard/b/._x")
+        #expect(url("/sdcard") == "/tmp/PairfoilMeta/device/sdcard")
+
+        #expect(url("/storage/emulated/0/../../../../../../Users/u/Library/X/._p") == nil)
+        #expect(url("/../device2/._p") == nil)       // a sibling sharing the prefix
+        #expect(url("/sdcard/../../device-x/._p") == nil)
+        #expect(url("/..") == nil)
+        #expect(url("") == nil)
+        #expect(url("/") == nil)
+        #expect(url("/sdcard/._a\u{0}/../../../x") == nil)
+
+        let trailing = URL(fileURLWithPath: "/tmp/PairfoilMeta/device/")
+        #expect(PhoneNFSServer.metadataURL(in: trailing, for: "/sdcard/._a")?.path == "/tmp/PairfoilMeta/device/sdcard/._a")
+        #expect(PhoneNFSServer.metadataURL(in: trailing, for: "/../x") == nil)
+    }
+}
+
 // MARK: - End to end
 
 @Suite(.serialized) struct NFSMountTests {

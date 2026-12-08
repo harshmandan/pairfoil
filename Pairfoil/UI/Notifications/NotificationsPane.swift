@@ -150,7 +150,8 @@ private struct NotificationRow: View {
                     .fontWeight(.semibold)
                     .lineLimit(1)
                 Spacer()
-                Text(notification.date, format: .relative(presentation: .named))
+                // Keeps itself up to date: a quiet list said "now" for an hour.
+                RelativeTimeText(notification.date)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

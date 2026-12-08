@@ -43,7 +43,20 @@ final class DeviceViewModel: Identifiable, Hashable {
     private(set) var albumArt: NSImage?
     @ObservationIgnored private var albumArtData: Data?
 
-    var transfers: [TransferItem] = []
+    /// Replaced on every progress tick of a transfer, about 20 times a
+    /// second. Only the views that draw transfers read it; the counts and the
+    /// running transfer below are kept apart and change far less often.
+    var transfers: [TransferItem] = [] {
+        didSet {
+            let active = transfers.filter { $0.status == .transferring }
+            if activeTransferCount != active.count { activeTransferCount = active.count }
+            if activeTransfer != active.first { activeTransfer = active.first }
+        }
+    }
+    /// Files on the move, for the sidebar's badge.
+    private(set) var activeTransferCount = 0
+    /// The first file on the move, for the menu bar's progress row.
+    private(set) var activeTransfer: TransferItem?
     var smsThreads: [SMSConversation] {
         didSet {
             summaryInputsRevision &+= 1
@@ -91,8 +104,18 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// The Messages page's selection and search, which outlive the page.
     @ObservationIgnored let messages = MessagesState()
 
-    /// True between asking a nearby device to pair and it answering.
-    var isAwaitingPairing = false
+    /// True between asking a nearby device to pair and it answering, or
+    /// giving up after `pairingTimeout`.
+    var isAwaitingPairing = false {
+        didSet { if !isAwaitingPairing { pairingTimeoutTask?.cancel() } }
+    }
+    /// How long to wait for the phone to answer. KDE Connect gives up on a
+    /// request after 30 seconds too.
+    @ObservationIgnored var pairingTimeout: Duration = .seconds(30)
+    /// Ends the wait however pairing was started. It was a task on the
+    /// Nearby page, so pairing from the menu bar or the sidebar, or leaving
+    /// the page, left "Waiting…" up for good when the phone didn't answer.
+    @ObservationIgnored private var pairingTimeoutTask: Task<Void, Never>?
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
@@ -144,26 +167,6 @@ final class DeviceViewModel: Identifiable, Hashable {
         !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var activeTransferCount: Int {
-        transfers.filter { $0.status == .transferring }.count
-    }
-
-    /// One-line status used under the device name in lists.
-    var statusLine: String {
-        switch status {
-        case .connected:
-            var parts = ["Connected"]
-            if let batteryPercent { parts.append("\(batteryPercent)%") }
-            return parts.joined(separator: " · ")
-        case .available:
-            return isAwaitingPairing ? "Waiting for phone…" : "Ready to pair"
-        case .offline:
-            if let lastSeen {
-                return "Last seen \(lastSeen.formatted(.relative(presentation: .named)))"
-            }
-            return "Not nearby"
-        }
-    }
 
     // Actions
     func ping() { actions?.sendPing(to: id) }
@@ -173,7 +176,14 @@ final class DeviceViewModel: Identifiable, Hashable {
     func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
     func findMyPhone() { actions?.ringPhone(id) }
     func pair() {
+        pairingTimeoutTask?.cancel()
         isAwaitingPairing = true
+        let timeout = pairingTimeout
+        pairingTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.isAwaitingPairing = false
+        }
         actions?.pair(with: id)
     }
     func unpair() { actions?.unpair(deviceId: id) }
@@ -285,7 +295,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         }
         actions?.markThreadRead(threadId, on: id)
     }
-    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int(val * 100), deviceId: id) }
+    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int((val * 100).rounded()), deviceId: id) }
     func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }
     func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
     func nextMedia() { actions?.mediaAction("Next", deviceId: id) }

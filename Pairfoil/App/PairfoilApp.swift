@@ -12,9 +12,9 @@ struct PairfoilApp: App {
     @Environment(\.openWindow) private var openWindow
 
     init() {
-        // AppKit adds Enter Full Screen to a View menu on its own, which
-        // would keep a View menu Pairfoil doesn't otherwise have. The window's
-        // green button and Window › Full Screen Tile still do it.
+        // AppKit adds Enter Full Screen to the View menu on its own, which
+        // is otherwise just the sidebar toggle. The window's green button
+        // and Window › Full Screen Tile still do it.
         UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
         #if DEBUG
         // `-PairfoilDemoData` fills the UI with sample devices for screenshots and
@@ -82,19 +82,20 @@ struct PairfoilApp: App {
     }
 
     var body: some Scene {
+        // In the body because only the app can capture `openWindow`. It's
+        // guarded, and the body reads nothing that changes often.
         let _ = installWindowOpener()
 
         MenuBarExtra {
             MenuBarView(appModel: appModel)
                 .pairfoilMotionPreference()
         } label: {
-            Image(nsImage: MenuBarIcon.image(count: appModel.waitingCount,
-                                             isConnected: !appModel.connectedDevices.isEmpty))
+            MenuBarLabel(appModel: appModel)
         }
         .menuBarExtraStyle(.window)
 
         Window("Pairfoil", id: "main") {
-            MainWindowView(appModel: appModel, initialSection: Self.demoSection ?? .overview)
+            MainWindowView(appModel: appModel, initialSection: Self.demoSection)
                 .pairfoilMotionPreference()
         }
         .defaultSize(width: 1040, height: 700)

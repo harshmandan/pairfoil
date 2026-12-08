@@ -65,25 +65,18 @@ extension EnvironmentValues {
     @Entry var isSidebarCollapsed = false
 }
 
-/// A request, from the menu bar popover, to show a device's section.
-struct SectionRequest: Equatable {
-    let deviceId: String
-    let section: DeviceSection
-}
-
 struct MainWindowView: View {
     @Bindable var appModel: PairfoilAppModel
-    @State private var selection: SidebarItem?
+    /// Opens the window on this section of the selected device, for demo
+    /// data and screenshots. Otherwise it opens where it was left.
+    var initialSection: DeviceSection?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
-
-    init(appModel: PairfoilAppModel, initialSection: DeviceSection = .overview) {
-        self.appModel = appModel
-        _selection = State(initialValue: appModel.selectedDeviceId.map { SidebarItem(deviceId: $0, section: initialSection) })
-    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            DeviceSidebar(appModel: appModel, selection: $selection) {
+            // Bound straight to the model's route, the one place that says
+            // where the window points.
+            DeviceSidebar(appModel: appModel, selection: $appModel.route) {
                 appModel.isShowingConnectByIP = true
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
@@ -110,29 +103,12 @@ struct MainWindowView: View {
             )
         }
         .onAppear {
-            applySectionRequest()
+            if let initialSection, let id = appModel.selectedDeviceId {
+                appModel.show(initialSection, of: id)
+            }
             DockPresence.windowOpened()
         }
         .onDisappear { DockPresence.windowClosed() }
-        .onChange(of: appModel.waitingCount, initial: true) { DockPresence.setBadge(appModel.waitingCount) }
-        .onChange(of: appModel.sectionRequest) { applySectionRequest() }
-        .onChange(of: selection) {
-            if let id = selection?.deviceId, id != appModel.selectedDeviceId {
-                appModel.selectedDeviceId = id
-            }
-        }
-        .onChange(of: appModel.selectedDeviceId) {
-            // The model may pick a device itself (first launch, menu bar, unpair).
-            if selection?.deviceId != appModel.selectedDeviceId {
-                selection = appModel.selectedDeviceId.map(SidebarItem.device)
-            }
-        }
-        .onChange(of: appModel.connectedDevices.map(\.id)) {
-            // A device that drops loses its section rows; fall back to the device.
-            if case .section(let id, _) = selection, !appModel.connectedDevices.contains(where: { $0.id == id }) {
-                selection = .device(id)
-            }
-        }
     }
 
     private var detail: some View {
@@ -152,12 +128,12 @@ struct MainWindowView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        if let selection, let device = appModel.allDevices.first(where: { $0.id == selection.deviceId }) {
+        if let route = appModel.route, let device = appModel.allDevices.first(where: { $0.id == route.deviceId }) {
             DeviceDetailView(
                 device: device,
                 appModel: appModel,
-                section: device.isConnected ? selection.section : .overview,
-                onSelectSection: { self.selection = SidebarItem(deviceId: device.id, section: $0) },
+                section: device.isConnected ? route.section : .overview,
+                onSelectSection: { appModel.show($0, of: device.id) },
                 onConnectByIP: { appModel.isShowingConnectByIP = true }
             )
         } else if appModel.allDevices.isEmpty {
@@ -167,12 +143,6 @@ struct MainWindowView: View {
         } else {
             ContentUnavailableView("No Device Selected", systemImage: "iphone.gen3", description: Text("Choose a device in the sidebar."))
         }
-    }
-
-    private func applySectionRequest() {
-        guard let request = appModel.sectionRequest else { return }
-        selection = SidebarItem(deviceId: request.deviceId, section: request.section)
-        appModel.sectionRequest = nil
     }
 
     /// The sheet can only be closed by answering it, which clears the request in the model.
@@ -195,30 +165,16 @@ struct DeviceSidebar: View {
     /// IDs of the devices the user has folded, comma-separated.
     @AppStorage(PairfoilService.foldedDevicesKey) private var foldedDevices = ""
 
-    /// The sections under a device. Its own row is the overview.
-    private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
-
     var body: some View {
         List(selection: $selection) {
             if !appModel.pairedDevices.isEmpty {
                 Section("My Devices") {
+                    // A row per device, each its own view: a transfer's
+                    // progress or a new notification redraws that row, not
+                    // every device's.
                     ForEach(appModel.pairedDevices) { device in
-                        if device.isConnected {
-                            DisclosureGroup(isExpanded: isExpanded(device.id)) {
-                                ForEach(Self.childSections) { section in
-                                    Label(section.title, systemImage: section.systemImage)
-                                        .badge(badgeCount(for: section, device: device))
-                                        .tag(SidebarItem.section(device.id, section))
-                                }
-                            } label: {
-                                DeviceLabel(device: device, pending: isFolded(device.id) ? pendingCount(for: device) : 0)
-                            }
-                            .tag(SidebarItem.device(device.id))
-                            .contextMenu { contextMenu(for: device) }
-                        } else {
-                            DeviceLabel(device: device, pending: 0)
-                                .tag(SidebarItem.device(device.id))
-                                .contextMenu { contextMenu(for: device) }
+                        DeviceSidebarRow(device: device, isExpanded: isExpanded(device.id)) {
+                            deviceToUnpair = device
                         }
                     }
                 }
@@ -229,9 +185,7 @@ struct DeviceSidebar: View {
             if !appModel.availableDevices.isEmpty {
                 Section("Nearby") {
                     ForEach(appModel.availableDevices) { device in
-                        Label(device.name, systemImage: device.deviceType.systemImageName)
-                            .badge(Text(device.isAwaitingPairing ? "Waiting…" : ""))
-                            .tag(SidebarItem.device(device.id))
+                        NearbySidebarRow(device: device)
                     }
                 }
             }
@@ -268,11 +222,40 @@ struct DeviceSidebar: View {
     private func isExpanded(_ id: String) -> Binding<Bool> {
         Binding(get: { !isFolded(id) }, set: { setFolded(!$0, id) })
     }
+}
 
-    // MARK: Counts
+/// One paired device in the sidebar: its row, and while it's connected its
+/// sections under it with what's waiting in each.
+private struct DeviceSidebarRow: View {
+    let device: DeviceViewModel
+    @Binding var isExpanded: Bool
+    let onUnpair: () -> Void
+
+    /// The sections under a device. Its own row is the overview.
+    private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
+
+    var body: some View {
+        if device.isConnected {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                ForEach(Self.childSections) { section in
+                    Label(section.title, systemImage: section.systemImage)
+                        .badge(badgeCount(for: section))
+                        .tag(SidebarItem.section(device.id, section))
+                }
+            } label: {
+                DeviceLabel(device: device, pending: isExpanded ? 0 : pendingCount)
+            }
+            .tag(SidebarItem.device(device.id))
+            .contextMenu { contextMenu }
+        } else {
+            DeviceLabel(device: device, pending: 0)
+                .tag(SidebarItem.device(device.id))
+                .contextMenu { contextMenu }
+        }
+    }
 
     /// What's waiting in a section: unread texts, notifications, files on the move.
-    private func badgeCount(for section: DeviceSection, device: DeviceViewModel) -> Int {
+    private func badgeCount(for section: DeviceSection) -> Int {
         switch section {
         case .notifications: device.notifications.count
         case .messages: device.unreadMessageCount
@@ -281,20 +264,31 @@ struct DeviceSidebar: View {
         }
     }
 
-    /// Everything waiting on a device, for its row while it's folded.
-    private func pendingCount(for device: DeviceViewModel) -> Int {
-        Self.childSections.reduce(0) { $0 + badgeCount(for: $1, device: device) }
+    /// Everything waiting on the device, for its row while it's folded.
+    private var pendingCount: Int {
+        Self.childSections.reduce(0) { $0 + badgeCount(for: $1) }
     }
 
     @ViewBuilder
-    private func contextMenu(for device: DeviceViewModel) -> some View {
+    private var contextMenu: some View {
         if device.isConnected {
             ForEach([DeviceAction.findPhone, .sendFiles], id: \.self) { action in
                 Button(action.menuTitle(for: device), systemImage: action.systemImage) { action.perform(on: device) }
             }
             Divider()
         }
-        Button("Unpair…", systemImage: "link.badge.minus", role: .destructive) { deviceToUnpair = device }
+        Button("Unpair…", systemImage: "link.badge.minus", role: .destructive, action: onUnpair)
+    }
+}
+
+/// A nearby, unpaired device in the sidebar.
+private struct NearbySidebarRow: View {
+    let device: DeviceViewModel
+
+    var body: some View {
+        Label(device.name, systemImage: device.deviceType.systemImageName)
+            .badge(Text(device.isAwaitingPairing ? "Waiting…" : ""))
+            .tag(SidebarItem.device(device.id))
     }
 }
 
@@ -317,7 +311,7 @@ private struct DeviceLabel: View {
                 // Pushed to the row's trailing edge, where a sidebar keeps
                 // its counts, so names line up and status reads as a column.
                 Spacer(minLength: 4)
-                Text(detail)
+                DeviceStatusLine(device: device)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -338,11 +332,7 @@ private struct DeviceLabel: View {
 
     /// "Wi-Fi · 27% · LTE", or when it was last seen.
     private var detail: String {
-        guard device.isConnected else { return device.statusLine }
-        var parts = [device.isViaTailscale ? "Tailscale" : "Wi-Fi"]
-        if let battery = device.batteryPercent { parts.append("\(battery)%") }
-        if let network = device.networkType, !network.isEmpty, !parts.contains(network) { parts.append(network) }
-        return parts.joined(separator: " · ")
+        DeviceStatusItem.summary(device.statusItems)
     }
 }
 

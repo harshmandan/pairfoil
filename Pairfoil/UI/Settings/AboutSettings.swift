@@ -35,7 +35,7 @@ struct AboutSettings: View {
                     Button("Check Now") { updates.checkForUpdates() }
                 } label: {
                     Text("Software update")
-                    Text(lastCheckedText)
+                    lastChecked
                 }
             }
 
@@ -61,11 +61,15 @@ struct AboutSettings: View {
         .formStyle(.grouped)
     }
 
-    private var lastCheckedText: String {
+    @ViewBuilder
+    private var lastChecked: some View {
         if let release = updates.availableRelease {
-            return "Pairfoil \(release.version) is available."
+            Text("Pairfoil \(release.version.description) is available.")
+        } else if let date = updates.lastChecked {
+            // Settings can stay open for hours; "now" mustn't stay "now".
+            RelativeTimeText(date) { "Last checked \($0)." }
+        } else {
+            Text("Not checked yet.")
         }
-        guard let date = updates.lastChecked else { return "Not checked yet." }
-        return "Last checked \(date.formatted(.relative(presentation: .named)))."
     }
 }

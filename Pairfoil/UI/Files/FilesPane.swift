@@ -174,7 +174,7 @@ struct TransferRow: View {
 
                 // Darker than the system's secondary grey, which washes out on glass
                 // and reads as an inactive window.
-                Text(detail)
+                detail
                     .font(.caption)
                     .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
@@ -196,21 +196,26 @@ struct TransferRow: View {
         }
     }
 
-    private var detail: String {
+    @ViewBuilder
+    private var detail: some View {
         let direction = item.direction == .incoming ? "From \(item.deviceName)" : "To \(item.deviceName)"
         let size = item.totalBytes.formatted(.byteCount(style: .file))
         switch item.status {
         case .transferring:
             // The phone doesn't always know a file's size.
-            guard item.totalBytes >= 0 else { return "\(direction) · Receiving" }
-            let done = item.transferredBytes.formatted(.byteCount(style: .file))
-            return "\(direction) · \(done) of \(size)"
+            if item.totalBytes >= 0 {
+                let done = item.transferredBytes.formatted(.byteCount(style: .file))
+                Text("\(direction) · \(done) of \(size)")
+            } else {
+                Text("\(direction) · Receiving")
+            }
         case .failed(let reason):
-            return "\(direction) · Failed: \(reason)"
+            Text("\(direction) · Failed: \(reason)")
         case .cancelled:
-            return "\(direction) · Cancelled"
+            Text("\(direction) · Cancelled")
         case .completed:
-            return "\(direction) · \(size) · \(item.timestamp.formatted(.relative(presentation: .named)))"
+            // When it finished, kept up to date as the list sits open.
+            RelativeTimeText(item.timestamp) { "\(direction) · \(size) · \($0)" }
         }
     }
 

@@ -29,6 +29,7 @@ struct UpdateWindowView: View {
         }
         .padding(20)
         .frame(width: 480)
+        .keepsDockPresence()
     }
 
     private var title: String {

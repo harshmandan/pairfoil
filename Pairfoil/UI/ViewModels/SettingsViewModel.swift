@@ -29,6 +29,11 @@ final class SettingsViewModel {
         }
     }
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    /// How a paired device is doing right now, by ID, when the app knows;
+    /// nil for one that isn't around.
+    @ObservationIgnored var liveStatus: (String) -> [DeviceStatusItem]? = { _ in nil }
+    /// Where the paired devices are read from; tests give their own.
+    @ObservationIgnored private var trustStore = TrustStore.shared
 
     private var isMockMode: Bool = false
 
@@ -36,6 +41,8 @@ final class SettingsViewModel {
         self.isMockMode = isMock
         if !isMock {
             refresh()
+            follow(TrustStore.shared)
+            liveStatus = { id in PairfoilAppModel.shared.pairedDevices.first { $0.id == id }?.statusItems }
             PairfoilService.shared.$tailscaleStatus
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.tailscaleStatus = $0 }
@@ -52,15 +59,28 @@ final class SettingsViewModel {
         self.checkLaunchAtLoginStatus()
     }
 
-    func saveDeviceName(_ newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        self.deviceName = trimmed
-        UserDefaults.standard.set(trimmed, forKey: "pairfoil_device_name")
+    /// The name as the phone will show it: KDE Connect drops these
+    /// characters and keeps 32, so the Mac keeps what the phone would.
+    /// Nil when nothing is left.
+    nonisolated static func cleanedDeviceName(_ name: String) -> String? {
+        let cleaned = DeviceInfo.cleanName(name).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Saves and advertises a new name for this Mac, cleaned as the phone
+    /// would clean it. Returns the name in use afterwards: the old one when
+    /// nothing was left of the new.
+    @discardableResult
+    func saveDeviceName(_ newName: String) -> String {
+        guard let cleaned = Self.cleanedDeviceName(newName), cleaned != deviceName else { return deviceName }
+        self.deviceName = cleaned
+        guard !isMockMode else { return cleaned }
+        UserDefaults.standard.set(cleaned, forKey: DeviceIdentity.deviceNameKey)
         // Without an identity nothing is running to advertise the new name.
-        guard let identity = DeviceIdentity.current else { return }
-        identity.deviceName = trimmed
+        guard let identity = DeviceIdentity.current else { return cleaned }
+        identity.deviceName = cleaned
         PairfoilService.shared.refreshAdvertisement()
+        return cleaned
     }
 
     func unpair(deviceId: String) {
@@ -73,17 +93,38 @@ final class SettingsViewModel {
             get: { device[keyPath: setting] },
             set: { value in
                 guard !self.isMockMode else { return }
-                TrustStore.shared.updateSetting(deviceId: device.deviceId, setting, to: value)
+                self.trustStore.updateSetting(deviceId: device.deviceId, setting, to: value)
+                // At once, so the switch moves with the click; the store's
+                // own announcement comes a turn later.
                 self.reloadPairedDevices()
             }
         )
     }
 
+    /// The device's status line, as the sidebar and menu bar show it.
+    func statusItems(for device: PairedDevice) -> [DeviceStatusItem] {
+        liveStatus(device.deviceId) ?? DeviceStatusItem.away(lastSeen: device.lastSeenDate)
+    }
+
     /// Port the TCP listener actually bound, which peers dial back on.
     var listeningPort: Int { DeviceIdentity.current?.advertisedTCPPort ?? 0 }
 
+    /// Keeps the list in step with the trust store. It was read only when
+    /// Settings opened, so a phone paired, or unpaired from the phone, while
+    /// Settings was open didn't appear or go, and its switches wrote to a
+    /// pairing that was gone.
+    func follow(_ store: TrustStore) {
+        trustStore = store
+        reloadPairedDevices()
+        // The store announces on the main thread once a change has landed.
+        store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.reloadPairedDevices() }
+            .store(in: &cancellables)
+    }
+
     private func reloadPairedDevices() {
-        self.pairedDevices = TrustStore.shared.pairedDevices.values
+        self.pairedDevices = trustStore.pairedDevices.values
             .sorted { $0.deviceName.localizedStandardCompare($1.deviceName) == .orderedAscending }
     }
 

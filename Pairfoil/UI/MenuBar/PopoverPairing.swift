@@ -1,5 +1,5 @@
 //
-//  MenuBarView+Pairing.swift
+//  PopoverPairing.swift
 //  Pairfoil
 //
 //  A pairing request, nearby phones to pair with, and what the popover
@@ -8,8 +8,11 @@
 
 import SwiftUI
 
-extension MenuBarView {
-    func pairRequestCard(_ request: PairRequestViewModel) -> some View {
+struct PopoverPairRequest: View {
+    let request: PairRequestViewModel
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -45,8 +48,13 @@ extension MenuBarView {
             }
         }
     }
+}
 
-    var emptyCard: some View {
+/// No phone connected: none paired yet, or the paired ones are away.
+struct PopoverEmpty: View {
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             HStack(spacing: 10) {
                 ProgressView()
@@ -65,8 +73,13 @@ extension MenuBarView {
             }
         }
     }
+}
 
-    var nearbyCard: some View {
+/// Phones nearby that aren't paired, each with a Pair button.
+struct PopoverNearby: View {
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nearby")

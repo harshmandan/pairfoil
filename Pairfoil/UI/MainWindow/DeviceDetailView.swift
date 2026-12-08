@@ -173,12 +173,6 @@ struct NearbyDeviceView: View {
         }
         .frame(maxWidth: 380)
         .padding(32)
-        .task(id: device.isAwaitingPairing) {
-            // The phone may ignore the request; don't spin forever.
-            guard device.isAwaitingPairing else { return }
-            try? await Task.sleep(for: .seconds(30))
-            device.isAwaitingPairing = false
-        }
     }
 }
 
@@ -198,7 +192,7 @@ struct OfflineDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
-                Text(device.statusLine)
+                DeviceStatusLine(device: device)
                     .foregroundStyle(.secondary)
             }
 

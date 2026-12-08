@@ -81,7 +81,7 @@ struct SMSNotificationRoutingTests {
         let model = PairfoilAppModel.mock()
         model.openMessages(deviceId: "mock_phone", threadId: 102)
         #expect(model.selectedDeviceId == "mock_phone")
-        #expect(model.sectionRequest == SectionRequest(deviceId: "mock_phone", section: .messages))
+        #expect(model.route == .section("mock_phone", .messages))
         let phone = try #require(model.connectedDevices.first { $0.id == "mock_phone" })
         #expect(phone.requestedThreadId == 102)
     }

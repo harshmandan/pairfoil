@@ -30,12 +30,14 @@ struct PairfoilCommands: Commands {
                 .keyboardShortcut("r")
         }
 
-        // No File or View menu. Emptying their groups removes them.
+        // No File menu: emptying its groups removes it.
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .saveItem) {}
         CommandGroup(replacing: .importExport) {}
         CommandGroup(replacing: .printItem) {}
-        CommandGroup(replacing: .sidebar) {}
+        // A View menu holding only Show Sidebar, as Mail's starts: emptying
+        // it took away ⌃⌘S, which people expect of a window with a sidebar.
+        SidebarCommands()
         CommandGroup(replacing: .toolbar) {}
 
         CommandMenu("Device") {

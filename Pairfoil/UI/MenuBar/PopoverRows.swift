@@ -172,8 +172,8 @@ struct PopoverMessageRow: View {
     }
 }
 
-/// A full-width row that highlights on hover, like an NSMenu item, with a
-/// detail or its key equivalent at the trailing edge.
+/// A full-width row that highlights on hover or keyboard focus, like an
+/// NSMenu item, with a detail or its key equivalent at the trailing edge.
 struct MenuRow: View {
     let title: String
     let systemImage: String
@@ -183,10 +183,17 @@ struct MenuRow: View {
     var shortcut: Character?
     let action: () -> Void
     @State private var isHovering = false
+    @FocusState private var isFocused: Bool
 
     private var trailing: String? {
         detail ?? shortcut.map { "⌘\(String($0).uppercased())" }
     }
+
+    /// Focus is drawn as a menu draws it, the row highlighted: the hover
+    /// highlight alone left keyboard users with no sign of where they were.
+    private var isHighlighted: Bool { isHovering || isFocused }
+
+    private static let highlightedText = Color(nsColor: .selectedMenuItemTextColor)
 
     var body: some View {
         Button(action: action) {
@@ -203,17 +210,23 @@ struct MenuRow: View {
                 if let trailing {
                     Text(trailing)
                         .monospacedDigit()
-                        .foregroundStyle(isHovering ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isHighlighted ? AnyShapeStyle(Self.highlightedText.opacity(0.8)) : AnyShapeStyle(.secondary))
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .foregroundStyle(isHovering ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(isHovering ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6, style: .continuous))
+            .foregroundStyle(isHighlighted ? AnyShapeStyle(Self.highlightedText) : AnyShapeStyle(.primary))
+            .background(isHighlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .focused($isFocused)
+        .focusEffectDisabled()
         .onHover { isHovering = $0 }
+        // The title and its detail, not the "⌘Q" drawn for the eye:
+        // VoiceOver read the glyphs, and announces the shortcut itself.
+        .accessibilityLabel(title)
+        .accessibilityValue(detail ?? "")
         .modifier(OptionalShortcut(key: shortcut))
     }
 }

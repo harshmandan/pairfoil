@@ -1,5 +1,5 @@
 //
-//  MenuBarView+Identity.swift
+//  PopoverIdentity.swift
 //  Pairfoil
 //
 //  Shown in place of the device when Pairfoil has no identity, so it can't
@@ -8,8 +8,10 @@
 
 import SwiftUI
 
-extension MenuBarView {
-    func identityProblemCard(_ message: String) -> some View {
+struct PopoverIdentityProblem: View {
+    let message: String
+
+    var body: some View {
         PopoverCard {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")

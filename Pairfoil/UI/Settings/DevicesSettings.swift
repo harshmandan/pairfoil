@@ -28,9 +28,8 @@ struct DevicesSettings: View {
                     }
                     Toggle("Show phone notifications", isOn: viewModel.binding(\.isNotificationSyncEnabled, for: device))
                     LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
-                    if let lastSeen = device.lastSeenDate {
-                        LabeledContent("Last connected", value: lastSeen.formatted(.relative(presentation: .named)))
-                    }
+                    // Said as the sidebar and the menu bar say it.
+                    LabeledContent("Status") { DeviceStatusLine(viewModel.statusItems(for: device)) }
                 } header: {
                     HStack(spacing: 8) {
                         DeviceSymbol(type: device.deviceType)

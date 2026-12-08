@@ -197,6 +197,15 @@ actor SFTPTransport: PhoneFileTransport {
         return try await perform(repeatable: true) { try await $0.list(folder) }
     }
 
+    /// The phone's absolute paths of the storage volumes it shares (internal
+    /// storage, an SD card), opening the session if needed. Recent Photos
+    /// looks inside each one, which the virtual root can't tell it when
+    /// there's only one volume.
+    func storageRoots() async throws -> [String] {
+        _ = try await session()
+        return volumes.map(\.path)
+    }
+
     func info(_ path: String) async throws -> RemoteFile {
         if path == PhoneFiles.rootPath {
             return RemoteFile(path: path, name: "", isDirectory: true, size: 0, modified: nil)

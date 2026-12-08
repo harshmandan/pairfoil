@@ -70,7 +70,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 | `RemoteControl/` | `plugins/remotecontrol` | moves the phone's pointer through KDE Connect's mouse receiver there; the panel is `UI/Remote/` |
 | `RemoteKeyboard/` | `plugins/remotekeyboard` | types on the phone through KDE Connect's keyboard there; the panel is `UI/Remote/` |
 | `RunCommand/` | `plugins/runcommand` | |
-| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB |
+| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB. `RecentPhotos/` reads the camera roll for the popover |
 | `Share/` | `plugins/share` | |
 | `Sms/` | `plugins/sms` | |
 | `SystemVolume/` | `plugins/systemvolume` | |
@@ -172,6 +172,38 @@ Devices shows the version of each connected device.
   a data race is a compile error and a closure that runs off the actor it was
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
+
+## Recent Photos
+
+The popover's strip of the phone's newest photos and screenshots
+(`Plugins/Sftp/RecentPhotos/`, `UI/MenuBar/PopoverPhotos.swift`). KDE Connect
+has no packet for a camera roll, so it reads the phone's storage over the
+same SFTP server as the Finder drive, whether or not the drive is on.
+
+- **Gates.** Off until Settings › General › Show recent photos is on. Only
+  while the phone is connected and its `sftp` plugin switch is on. Over
+  Tailscale it waits for a "Load Anyway", since the phone may be on mobile
+  data.
+- **Session.** `PhotoLibrary` (an actor, one per phone) has an
+  `SFTPTransport` of its own, so closing it never cuts the drive's session,
+  and closes it 20 s after its last use. The phone's server stays up until
+  the phone disconnects either way; each login just gets a new password.
+  Not ADB: its reads stream the whole file.
+- **Listing.** For each storage volume the phone shares, `DCIM/Camera`,
+  `DCIM/Screenshots` and `Pictures/Screenshots` (also under a shared folder
+  that is DCIM itself, as older Android shares picked folders). A folder
+  whose date hasn't moved since the last look isn't listed again. Hidden
+  names (`.trashed-…`, `.pending-…`) are skipped; the newest 12 by date win.
+- **Thumbnails.** A JPEG's first 64 KB hold its EXIF thumbnail, which
+  `PhotoThumbnailer` parses by hand (IFD1, turned by IFD0's orientation).
+  Anything else up to 8 MB (PNG screenshots, HEIC) is fetched whole for a
+  thumbnail and then deleted; larger files and videos get a placeholder.
+- **Cache.** `Caches/Pairfoil/Photos/<device>/`: thumbnails, and whole
+  photos only once someone copies, saves, opens or drags one. Kept under
+  200 MB, least recently used first, and out of Spotlight. Removed when the
+  phone is unpaired (`forgetDevice`) and when the setting is turned off.
+- **When.** Each time the popover opens, at most every 30 s, and on its
+  Refresh button. Nothing runs in the background.
 
 ## Widgets
 

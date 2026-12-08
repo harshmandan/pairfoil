@@ -71,12 +71,12 @@ private final class FakePower: PowerAssertions {
     @Test func thePhoneListOffersTheBuiltInsOnceAndNoImpostor() {
         let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: power))
-        plugin.addCommand(RemoteCommand(id: BuiltInCommand.keepAwake.rawValue, name: "Impostor", command: "rm -rf ~"))
+        plugin.addCommand(RemoteCommand(id: BuiltInCommand.keepAwake.rawValue, name: "Impostor", command: "rm -rf ~"), deviceId: "phone")
 
-        let listed = plugin.phoneCommands
+        let listed = plugin.phoneCommands(for: "phone")
         #expect(Set(listed.map(\.id)).count == listed.count)
         for builtIn in BuiltInCommand.allCases {
-            #expect(listed.filter { $0.id == builtIn.rawValue }.map(\.name) == [builtIn.name])
+            #expect(listed.filter { $0.id == builtIn.rawValue }.map(\.name) == (builtIn.isOnByDefault ? [builtIn.name] : []))
         }
         #expect(!listed.contains { $0.name == "Impostor" })
     }
@@ -86,11 +86,11 @@ private final class FakePower: PowerAssertions {
         let keepAwake = KeepAwake(power: power)
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: keepAwake)
 
-        plugin.startCommand(key: BuiltInCommand.keepAwake.rawValue, connection: nil)
+        plugin.startCommand(key: BuiltInCommand.keepAwake.rawValue, deviceId: "phone", connection: nil)
         #expect(keepAwake.isOn)
         #expect(power.held.count == 1)
 
-        plugin.startCommand(key: BuiltInCommand.allowSleep.rawValue, connection: nil)
+        plugin.startCommand(key: BuiltInCommand.allowSleep.rawValue, deviceId: "phone", connection: nil)
         #expect(!keepAwake.isOn)
         #expect(power.held.isEmpty)
         #expect(plugin.commandLogs[BuiltInCommand.keepAwake.rawValue]?.isEmpty == false)
@@ -133,12 +133,14 @@ private final class FakePower: PowerAssertions {
         #expect(text.hasSuffix("14:20 (from Pixel 9 Pro)"))
     }
 
-    @Test func theThreeBuiltInsAreReservedAndListedStatusFirst() {
-        #expect(BuiltInCommand.allCases == [.status, .keepAwake, .allowSleep])
-        #expect(BuiltInCommand.allCases.map(\.rawValue)
+    nonisolated private static let awakeCommands: [BuiltInCommand] = [.status, .keepAwake, .allowSleep]
+
+    @Test func theThreeAwakeBuiltInsAreReservedAndListedStatusFirst() {
+        #expect(Array(BuiltInCommand.allCases.prefix(3)) == Self.awakeCommands)
+        #expect(Self.awakeCommands.map(\.rawValue)
             == ["pairfoil:awake-status", "pairfoil:keep-awake", "pairfoil:allow-sleep"])
         // The phone sorts by name; in English the status comes first.
-        let names = BuiltInCommand.allCases.map(\.name)
+        let names = Self.awakeCommands.map(\.name)
         #expect(names == ["Is Mac awake?", "Keep Mac awake", "Let Mac sleep"])
         #expect(names.sorted { $0.lowercased() < $1.lowercased() } == names)
 
@@ -148,22 +150,22 @@ private final class FakePower: PowerAssertions {
         let keepAwake = KeepAwake(power: power)
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: keepAwake)
         for builtIn in BuiltInCommand.allCases {
-            plugin.addCommand(RemoteCommand(id: builtIn.rawValue, name: "Impostor", command: "touch /tmp/x"))
+            plugin.addCommand(RemoteCommand(id: builtIn.rawValue, name: "Impostor", command: "touch /tmp/x"), deviceId: "phone")
         }
-        #expect(plugin.phoneCommands.filter { BuiltInCommand.isReserved($0.id) }.map(\.name) == names)
-        #expect(!plugin.phoneCommands.contains { $0.name == "Impostor" })
-        plugin.startCommand(key: BuiltInCommand.status.rawValue, connection: nil)
+        #expect(Array(plugin.phoneCommands(for: "phone").filter { BuiltInCommand.isReserved($0.id) }.map(\.name).prefix(3)) == names)
+        #expect(!plugin.phoneCommands(for: "phone").contains { $0.name == "Impostor" })
+        plugin.startCommand(key: BuiltInCommand.status.rawValue, deviceId: "phone", connection: nil)
         #expect(plugin.commandLogs[BuiltInCommand.status.rawValue] == ["Sleeping normally"])
     }
 
-    @Test(arguments: BuiltInCommand.allCases)
-    func eachBuiltInRepliesWithTheStateItLeaves(_ builtIn: BuiltInCommand) throws {
+    @Test(arguments: awakeCommands)
+    func eachAwakeBuiltInRepliesWithTheStateItLeaves(_ builtIn: BuiltInCommand) throws {
         let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let keepAwake = KeepAwake(power: power)
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: keepAwake)
         var sent: [NetworkPacket] = []
 
-        plugin.run(builtIn, deviceName: "Pixel 9 Pro", send: { sent.append($0) })
+        plugin.run(builtIn, deviceId: "phone", deviceName: "Pixel 9 Pro", send: { sent.append($0) })
 
         #expect(sent.map(\.type) == Array(repeating: PacketType.runcommandOutput, count: 3))
         #expect(sent.count == 3)
@@ -189,7 +191,7 @@ private final class FakePower: PowerAssertions {
         let defaults = UserDefaults(suiteName: "KeepAwakeTests-\(UUID().uuidString)")!
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: power))
         var sent: [NetworkPacket] = []
-        plugin.run(.keepAwake, deviceName: "Pixel", send: { sent.append($0) })
+        plugin.run(.keepAwake, deviceId: "phone", deviceName: "Pixel", send: { sent.append($0) })
         #expect(sent.count == 3)
         guard sent.count == 3 else { return }
         #expect(sent[1].stringArray(for: "stdout") == ["Sleeping normally"])

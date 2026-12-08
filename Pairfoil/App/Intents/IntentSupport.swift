@@ -48,7 +48,7 @@ nonisolated enum PhoneIntentError: Error, Equatable, CustomLocalizedStringResour
         case .nothingPlaying(let name):
             "No media app on \(name) is playing or paused."
         case .driveOff:
-            "The phone drive is off. Turn it on in Pairfoil Settings › Files."
+            "The phone drive is off. Turn on Show phones in Finder in Pairfoil Settings › Files, and Phone Files for the phone in Settings › Devices."
         case .driveNotReady(let name):
             "\(name)'s drive isn't mounted yet."
         case .clipboardEmpty:

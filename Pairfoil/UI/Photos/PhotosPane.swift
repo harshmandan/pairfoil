@@ -1,0 +1,478 @@
+//
+//  PhotosPane.swift
+//  Pairfoil
+//
+//  A phone's photos and videos in the main window: a grid, newest first,
+//  under date headings, that scrolls back through time. Select as in
+//  Finder, then copy, save, open, Quick Look or drag out. Space or a
+//  double-click shows one large. Nothing is fetched while the page is
+//  closed, and a thumbnail is fetched only when its cell comes into view.
+//
+
+import AVKit
+import QuickLook
+import SwiftUI
+
+struct PhotosPane: View {
+    let device: DeviceViewModel
+    var photos = RecentPhotos.shared
+    @AppStorage(RecentPhotos.settingKey) private var isOn = false
+
+    var body: some View {
+        if !isOn || !device.isPluginEnabled(.sftp) {
+            ContentUnavailableView(
+                "Photos Are Off",
+                systemImage: "photo.on.rectangle",
+                description: Text("Turn on “Show your phone’s photos in the menu bar and window” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
+            )
+        } else if photos.waitsForLocalNetwork(device) {
+            ContentUnavailableView {
+                Label("Photos Load on Your Network", systemImage: "wifi")
+            } description: {
+                Text("\(device.name) is connected over Tailscale and may be on mobile data. Photos load when it's on the same network as this Mac.")
+            } actions: {
+                Button("Load Anyway") { photos.allowRemote(device) }
+                    .help("Load photos over Tailscale, which may use your phone's mobile data")
+            }
+        } else {
+            PhotoGalleryView(device: device, gallery: photos.gallery(for: device.id))
+        }
+    }
+}
+
+private struct PhotoGalleryView: View {
+    let device: DeviceViewModel
+    @Bindable var gallery: PhotoGallery
+    /// The thumbnails' size in points, kept between launches.
+    @AppStorage("pairfoil_photos_thumbnail_size") private var cellSize = 120.0
+    @State private var viewing: PhonePhoto?
+    @State private var isChoosingFolders = false
+    @State private var gridWidth: CGFloat = 600
+    @FocusState private var isGridFocused: Bool
+    @Namespace private var dragSpace
+
+    static let sizes: ClosedRange<Double> = 64...256
+    static let spacing: CGFloat = 3
+    static let margin: CGFloat = 16
+
+    /// As many columns of `cellSize` as fit: worked out here rather than
+    /// left to an adaptive grid, so the arrow keys know a row's length.
+    private var columns: Int {
+        max(1, Int((gridWidth - 2 * Self.margin + Self.spacing) / (CGFloat(cellSize) + Self.spacing)))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                content
+                if let photo = viewing {
+                    PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
+                                select: { viewing = $0; gallery.selection.click($0); gallery.reveal($0) },
+                                close: { viewing = nil; isGridFocused = true })
+                        .transition(.opacity)
+                }
+            }
+            statusBar
+        }
+        .toolbar { toolbar }
+        .onAppear { gallery.appeared() }
+        // Nothing runs for a page nobody is looking at.
+        .onDisappear { gallery.disappeared() }
+        .quickLookPreview($gallery.quickLookURL, in: gallery.quickLookURLs)
+        .sheet(isPresented: $isChoosingFolders) {
+            PhotoFoldersSheet(deviceId: device.id, deviceName: device.name)
+        }
+        .background { zoomShortcuts }
+    }
+
+    // MARK: - Grid
+
+    @ViewBuilder
+    private var content: some View {
+        if gallery.photos.isEmpty {
+            if gallery.isRefreshing {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text(listingText ?? String(localized: "Looking for photos…"))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView {
+                    Label("No Photos", systemImage: "photo.on.rectangle")
+                } description: {
+                    Text(gallery.problem ?? String(localized: "No photos or videos in \(gallery.album.name) on \(device.name). Photos shows only what's stored on the phone, not what's only in a cloud library."))
+                } actions: {
+                    Button("Choose Folders…") { isChoosingFolders = true }
+                }
+            }
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns),
+                          alignment: .leading, spacing: Self.spacing, pinnedViews: [.sectionHeaders]) {
+                    ForEach(gallery.sections) { section in
+                        Section {
+                            ForEach(gallery.photos[section.range]) { photo in
+                                cell(photo)
+                            }
+                        } header: {
+                            SectionHeading(title: PhotoSections.title(of: section.period), count: section.range.count)
+                        }
+                    }
+                }
+                .padding(.horizontal, Self.margin)
+                .padding(.bottom, Self.margin)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .focusable()
+            .focused($isGridFocused)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                let offset = switch press.key {
+                case .leftArrow: -1
+                case .rightArrow: 1
+                case .upArrow: -columns
+                default: columns
+                }
+                guard let target = gallery.selection.move(by: offset, in: gallery.photos,
+                                                          extending: press.modifiers.contains(.shift)) else { return .ignored }
+                gallery.reveal(target)
+                proxy.scrollTo(target)
+                return .handled
+            }
+            .onKeyPress(.space) {
+                guard let photo = gallery.selection.focus ?? gallery.selection.ordered(in: gallery.photos).first else { return .ignored }
+                viewing = photo
+                return .handled
+            }
+            .onKeyPress(.escape) {
+                guard !gallery.selection.isEmpty else { return .ignored }
+                gallery.selection.clear()
+                return .handled
+            }
+            .onCommand(#selector(NSText.selectAll(_:))) { selectAll() }
+            .onCommand(#selector(NSText.copy(_:))) { gallery.perform(.copy, on: gallery.targets(for: nil)) }
+            .modifier(MultiPhotoDrag(gallery: gallery, deviceId: device.id, space: dragSpace))
+        }
+    }
+
+    private func cell(_ photo: PhonePhoto) -> some View {
+        GalleryCell(photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
+                    isFocused: isGridFocused && gallery.selection.focus == photo)
+            .id(photo)
+            .onAppear { gallery.cellAppeared(photo) }
+            .onTapGesture { click(photo) }
+            .simultaneousGesture(TapGesture(count: 2).onEnded { viewing = photo })
+            .modifier(PhotoDragSource(photo: photo, deviceId: device.id, space: dragSpace))
+            .contextMenu { menu(for: photo) }
+            .accessibilityAction { viewing = photo }
+            .accessibilityAction(named: "Select") { gallery.selection.toggle(photo) }
+    }
+
+    /// A click as Finder takes it: ⌘ adds or removes, shift selects the run.
+    private func click(_ photo: PhonePhoto) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            gallery.selection.toggle(photo)
+        } else if flags.contains(.shift) {
+            gallery.selection.extend(to: photo, in: gallery.photos)
+        } else {
+            gallery.selection.click(photo)
+        }
+        isGridFocused = true
+    }
+
+    private func selectAll() {
+        gallery.selection.selectAll(gallery.photos)
+    }
+
+    @ViewBuilder
+    private func menu(for photo: PhonePhoto) -> some View {
+        let targets = gallery.targets(for: photo)
+        let many = targets.count > 1
+        Button(many ? "Open \(targets.count) Items" : "Open", systemImage: "arrow.up.forward.app") {
+            gallery.perform(.open, on: targets)
+        }
+        Button("Quick Look", systemImage: "eye") { gallery.perform(.quickLook, on: targets) }
+            .keyboardShortcut("y")
+        Divider()
+        Button(many ? "Copy \(targets.count) Items" : "Copy", systemImage: "doc.on.doc") {
+            gallery.perform(.copy, on: targets)
+        }
+        Button("Save to \(DownloadFolder.shared.displayName)", systemImage: "arrow.down.circle") {
+            gallery.perform(.save, on: targets)
+        }
+        if !many, RecentPhotos.shared.savedCopy(of: photo) != nil {
+            Button("Show in Finder", systemImage: "folder") { RecentPhotos.shared.showInFinder(photo) }
+        }
+        Divider()
+        Button("Select All", action: selectAll)
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Picker("Album", selection: $gallery.albumID) {
+                    ForEach(gallery.albums) { album in
+                        albumLabel(album).tag(album.id)
+                    }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Button("Choose Folders…") { isChoosingFolders = true }
+            } label: {
+                Label(gallery.album.name, systemImage: "rectangle.stack")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("Choose an album")
+
+            HStack(spacing: 4) {
+                Button("Smaller", systemImage: "minus.magnifyingglass") { zoom(-1) }
+                    .keyboardShortcut("-")
+                Slider(value: $cellSize, in: Self.sizes)
+                    .frame(width: 90)
+                    .accessibilityLabel("Thumbnail size")
+                Button("Larger", systemImage: "plus.magnifyingglass") { zoom(1) }
+                    .keyboardShortcut("=")
+            }
+            .labelStyle(.iconOnly)
+            .help("Thumbnail size")
+
+            if gallery.isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                // ⌘R is the menu's Refresh Photos while this page is open.
+                Button("Refresh", systemImage: "arrow.clockwise") { gallery.refresh() }
+                    .help("Look for new photos (⌘R)")
+            }
+        }
+    }
+
+    private func albumLabel(_ album: PhotoAlbum) -> Text {
+        if let count = gallery.counts[album.id] {
+            Text("\(album.name) (\(count.formatted()))")
+        } else {
+            Text(album.name)
+        }
+    }
+
+    /// ⌘+ and ⌘− step the size by a sixth, as Finder's icon view steps.
+    private func zoom(_ direction: Double) {
+        let step = (Self.sizes.upperBound - Self.sizes.lowerBound) / 6
+        cellSize = min(max(cellSize + direction * step, Self.sizes.lowerBound), Self.sizes.upperBound)
+    }
+
+    /// Shortcuts with no button of their own: ⌘+ typed with shift, which
+    /// the toolbar's ⌘= doesn't catch, and Finder's ⌘Y and ⌘O for the
+    /// selection.
+    private var zoomShortcuts: some View {
+        ZStack {
+            Button("Larger") { zoom(1) }
+                .keyboardShortcut("+")
+            Button("Quick Look") { gallery.perform(.quickLook, on: gallery.targets(for: nil)) }
+                .keyboardShortcut("y")
+            Button("Open") { gallery.perform(.open, on: gallery.targets(for: nil)) }
+                .keyboardShortcut("o")
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Status
+
+    private var listingText: String? {
+        guard let listing = gallery.listing else { return nil }
+        if let expected = listing.expected, expected > 0 {
+            return String(localized: "Listing \(listing.name)… \(listing.count.formatted()) of about \(expected.formatted())")
+        }
+        return String(localized: "Listing \(listing.name)… \(listing.count.formatted()) items")
+    }
+
+    @ViewBuilder
+    private var statusBar: some View {
+        let bar = HStack(spacing: 10) {
+            if let batch = gallery.batch {
+                Text(batchText(batch))
+                    .monospacedDigit()
+                ProgressView(value: batch.fraction)
+                    .frame(maxWidth: 220)
+                Button("Cancel") { gallery.cancelBatch() }
+                    .controlSize(.small)
+            } else if !gallery.lastSaved.isEmpty {
+                Text("^[\(gallery.lastSaved.count) item](inflect: true) saved to \(DownloadFolder.shared.displayName).")
+                Button("Show in Finder") { gallery.showSavedInFinder() }
+                    .controlSize(.small)
+                Button("Dismiss", systemImage: "xmark") { gallery.dismissSaved() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+            } else if let problem = gallery.problem, !gallery.photos.isEmpty {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+                Text(problem)
+                    .lineLimit(1)
+            } else {
+                Text(summary)
+                if let listing = listingText {
+                    Text(listing)
+                        .monospacedDigit()
+                    if let listing = gallery.listing, let expected = listing.expected, expected > 0 {
+                        ProgressView(value: min(1, Double(listing.count) / Double(expected)))
+                            .frame(maxWidth: 160)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        if !gallery.photos.isEmpty || gallery.batch != nil || !gallery.lastSaved.isEmpty {
+            bar.overlay(alignment: .top) { Divider() }
+        }
+    }
+
+    private var summary: String {
+        let total = String(localized: "^[\(gallery.photos.count) item](inflect: true)")
+        guard !gallery.selection.isEmpty else { return total }
+        return String(localized: "\(gallery.selection.count.formatted()) of \(total) selected")
+    }
+
+    private func batchText(_ batch: PhotoBatch) -> String {
+        let current = min(batch.done + 1, batch.photos.count)
+        return switch batch.purpose {
+        case .save: String(localized: "Saving \(current) of \(batch.photos.count)…")
+        case .copy: String(localized: "Copying \(current) of \(batch.photos.count)…")
+        case .open, .quickLook: String(localized: "Getting \(current) of \(batch.photos.count)…")
+        }
+    }
+}
+
+/// A date heading, pinned while its photos scroll under it.
+private struct SectionHeading: View {
+    let title: String
+    let count: Int
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(count, format: .number)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Photos scroll under a pinned heading; the material keeps it legible.
+        .background(.regularMaterial)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One thumbnail. It asks for its picture when it comes into view, and
+/// the ask is dropped if it scrolls away first.
+private struct GalleryCell: View {
+    let photo: PhonePhoto
+    let gallery: PhotoGallery
+    let isSelected: Bool
+    let isFocused: Bool
+    @State private var thumbnail: URL?
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { PhotoImage(url: thumbnail, isVideo: photo.isVideo) }
+            .clipShape(.rect(cornerRadius: 3, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                if photo.isVideo {
+                    Image(systemName: "play.fill")
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .shadow(radius: 2)
+                        .padding(5)
+                }
+            }
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.25))
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                } else if isFocused {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
+                        .padding(5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(.rect)
+            .task(id: photo) {
+                thumbnail = await gallery.thumbnail(for: photo)
+            }
+            .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(isSelected ? [.isImage, .isSelected] : .isImage)
+    }
+
+    private var label: Text {
+        let date = photo.modified.formatted(date: .abbreviated, time: .shortened)
+        return photo.isVideo ? Text("Video, \(date)") : Text("Photo, \(date)")
+    }
+}
+
+// MARK: - Dragging
+
+/// On macOS 26, a cell drags the whole selection when it's part of it;
+/// before that, SwiftUI can drag only one item, the cell's own photo.
+private struct PhotoDragSource: ViewModifier {
+    let photo: PhonePhoto
+    let deviceId: String
+    let space: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.draggable(containerItemID: photo, containerNamespace: space)
+        } else {
+            content.onDrag { RecentPhotos.shared.itemProvider(for: photo, on: deviceId) }
+        }
+    }
+}
+
+private struct MultiPhotoDrag: ViewModifier {
+    let gallery: PhotoGallery
+    let deviceId: String
+    let space: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .dragContainer(for: PhotoDragItem.self, in: space) { ids in
+                    ids.map { PhotoDragItem(photo: $0, deviceId: deviceId) }
+                }
+                .dragContainerSelection(gallery.selection.ordered(in: gallery.photos), containerNamespace: space)
+        } else {
+            content
+        }
+    }
+}

@@ -28,14 +28,45 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// Holds one folder of fetched attachments per device.
     nonisolated let attachmentsRoot: URL
     private let trustStore: TrustStore
+    /// RCS chats rebuilt from the phone's notifications, for devices that
+    /// have them turned on.
+    let rcsChats: RCSChatStore
 
-    /// Tests pass their own `readState`, `attachmentsRoot` and `trustStore`
-    /// so they never touch the real ones.
+    /// Tests pass their own `readState`, `attachmentsRoot`, `trustStore`
+    /// and `rcsChats` so they never touch the real ones.
     init(readState: SMSReadStateStore = .shared, attachmentsRoot: URL = DeviceStorage.standard.attachmentsRoot,
-         trustStore: TrustStore = .shared) {
+         trustStore: TrustStore = .shared,
+         rcsChats: RCSChatStore = RCSChatStore(root: DeviceStorage.standard.rcsChatsRoot, defaults: .standard)) {
         self.readState = readState
         self.attachmentsRoot = attachmentsRoot
         self.trustStore = trustStore
+        self.rcsChats = rcsChats
+        // Readers rebuild the threads when the revision changes.
+        rcsChats.onChange = { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.revision &+= 1
+        }
+    }
+
+    // MARK: - RCS chats
+
+    /// The device's threads as Messages shows them: the SMS store's, with
+    /// its RCS chats added (see RCSThreads).
+    func displayedConversations(for deviceId: String, contacts: ContactBook) -> [Int64: SMSConversation] {
+        RCSThreads.merging(rcsChats.chats(for: deviceId), into: conversations[deviceId] ?? [:], contacts: contacts)
+    }
+
+    /// A notification from Google Messages or Samsung Messages arrived or
+    /// changed. Kept only from paired devices with the setting on.
+    func handleMessagingNotification(_ notification: PhoneNotification) {
+        guard trustStore.isTrusted(deviceId: notification.deviceId),
+              rcsChats.isEnabled(notification.deviceId),
+              let update = RCSNotifications.chatUpdate(from: notification) else { return }
+        rcsChats.apply(update, deviceId: notification.deviceId)
+    }
+
+    func messagingNotificationRemoved(id: String, deviceId: String) {
+        rcsChats.notificationRemoved(id, deviceId: deviceId)
     }
 
     /// Marks every message loaded in a thread read on this Mac, so it stays
@@ -60,6 +91,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         threadsRequested[deviceId] = nil
         retriedFailures[deviceId] = nil
         readState.removeDevice(deviceId)
+        rcsChats.forget(deviceId: deviceId)
         try? FileManager.default.removeItem(at: attachmentDirectory(for: deviceId))
     }
 
@@ -72,7 +104,10 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// packet per thread, so a phone with thousands of threads streams for
     /// minutes; asking again on every visit sent all of it again.
     func onConnected(connection: DeviceConnection) {
-        if let deviceId = connection.peerDeviceInfo?.deviceId { noteConnected(deviceId: deviceId) }
+        if let deviceId = connection.peerDeviceInfo?.deviceId {
+            noteConnected(deviceId: deviceId)
+            rcsChats.preload(deviceId)
+        }
         requestAllConversations(connection: connection)
     }
 
@@ -458,6 +493,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             // redrawn for nothing.
             guard merged != threads else { return }
             self.conversations[deviceId] = merged
+            // Google Messages notifies texts as it does RCS; once the text
+            // is in the SMS store, the chat's copy of it goes.
+            self.rcsChats.dropSMSCopies(deviceId: deviceId, threads: merged.values)
             PairfoilLog("[SMSPlugin] Processed \(parsedMessages.count) messages across \(merged.count) threads")
         }
     }

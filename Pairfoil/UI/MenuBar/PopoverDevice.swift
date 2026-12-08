@@ -75,6 +75,8 @@ struct PopoverActions: View {
                     .disabled(action == .sendClipboard && (clipboardPreview?.isEmpty ?? true))
                 }
             }
+            // Stays open: the tile shows the phone's answer.
+            DoNotDisturbTile(device: device)
         }
         .padding(.horizontal, 6)
     }

@@ -3,9 +3,9 @@
 //  Pairfoil
 //
 //  Where files from phones are saved: Downloads unless the person chose a
-//  folder in Settings › Files. One folder for the whole Mac, as in KDE
-//  Connect; a per-phone choice would be one more thing to set per pairing
-//  for little gain.
+//  folder in Settings › Files. A phone can have its own folder instead, and
+//  can save into a folder named after it, as KDE Connect's per-device
+//  "incoming_path" with "%1" does (Settings › Devices › the phone › Share).
 //
 
 import AppKit
@@ -76,6 +76,73 @@ final class DownloadFolder {
         return folder
     }
 
+    // MARK: - Per phone
+
+    /// A phone's own folder, named after it so unpairing removes it.
+    nonisolated static func bookmarkKey(for deviceId: String) -> String { "pairfoil_received_folder_bookmark_\(deviceId)" }
+    nonisolated static func pathKey(for deviceId: String) -> String { "pairfoil_received_folder_path_\(deviceId)" }
+
+    /// The folder chosen for one phone, nil when it uses the folder for all.
+    func chosen(for deviceId: String) -> URL? {
+        Self.loadChosen(from: defaults, bookmarkKey: Self.bookmarkKey(for: deviceId), pathKey: Self.pathKey(for: deviceId))
+    }
+
+    func choose(_ url: URL, for deviceId: String) {
+        let folder = url.standardizedFileURL
+        defaults.set(try? folder.bookmarkData(), forKey: Self.bookmarkKey(for: deviceId))
+        defaults.set(folder.path, forKey: Self.pathKey(for: deviceId))
+        changes += 1
+    }
+
+    /// The phone goes back to the folder for all phones.
+    func useSharedFolder(for deviceId: String) {
+        defaults.removeObject(forKey: Self.bookmarkKey(for: deviceId))
+        defaults.removeObject(forKey: Self.pathKey(for: deviceId))
+        changes += 1
+    }
+
+    /// Bumped when a phone's folder changes, so views showing it redraw.
+    private(set) var changes = 0
+
+    /// Asks for a phone's folder; cancelling keeps the one there is.
+    func chooseWithPanel(for deviceId: String, deviceName: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = chosen(for: deviceId) ?? refresh()
+        panel.prompt = String(localized: "Choose")
+        panel.message = String(localized: "Choose where to save files from \(deviceName)")
+        if panel.runModal() == .OK, let url = panel.url { choose(url, for: deviceId) }
+    }
+
+    /// Where a file from this device goes: its own folder if it has one
+    /// that can be used, else the folder for all phones (or Downloads), and
+    /// inside that a folder named after the device when it's set to.
+    func folderForReceivedFile(deviceId: String, deviceName: String) -> URL {
+        let shared = folderForReceivedFile()
+        let device = TrustStore.shared.pairedDevice(for: deviceId)
+        let base = Self.resolve(chosen: chosen(for: deviceId), downloads: shared).folder
+        let folder = Self.receivedFolder(base: base, deviceName: (device?.savesInDeviceFolder ?? false) ? deviceName : nil)
+        guard folder != base else { return base }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        } catch {
+            PairfoilLog("[DownloadFolder] Couldn't make the phone's folder; saving beside it: \(error.localizedDescription)")
+            return base
+        }
+    }
+
+    /// `base`, or the folder named after the device inside it.
+    nonisolated static func receivedFolder(base: URL, deviceName: String?) -> URL {
+        guard let deviceName else { return base }
+        // A slash or colon in a phone's name mustn't pick another folder.
+        let name = deviceName.map { $0 == "/" || $0 == ":" || $0 == "\\" ? "-" : $0 }
+        return base.appendingPathComponent(SafeFilename.sanitize(String(name), fallback: "Phone"), isDirectory: true)
+    }
+
     func choose(_ url: URL) {
         let folder = url.standardizedFileURL
         if folder == downloads.standardizedFileURL {
@@ -141,7 +208,8 @@ final class DownloadFolder {
 
     /// The saved folder: where its bookmark leads now, or the saved path
     /// when the bookmark can't be resolved.
-    nonisolated static func loadChosen(from defaults: UserDefaults) -> URL? {
+    nonisolated static func loadChosen(from defaults: UserDefaults, bookmarkKey: String = bookmarkKey,
+                                       pathKey: String = pathKey) -> URL? {
         if let bookmark = defaults.data(forKey: bookmarkKey) {
             var isStale = false
             if let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale) {

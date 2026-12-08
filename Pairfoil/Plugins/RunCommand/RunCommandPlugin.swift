@@ -12,7 +12,6 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.runcommandRequest]
 
-    @Published private(set) var commands: [RemoteCommand] = []
     @Published private(set) var commandLogs: [String: [String]] = [:]
 
     // A command's output and exit arrive on Foundation's own threads, so the
@@ -20,30 +19,116 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     nonisolated private let lock = NSLock()
     nonisolated(unsafe) private var activeProcesses: [UInt32: Process] = [:]
     private var executionCounter: UInt32 = 0
-    private let userDefaultsKey = "pairfoil_remote_commands"
 
+    /// Each phone's own commands, its Shortcuts choice and its built-ins, as
+    /// KDE keeps a command list per device. Named after the device, so
+    /// unpairing removes them with its other defaults
+    /// (PairfoilService.removeStoredDefaults).
+    nonisolated static func commandsKey(for deviceId: String) -> String { "pairfoil_remote_commands_\(deviceId)" }
     /// Commands › "Show my Shortcuts on the phone". Off by default: a shortcut
-    /// can do anything, so exposing them is the user's choice.
-    static let shortcutsKey = "pairfoil_share_shortcuts"
+    /// can do anything, so exposing them is the user's choice, phone by phone.
+    nonisolated static func shortcutsKey(for deviceId: String) -> String { "pairfoil_share_shortcuts_\(deviceId)" }
     nonisolated static let shortcutPrefix = "shortcut:"
-    /// The user's Shortcuts, as commands, when sharing them is on.
+
+    /// The Mac's Shortcuts, as commands, read while any phone shares them.
     private var shortcutCommands: [RemoteCommand] = []
+    /// Each phone's commands as read from the defaults. Not published:
+    /// it's filled as views read it; edits announce themselves.
+    private var commandCache: [String: [RemoteCommand]] = [:]
+    /// The IDs each connected phone was last sent, to send again only when
+    /// a plugin switch changes what it can run.
+    private var lastSent: [String: [String]] = [:]
     private let defaults: UserDefaults
-    private let keepAwake: KeepAwake
+    private let trustStore: TrustStore
+    private let builtIns: BuiltInActions
 
     /// Tests pass their own `defaults` so they never touch the saved
-    /// commands, and their own `keepAwake` so they never hold the Mac awake.
-    init(defaults: UserDefaults = .standard, keepAwake: KeepAwake = .shared) {
+    /// commands, their own `trustStore` for the device's plugin switches,
+    /// their own `keepAwake` so they never hold the Mac awake, and their own
+    /// `controls` so they never lock, sleep or change the Mac.
+    init(defaults: UserDefaults = .standard, trustStore: TrustStore = .shared, keepAwake: KeepAwake = .shared,
+         controls: any MacControls = SystemMacControls()) {
         self.defaults = defaults
-        self.keepAwake = keepAwake
-        loadCommands()
+        self.trustStore = trustStore
+        self.builtIns = BuiltInActions(keepAwake: keepAwake, controls: controls)
     }
 
-    /// Everything the phone's list offers: the user's commands, their
-    /// Shortcuts if shared, and Pairfoil's own. A saved command with a
-    /// built-in's prefix is left out, so its key can't be taken.
-    var phoneCommands: [RemoteCommand] {
-        commands.filter { !BuiltInCommand.isReserved($0.id) } + shortcutCommands + BuiltInCommand.allCases.map(\.command)
+    // MARK: - A phone's list
+
+    /// The user's own commands for a phone. A phone paired after per-phone
+    /// lists has none until some are added.
+    func commands(for deviceId: String) -> [RemoteCommand] {
+        if let cached = commandCache[deviceId] { return cached }
+        let loaded = defaults.data(forKey: Self.commandsKey(for: deviceId))
+            .flatMap { try? JSONDecoder().decode([RemoteCommand].self, from: $0) } ?? []
+        commandCache[deviceId] = loaded
+        return loaded
+    }
+
+    /// Which of Pairfoil's own commands the phone is offered.
+    func builtInSettings(for deviceId: String) -> BuiltInCommandSettings {
+        BuiltInCommandSettings(defaults: defaults, deviceId: deviceId)
+    }
+
+    func sharesShortcuts(_ deviceId: String) -> Bool {
+        defaults.bool(forKey: Self.shortcutsKey(for: deviceId))
+    }
+
+    func setSharesShortcuts(_ shares: Bool, deviceId: String) {
+        objectWillChange.send()
+        defaults.set(shares, forKey: Self.shortcutsKey(for: deviceId))
+        refreshShortcuts()
+        sendConfig(toDevice: deviceId)
+    }
+
+    /// Whether a built-in can run for a phone: turned on in its list, and
+    /// the plugin that does the same thing is on for it. Lock Mac follows
+    /// Lock This Mac, the sound ones Volume on This Mac, Play/pause Media on
+    /// This Mac, so one switch decides what the phone may do.
+    func isAvailable(_ command: BuiltInCommand, for deviceId: String) -> Bool {
+        builtInSettings(for: deviceId).isEnabled(command) && isPluginOn(command.requiredPlugin, for: deviceId)
+    }
+
+    func isPluginOn(_ plugin: PluginID?, for deviceId: String) -> Bool {
+        guard let plugin else { return true }
+        return trustStore.pairedDevice(for: deviceId)?.isPluginEnabled(plugin) ?? plugin.info.isEnabledByDefault
+    }
+
+    /// Everything the phone's list offers: its own commands, the Mac's
+    /// Shortcuts if it may run them, and Pairfoil's own that it can run. A
+    /// saved command with a built-in's prefix is left out, so its key can't
+    /// be taken.
+    func phoneCommands(for deviceId: String) -> [RemoteCommand] {
+        commands(for: deviceId).filter { !BuiltInCommand.isReserved($0.id) }
+            + (sharesShortcuts(deviceId) ? shortcutCommands : [])
+            + BuiltInCommand.allCases.filter { isAvailable($0, for: deviceId) }.map(\.command)
+    }
+
+    /// Turns one of Pairfoil's own commands on or off for a phone, and
+    /// sends it the new list so it shows at once.
+    func setBuiltIn(_ command: BuiltInCommand, enabled: Bool, deviceId: String) {
+        objectWillChange.send()
+        builtInSettings(for: deviceId).setEnabled(enabled, for: command)
+        sendConfig(toDevice: deviceId)
+    }
+
+    /// Sends a phone its list again, as after a plugin switch that changes
+    /// which built-ins it can run.
+    func sendConfig(toDevice deviceId: String) {
+        for connection in PairfoilService.shared.pluginConnections(for: .runcommand)
+        where connection.peerDeviceInfo?.deviceId == deviceId {
+            sendConfig(to: connection)
+        }
+    }
+
+    /// Sends each connected phone its list again if it changed, as when
+    /// Lock This Mac or Volume on This Mac was switched for it.
+    func resendChangedLists() {
+        for connection in PairfoilService.shared.pluginConnections(for: .runcommand) {
+            guard let deviceId = connection.peerDeviceInfo?.deviceId,
+                  lastSent[deviceId] != phoneCommands(for: deviceId).map(\.id) else { continue }
+            sendConfig(to: connection)
+        }
     }
 
     func onConnected(connection: DeviceConnection) {
@@ -51,12 +136,19 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
         refreshShortcuts()
     }
 
+    /// The phone's list is kept with its other defaults, which unpairing
+    /// removes; only the copy read into memory is left here.
+    func forget(deviceId: String) {
+        commandCache[deviceId] = nil
+        lastSent[deviceId] = nil
+    }
+
     // MARK: - Shortcuts
 
-    /// Reads the user's Shortcuts and sends the updated list to every
-    /// connected phone. Also called when the setting changes.
+    /// Reads the Mac's Shortcuts, if any paired phone may run them, and
+    /// sends the updated list to every connected phone.
     func refreshShortcuts() {
-        let enabled = defaults.bool(forKey: Self.shortcutsKey)
+        let enabled = trustStore.pairedDevices.keys.contains(where: sharesShortcuts)
         // Listing them runs the shortcuts tool, which can take a while.
         DispatchQueue.global(qos: .utility).async {
             let names = enabled ? Self.shortcutNames() : []
@@ -94,7 +186,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
         }
 
         if let key = packet.string(for: "key") {
-            startCommand(key: key, connection: connection)
+            startCommand(key: key, deviceId: connection.peerDeviceInfo?.deviceId ?? "", connection: connection)
         } else if packet.bool(for: "stop") {
             stopAllProcesses()
         }
@@ -102,53 +194,43 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     // MARK: - Command Management
 
-    func addCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        edit(connection: connection) { $0.append(command); return true }
+    func addCommand(_ command: RemoteCommand, deviceId: String, connection: DeviceConnection? = nil) {
+        edit(deviceId: deviceId, connection: connection) { $0.append(command); return true }
     }
 
-    func removeCommand(id: String, connection: DeviceConnection? = nil) {
-        edit(connection: connection) { $0.removeAll(where: { $0.id == id }); return true }
+    func removeCommand(id: String, deviceId: String, connection: DeviceConnection? = nil) {
+        edit(deviceId: deviceId, connection: connection) { $0.removeAll(where: { $0.id == id }); return true }
     }
 
-    func updateCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        edit(connection: connection) { commands in
+    func updateCommand(_ command: RemoteCommand, deviceId: String, connection: DeviceConnection? = nil) {
+        edit(deviceId: deviceId, connection: connection) { commands in
             guard let index = commands.firstIndex(where: { $0.id == command.id }) else { return false }
             commands[index] = command
             return true
         }
     }
 
-    /// Saves the list if `change` returns true, then sends it to `connection`.
-    private func edit(connection: DeviceConnection?, _ change: (inout [RemoteCommand]) -> Bool) {
-        var edited = commands
+    /// Saves the phone's list if `change` returns true, then sends it to `connection`.
+    private func edit(deviceId: String, connection: DeviceConnection?, _ change: (inout [RemoteCommand]) -> Bool) {
+        var edited = commands(for: deviceId)
         if change(&edited) {
-            commands = edited
-            saveCommands()
+            objectWillChange.send()
+            commandCache[deviceId] = edited
+            if let data = try? JSONEncoder().encode(edited) {
+                defaults.set(data, forKey: Self.commandsKey(for: deviceId))
+            }
         }
         if let connection {
             sendConfig(to: connection)
         }
     }
 
-    private func loadCommands() {
-        if let data = defaults.data(forKey: userDefaultsKey),
-           let loaded = try? JSONDecoder().decode([RemoteCommand].self, from: data) {
-            self.commands = loaded
-        } else {
-            self.commands = RemoteCommand.defaultCommands
-            saveCommands()
-        }
-    }
-
-    private func saveCommands() {
-        if let data = try? JSONEncoder().encode(commands) {
-            defaults.set(data, forKey: userDefaultsKey)
-        }
-    }
-
     func sendConfig(to connection: DeviceConnection) {
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         var commandMap: [String: [String: String]] = [:]
-        for cmd in phoneCommands {
+        let listed = phoneCommands(for: deviceId)
+        lastSent[deviceId] = listed.map(\.id)
+        for cmd in listed {
             commandMap[cmd.id] = [
                 "name": cmd.name,
                 "command": cmd.command
@@ -178,14 +260,14 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     // MARK: - Process Execution
 
-    func startCommand(key: String, connection: DeviceConnection?) {
+    func startCommand(key: String, deviceId: String, connection: DeviceConnection?) {
         if let builtIn = BuiltInCommand(rawValue: key) {
-            run(builtIn, deviceName: connection?.peerDeviceInfo?.deviceName ?? "Phone",
+            run(builtIn, deviceId: deviceId, deviceName: connection?.peerDeviceInfo?.deviceName ?? "Phone",
                 send: connection.map { connection in { connection.send(packet: $0) } })
             return
         }
         guard !BuiltInCommand.isReserved(key),
-              let command = phoneCommands.first(where: { $0.id == key }) else {
+              let command = phoneCommands(for: deviceId).first(where: { $0.id == key }) else {
             PairfoilLog("[RunCommandPlugin] Unknown command key: \(key)")
             return
         }
@@ -238,37 +320,38 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     /// Runs one of Pairfoil's own commands in the app, telling the phone as
     /// a shell command would: started, what happened, finished. Each one
-    /// replies with the state it leaves, so the phone always gets an answer.
-    /// `send` is the phone's connection; tests pass their own.
-    func run(_ builtIn: BuiltInCommand, deviceName: String, send: ((NetworkPacket) -> Void)?) {
+    /// replies, so the phone always gets an answer, even for one turned off
+    /// after the phone got its list. `send` is the phone's connection;
+    /// tests pass their own.
+    func run(_ builtIn: BuiltInCommand, deviceId: String, deviceName: String, send: ((NetworkPacket) -> Void)?) {
         executionCounter += 1
         let id = executionCounter
-        var errors: [String] = []
-        switch builtIn {
-        case .status:
-            break
-        case .keepAwake:
-            if !keepAwake.turnOn(requestedBy: deviceName) {
-                errors.append(String(localized: "macOS refused to keep this Mac awake"))
-            }
-        case .allowSleep:
-            keepAwake.turnOff()
-        }
-        let status = keepAwake.statusText()
-        PairfoilLog("[RunCommandPlugin] Built-in [\(id)] \(builtIn.rawValue): \((errors + [status]).joined(separator: "; "))")
-        for line in errors { appendLog(commandId: builtIn.rawValue, line: "stderr: \(line)") }
-        appendLog(commandId: builtIn.rawValue, line: status)
-        guard let send else { return }
-        let succeeded = errors.isEmpty
-        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
+        send?(NetworkPacket(type: PacketType.runcommandOutput, body: [
             "commandStarted": true, "command": builtIn.summary, "id": Int(id),
         ]))
-        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
-            "commandOutput": true, "stdout": [status], "stderr": errors, "id": Int(id),
-        ]))
-        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
-            "commandFinished": true, "success": succeeded, "exitCode": succeeded ? 0 : 1, "id": Int(id),
-        ]))
+        let finish = { [weak self] (reply: BuiltInReply) in
+            let lines = reply.errors + reply.output
+            PairfoilLog("[RunCommandPlugin] Built-in [\(id)] \(builtIn.rawValue): \(lines.joined(separator: "; "))")
+            for line in reply.errors { self?.appendLog(commandId: builtIn.rawValue, line: "stderr: \(line)") }
+            for line in reply.output { self?.appendLog(commandId: builtIn.rawValue, line: line) }
+            guard let send else { return }
+            let succeeded = reply.errors.isEmpty
+            send(NetworkPacket(type: PacketType.runcommandOutput, body: [
+                "commandOutput": true, "stdout": reply.output, "stderr": reply.errors, "id": Int(id),
+            ]))
+            send(NetworkPacket(type: PacketType.runcommandOutput, body: [
+                "commandFinished": true, "success": succeeded, "exitCode": succeeded ? 0 : 1, "id": Int(id),
+            ]))
+        }
+        guard builtInSettings(for: deviceId).isEnabled(builtIn) else {
+            finish(.failure(String(localized: "“\(builtIn.name)” is turned off in Pairfoil’s settings")))
+            return
+        }
+        if let plugin = builtIn.requiredPlugin, !isPluginOn(plugin, for: deviceId) {
+            finish(.failure(String(localized: "“\(builtIn.name)” needs \(String(localized: plugin.info.name)), which is turned off for this phone in Pairfoil’s settings")))
+            return
+        }
+        builtIns.perform(builtIn, deviceName: deviceName, done: finish)
     }
 
     /// A shortcut runs by name, never through the shell: its name is text.

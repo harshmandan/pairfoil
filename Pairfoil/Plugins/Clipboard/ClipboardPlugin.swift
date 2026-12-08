@@ -14,6 +14,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         didSet { defaults.set(received, forKey: Self.receivedKey) }
     }
     private let defaults: UserDefaults
+    private let trustStore: TrustStore
     nonisolated static let receivedLimit = 3
     private static let receivedKey = "pairfoil_received_clipboard"
 
@@ -44,9 +45,11 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         types.contains(where: privateTypes.contains)
     }
 
-    /// Tests pass their own `defaults` so they never touch the saved history.
-    init(defaults: UserDefaults = .standard) {
+    /// Tests pass their own `defaults` so they never touch the saved
+    /// history, and their own `trustStore` for each device's options.
+    init(defaults: UserDefaults = .standard, trustStore: TrustStore = .shared) {
         self.defaults = defaults
+        self.trustStore = trustStore
         self.received = defaults.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
         self.lastChangeCount = NSPasteboard.general.changeCount
         if let initial = NSPasteboard.general.string(forType: .string), !initial.isEmpty {
@@ -65,7 +68,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// other wakeups: a copy reaches the phone well before it can be pasted.
     private func updateMonitoring() {
         observeAwayIfNeeded()
-        let wanted = !isAway && PairfoilService.shared.pluginConnections.contains { Self.sendsCopies(to: $0) }
+        let wanted = !isAway && PairfoilService.shared.pluginConnections.contains { sendsCopies(to: $0) }
         if wanted, timer == nil {
             // Catch up silently: a copy made while nobody was connected
             // isn't sent the moment a phone appears.
@@ -108,9 +111,13 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         guard currentCount != lastChangeCount else { return }
         lastChangeCount = currentCount
 
-        // Password managers mark what they copy; it never leaves this Mac.
-        // See nspasteboard.org.
-        guard !Self.isPrivate(NSPasteboard.general.types ?? []) else { return }
+        // Paused: this copy stays on the Mac, and isn't sent later either,
+        // since the change count has moved past it.
+        guard !PauseState.isPaused() else { return }
+
+        // Password managers mark what they copy (nspasteboard.org); it goes
+        // only to devices set to include it.
+        let isPrivate = Self.isPrivate(NSPasteboard.general.types ?? [])
 
         guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
 
@@ -122,30 +129,46 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         lastSentContent = text
         lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
         PairfoilLog("[ClipboardPlugin] Local clipboard changed (\(text.count) characters); sending to paired devices")
-        broadcastClipboard(content: text)
+        broadcastClipboard(content: text, isPrivate: isPrivate)
     }
 
     /// This Mac's copies go to this device as they're made.
-    private static func sendsCopies(to connection: DeviceConnection) -> Bool {
+    private func sendsCopies(to connection: DeviceConnection) -> Bool {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return false }
-        return TrustStore.shared.pairedDevice(for: deviceId)?.isClipboardSyncEnabled ?? false
+        return trustStore.pairedDevice(for: deviceId)?.isClipboardSyncEnabled ?? false
+    }
+
+    /// Whether a copy goes to the device by itself: sending is on for it,
+    /// and a password manager's copy only if it's set to include those.
+    nonisolated static func sendsAutomatically(isPrivate: Bool, to device: PairedDevice?) -> Bool {
+        guard let device, device.isClipboardSyncEnabled else { return false }
+        return !isPrivate || device.sendsPasswordManagerCopies
+    }
+
+    private func device(of connection: DeviceConnection) -> PairedDevice? {
+        connection.peerDeviceInfo.flatMap { trustStore.pairedDevice(for: $0.deviceId) }
     }
 
     func onConnected(connection: DeviceConnection) {
         // Turning sending on or off in Settings starts or stops the checks
         // without reconnecting.
         if settingsChange == nil {
-            settingsChange = TrustStore.shared.objectWillChange.sink { [weak self] _ in
-                self?.updateMonitoring()
+            // Sent before the change lands, hence the hop.
+            settingsChange = trustStore.objectWillChange.sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.updateMonitoring()
+                    self?.dropHistoryTurnedOff()
+                }
             }
         }
         // Like KDE's connected(): the phone gets this Mac's clipboard with
         // when it last changed, and keeps whichever is newer.
-        if Self.sendsCopies(to: connection),
+        if sendsCopies(to: connection), !PauseState.isPaused(),
            let packet = Self.connectPacket(
                content: NSPasteboard.general.string(forType: .string),
                types: NSPasteboard.general.types ?? [],
-               timestamp: lastLocalClipboardTimestamp) {
+               timestamp: lastLocalClipboardTimestamp,
+               includesPrivate: device(of: connection)?.sendsPasswordManagerCopies ?? false) {
             connection.send(packet: packet)
         }
         updateMonitoring()
@@ -158,9 +181,11 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// The clip sent on connect, or nil when there's nothing to send or it
-    /// is private (a password manager's copy, a one-time code).
-    nonisolated static func connectPacket(content: String?, types: [NSPasteboard.PasteboardType], timestamp: Int64) -> NetworkPacket? {
-        guard let content, !content.isEmpty, !isPrivate(types) else { return nil }
+    /// is private (a password manager's copy, a one-time code) and the
+    /// device isn't set to include those.
+    nonisolated static func connectPacket(content: String?, types: [NSPasteboard.PasteboardType], timestamp: Int64,
+                                          includesPrivate: Bool = false) -> NetworkPacket? {
+        guard let content, !content.isEmpty, includesPrivate || !isPrivate(types) else { return nil }
         return NetworkPacket(type: PacketType.clipboardConnect, body: ["content": content, "timestamp": timestamp])
     }
 
@@ -170,7 +195,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId,
-              let paired = TrustStore.shared.pairedDevice(for: deviceId),
+              let paired = trustStore.pairedDevice(for: deviceId),
               let content = packet.string(for: "content"), !content.isEmpty else {
             return
         }
@@ -183,6 +208,9 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         // always lands here. The one it sends on connect is automatic: it's
         // used only with automatic sync on, and only if it's newer.
         if packet.type == PacketType.clipboardConnect, !paired.isClipboardSyncEnabled { return }
+        // Paused stops automatic sync only. Send Clipboard on the phone is
+        // asked for, so it still lands, as a file sent from the phone does.
+        if packet.type == PacketType.clipboardConnect, PauseState.isPaused() { return }
         if packet.type == PacketType.clipboardConnect,
            Self.isStale(connectTimestamp: packet.int64(for: "timestamp", default: 0), localChange: lastLocalClipboardTimestamp) {
             PairfoilLog("[ClipboardPlugin] Ignoring the phone's clip from before this Mac's last change, or with no time")
@@ -227,10 +255,24 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         lastChangeCount = NSPasteboard.general.changeCount
     }
 
-    private func remember(_ content: String, from deviceId: String) {
+    /// Keeps what the device sent, unless its history is turned off.
+    func remember(_ content: String, from deviceId: String) {
+        guard trustStore.pairedDevice(for: deviceId)?.keepsClipboardHistory ?? true else { return }
         let history = received[deviceId] ?? []
         let updated = Self.adding(content, to: history)
         if updated != history { received[deviceId] = updated }
+    }
+
+    /// Forgets what a device copied or shared, from Settings.
+    func clearHistory(of deviceId: String) {
+        if received[deviceId] != nil { received[deviceId] = nil }
+    }
+
+    /// History turned off for a device forgets what was kept.
+    private func dropHistoryTurnedOff() {
+        for deviceId in received.keys where trustStore.pairedDevice(for: deviceId)?.keepsClipboardHistory == false {
+            clearHistory(of: deviceId)
+        }
     }
 
     /// The history with this at the front, once, kept to the limit.
@@ -266,9 +308,10 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         connection.send(packet: NetworkPacket(type: PacketType.clipboard, body: ["content": content]))
     }
 
-    func broadcastClipboard(content: String) {
+    func broadcastClipboard(content: String, isPrivate: Bool = false) {
         let packet = NetworkPacket(type: PacketType.clipboard, body: ["content": content])
-        for connection in PairfoilService.shared.pluginConnections where Self.sendsCopies(to: connection) {
+        for connection in PairfoilService.shared.pluginConnections
+        where Self.sendsAutomatically(isPrivate: isPrivate, to: device(of: connection)) {
             connection.send(packet: packet)
         }
     }

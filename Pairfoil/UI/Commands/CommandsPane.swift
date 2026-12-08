@@ -2,7 +2,9 @@
 //  CommandsPane.swift
 //  Pairfoil
 //
-//  Shell commands the paired phone may run on this Mac.
+//  Shell commands one phone may run on this Mac, and which of Pairfoil's
+//  own built-in commands it is offered. Each phone has its own list, as in
+//  KDE Connect.
 //
 
 import SwiftUI
@@ -11,11 +13,18 @@ struct CommandsPane: View {
     let device: DeviceViewModel
     @State private var editing: RemoteCommand?
     @State private var commandToDelete: RemoteCommand?
-    @AppStorage(RunCommandPlugin.shortcutsKey) private var shareShortcuts = false
+    /// Followed for the phone's Shortcuts choice and built-ins, which it
+    /// announces as they change.
+    @ObservedObject private var plugin = PairfoilService.shared.runCommandPlugin
+
+    private var shareShortcuts: Binding<Bool> {
+        Binding(get: { plugin.sharesShortcuts(device.id) },
+                set: { plugin.setSharesShortcuts($0, deviceId: device.id) })
+    }
 
     var body: some View {
         GlassPage {
-            GlassSection("On this Mac", footer: "\(device.name) can run these from Run Command in KDE Connect. They run as your user account, so only add ones you trust.") {
+            GlassSection("On this Mac", footer: "Only \(device.name) can run these, from Run Command in KDE Connect; each phone has its own list. They run as your user account, so only add ones you trust.") {
                 if device.commands.isEmpty {
                     EmptyStateRow("No commands yet.", systemImage: "terminal")
                 } else {
@@ -28,7 +37,7 @@ struct CommandsPane: View {
             }
 
             GlassSection("Shortcuts") {
-                Toggle(isOn: $shareShortcuts) {
+                Toggle(isOn: shareShortcuts) {
                     // Fills the row, so the switch sits at its trailing edge.
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Show my Shortcuts on the phone")
@@ -40,10 +49,15 @@ struct CommandsPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .toggleStyle(.switch)
-                .onChange(of: shareShortcuts) {
-                    PairfoilService.shared.runCommandPlugin.refreshShortcuts()
-                }
                 .glassRow()
+            }
+
+            GlassSection("Built-in commands", footer: "Pairfoil runs these itself. Turn off the ones you don't need to keep \(device.name)'s list short. Locking, sound and media also need their switch on for \(device.name) in Settings › Devices.") {
+                ForEach(Array(BuiltInCommand.allCases.enumerated()), id: \.element) { index, command in
+                    if index > 0 { Divider().padding(.leading, 16) }
+                    builtInRow(for: command)
+                        .glassRow()
+                }
             }
         }
         .toolbar {
@@ -64,6 +78,39 @@ struct CommandsPane: View {
         ) { command in
             Button("Delete", role: .destructive) { device.deleteCommand(id: command.id) }
         }
+    }
+
+    private func builtInRow(for command: BuiltInCommand) -> some View {
+        // Off with its plugin: the switch can't turn on what the plugin forbids.
+        let blockedBy = command.requiredPlugin.flatMap { device.isPluginEnabled($0) ? nil : $0 }
+        return Toggle(isOn: Binding(
+            get: { blockedBy == nil && plugin.builtInSettings(for: device.id).isEnabled(command) },
+            set: { on in
+                plugin.setBuiltIn(command, enabled: on, deviceId: device.id)
+                // Asked now, while the user is here, rather than later when
+                // the phone runs it and nobody may be at the Mac to answer.
+                if on, command == .darkMode { Task { _ = await SystemMacControls.appearanceScript(toggle: false) } }
+            }
+        )) {
+            // Fills the row, so the switch sits at its trailing edge.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: command.name)
+                if let blockedBy {
+                    Text("Needs \(Text(blockedBy.info.name)), which is off for \(device.name).")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let note = command.settingsNote {
+                    Text(verbatim: note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
+        .disabled(blockedBy != nil)
     }
 
     private func row(for command: RemoteCommand) -> some View {

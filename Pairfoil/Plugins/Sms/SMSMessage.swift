@@ -45,6 +45,9 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     /// An ID that isn't derived: for a message Pairfoil added while sending,
     /// and then for the phone's copy that replaces it, so its row stays put.
     var assignedId: String? = nil
+    /// Rebuilt from an RCS chat's notification rather than read from the
+    /// phone's SMS store (see RCSChat).
+    var isRCS = false
 
     /// What names this message on the phone, as KDE Connect desktop keys it.
     struct PhoneKey: Hashable, Sendable {

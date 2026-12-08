@@ -187,6 +187,11 @@ actor SFTPTransport: PhoneFileTransport {
     }
 
     func list(_ path: String) async throws -> [RemoteFile] {
+        try await list(path, progress: nil)
+    }
+
+    /// `progress` hears how many entries have come so far.
+    func list(_ path: String, progress: (@Sendable (Int) -> Void)?) async throws -> [RemoteFile] {
         if path == PhoneFiles.rootPath {
             _ = try await session()
             if volumes.count != 1 {
@@ -194,7 +199,7 @@ actor SFTPTransport: PhoneFileTransport {
             }
         }
         let folder = try await resolve(path)
-        return try await perform(repeatable: true) { try await $0.list(folder) }
+        return try await perform(repeatable: true) { try await $0.list(folder, progress: progress) }
     }
 
     /// The phone's absolute paths of the storage volumes it shares (internal

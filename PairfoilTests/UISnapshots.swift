@@ -67,7 +67,7 @@ import ScreenCaptureKit
                          dark: false, titled: false, to: dir.appendingPathComponent("connect-ip-light.png"))
         try await render(MenuBarView(appModel: .mockPairRequest()), size: CGSize(width: 320, height: 560), dark: false,
                          titled: false, to: dir.appendingPathComponent("menubar-pair-light.png"))
-        try await render(SettingsView(viewModel: .mock()), size: CGSize(width: 560, height: 500), dark: false,
+        try await render(SettingsView(viewModel: .mock()), size: CGSize(width: 600, height: 540), dark: false,
                          to: dir.appendingPathComponent("settings-light.png"))
         let release = AvailableRelease(
             version: AppVersion("1.6")!, tag: "v1.6",
@@ -88,14 +88,14 @@ import ScreenCaptureKit
                              dark: name == "installing", to: dir.appendingPathComponent("update-\(name).png"))
         }
 
-        try await render(FilesSettings(viewModel: .mock()), size: CGSize(width: 560, height: 460), dark: false,
+        try await render(FilesSettings(viewModel: .mock()), size: CGSize(width: 600, height: 540), dark: false,
                          to: dir.appendingPathComponent("files-settings-light.png"))
 
         // This Mac's real permissions: give the system a moment to answer.
         _ = Permissions.shared
         try await Task.sleep(for: .seconds(2))
         for dark in [false, true] {
-            try await render(PermissionsSettings(viewModel: .mock()), size: CGSize(width: 560, height: 560), dark: dark,
+            try await render(PermissionsSettings(viewModel: .mock()), size: CGSize(width: 600, height: 560), dark: dark,
                              to: dir.appendingPathComponent("permissions-\(dark ? "dark" : "light").png"))
         }
         try await render(OnboardingView(appModel: .mock(), onConnectByIP: {}), size: CGSize(width: 760, height: 640), dark: false,
@@ -107,8 +107,37 @@ import ScreenCaptureKit
         }
 
         for dark in [false, true] {
-            try await render(AboutSettings(), size: CGSize(width: 560, height: 460), dark: dark,
+            try await render(AboutSettings(), size: CGSize(width: 600, height: 540), dark: dark,
                              to: dir.appendingPathComponent("about-\(dark ? "dark" : "light").png"))
+        }
+    }
+
+    /// Every Settings tab at full length, so a review sees all of each one
+    /// without scrolling. Run alone with
+    /// -only-testing:PairfoilTests/UISnapshots/renderSettings().
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderSettings() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tabs: [(String, AnyView, CGFloat)] = [
+            ("general", AnyView(GeneralSettings(viewModel: .mock())), 1900),
+            ("devices", AnyView(DevicesSettings(viewModel: .mock(), page: .constant(nil))), 500),
+            ("device-page", AnyView(DevicesSettings(viewModel: .mock(), page: .constant("mock_phone"))), 2700),
+            ("notifications", AnyView(NotificationsSettings(viewModel: .mock())), 1100),
+            ("files", AnyView(FilesSettings(viewModel: .mock())), 600),
+            ("network", AnyView(NetworkSettings(viewModel: .mock())), 1000),
+            ("permissions", AnyView(PermissionsSettings(viewModel: .mock())), 800),
+            ("about", AnyView(AboutSettings()), 700),
+        ]
+        for (name, view, height) in tabs {
+            try await render(view, size: CGSize(width: 600, height: height), dark: false,
+                             to: dir.appendingPathComponent("settings-tab-\(name).png"))
+        }
+        // The window as it opens, light and dark.
+        for dark in [false, true] {
+            try await render(SettingsView(viewModel: .mock(), initialTab: .devices, initialDevice: "mock_phone"),
+                             size: CGSize(width: 600, height: 540), dark: dark,
+                             to: dir.appendingPathComponent("settings-window-device-\(dark ? "dark" : "light").png"))
         }
     }
 

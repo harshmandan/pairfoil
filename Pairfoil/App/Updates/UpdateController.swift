@@ -41,6 +41,8 @@ final class UpdateController {
     var checksAutomatically: Bool {
         didSet { UserDefaults.standard.set(checksAutomatically, forKey: Self.automaticKey) }
     }
+    /// The version the user chose to skip: it isn't announced.
+    private(set) var skippedVersion: String?
 
     /// Only a release build signed with Pairfoil's certificate can check a download
     /// against itself; a local build offers the download page instead.
@@ -57,6 +59,7 @@ final class UpdateController {
         let defaults = UserDefaults.standard
         checksAutomatically = defaults.object(forKey: Self.automaticKey) as? Bool ?? true
         lastChecked = defaults.object(forKey: Self.lastCheckedKey) as? Date
+        skippedVersion = defaults.string(forKey: Self.skippedKey)
     }
 
     // MARK: - Checking
@@ -122,7 +125,7 @@ final class UpdateController {
     /// One notification per version, and none for a version the user skipped.
     private func announce(_ release: AvailableRelease) {
         guard announcedVersion != release.version,
-              UserDefaults.standard.string(forKey: Self.skippedKey) != release.version.description else { return }
+              skippedVersion != release.version.description else { return }
         announcedVersion = release.version
 
         let content = UNMutableNotificationContent()
@@ -169,8 +172,18 @@ final class UpdateController {
     func skip() {
         if case .available(let release) = state {
             UserDefaults.standard.set(release.version.description, forKey: Self.skippedKey)
+            skippedVersion = release.version.description
         }
         closeWindow()
+    }
+
+    /// Settings › About › "Show Again": the skipped version is announced
+    /// again, at once if it's the one available now.
+    func showSkippedAgain() {
+        UserDefaults.standard.removeObject(forKey: Self.skippedKey)
+        skippedVersion = nil
+        announcedVersion = nil
+        if let availableRelease { announce(availableRelease) }
     }
 
     func openReleasePage() {

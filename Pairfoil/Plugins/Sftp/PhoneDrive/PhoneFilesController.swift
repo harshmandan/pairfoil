@@ -56,7 +56,11 @@ final class PhoneFilesController {
     private(set) var ejectedDevices = Set<String>()
 
     enum DriveState: Equatable {
-        case turnedOff, notConnected, mounting, mounted, ejected, failed(String)
+        /// Show phones in Finder is off.
+        case turnedOff
+        /// The phone's own Phone Files switch is off: no drive, by SFTP or ADB.
+        case phoneFilesOff
+        case notConnected, mounting, mounted, ejected, failed(String)
     }
 
     #if DEBUG
@@ -69,6 +73,7 @@ final class PhoneFilesController {
 
     func driveState(for deviceId: String) -> DriveState {
         if !isEnabled { return .turnedOff }
+        if !isAllowed(deviceId) { return .phoneFilesOff }
         if mountedDevices.contains(deviceId) { return .mounted }
         if mountingDevices.contains(deviceId) { return .mounting }
         if !connected.contains(deviceId) { return .notConnected }
@@ -79,6 +84,12 @@ final class PhoneFilesController {
 
     private var paired: [String: String] = [:]
     private var connected = Set<String>()
+    /// Paired phones whose Phone Files switch is off. The drive is that
+    /// plugin's, whichever way it reaches the phone, so ADB obeys it too.
+    private var filesOff = Set<String>()
+
+    /// Whether the phone's Phone Files switch lets it have a drive.
+    func isAllowed(_ deviceId: String) -> Bool { !filesOff.contains(deviceId) }
     /// When each phone last disconnected. Its drive stays mounted this long, so
     /// a phone switching networks (Wi-Fi to Tailscale, say) doesn't lose it.
     private var disconnectedAt: [String: Date] = [:]
@@ -223,8 +234,9 @@ final class PhoneFilesController {
     // MARK: - Devices
 
     /// Called whenever the device list changes.
-    func update(paired newPaired: [String: String], connected newConnected: Set<String>) {
-        guard newPaired != paired || newConnected != connected else { return }
+    func update(paired newPaired: [String: String], connected newConnected: Set<String>, filesOff newFilesOff: Set<String> = []) {
+        guard newPaired != paired || newConnected != connected || newFilesOff != filesOff else { return }
+        filesOff = newFilesOff
         for deviceId in paired.keys where newPaired[deviceId] == nil {
             // Unpaired: forget its server's pinned key too.
             UserDefaults.standard.removeObject(forKey: SFTPTransport.hostKeyDefaultsKey(deviceId))
@@ -276,7 +288,8 @@ final class PhoneFilesController {
         let lingering = Set(disconnectedAt.compactMap { deviceId, date in
             mounts[deviceId] != nil && Date.now.timeIntervalSince(date) < Self.reconnectGrace ? deviceId : nil
         })
-        let wanted = isEnabled ? connected.union(lingering).filter { paired[$0] != nil && !ejectedDevices.contains($0) } : []
+        let wanted = Self.wantedMounts(isEnabled: isEnabled, connected: connected.union(lingering), paired: Set(paired.keys),
+                                       ejected: ejectedDevices, filesOff: filesOff)
         if !lingering.isEmpty {
             Task {
                 try? await Task.sleep(for: .seconds(Self.reconnectGrace))
@@ -291,6 +304,15 @@ final class PhoneFilesController {
         }
     }
 
+    /// The phones that should have a drive: connected (or just gone) and
+    /// paired, with Show phones in Finder on, their Phone Files switch on,
+    /// and not ejected.
+    nonisolated static func wantedMounts(isEnabled: Bool, connected: Set<String>, paired: Set<String>,
+                                         ejected: Set<String>, filesOff: Set<String>) -> Set<String> {
+        guard isEnabled else { return [] }
+        return connected.intersection(paired).subtracting(ejected).subtracting(filesOff)
+    }
+
     private func router(for deviceId: String) -> PhoneFilesRouter {
         if let router = routers[deviceId] { return router }
         let router = PhoneFilesRouter(
@@ -303,7 +325,8 @@ final class PhoneFilesController {
     }
 
     private func mount(_ deviceId: String) async {
-        guard !mountingDevices.contains(deviceId), mounts[deviceId] == nil, let name = paired[deviceId] else { return }
+        guard !mountingDevices.contains(deviceId), mounts[deviceId] == nil, isAllowed(deviceId),
+              let name = paired[deviceId] else { return }
         mountingDevices.insert(deviceId)
         defer { mountingDevices.remove(deviceId) }
 

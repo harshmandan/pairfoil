@@ -52,17 +52,20 @@ struct DeviceDetailView: View {
             case .messages: MessagesPane(device: device)
             case .notifications: NotificationsPane(device: device)
             case .files: FilesPane(device: device)
+            case .photos: PhotosPane(device: device)
             case .commands: CommandsPane(device: device)
             }
         }
         // Files dropped anywhere on a connected device's page are sent to it.
+        // Not on Photos: photos dragged out of the grid pass over the page,
+        // and letting go too early would send the phone its own photos.
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
-            guard !files.isEmpty else { return false }
+            guard !files.isEmpty, section != .photos else { return false }
             device.sendFiles(files)
             onSelectSection(.files)
             return true
-        } isTargeted: { isDropTargeted = $0 }
+        } isTargeted: { isDropTargeted = $0 && section != .photos }
         .overlay {
             if isDropTargeted {
                 DropOverlay(deviceName: device.name)

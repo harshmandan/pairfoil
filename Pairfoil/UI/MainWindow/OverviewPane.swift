@@ -128,6 +128,7 @@ struct OverviewPane: View {
                     if device.isPluginEnabled(.remotecontrol) {
                         PhonePointerButton(device: device)
                     }
+                    DoNotDisturbButton(device: device)
                 }
                 .glassButton()
                 .buttonBorderShape(.capsule)

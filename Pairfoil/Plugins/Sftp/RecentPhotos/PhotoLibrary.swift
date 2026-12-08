@@ -2,9 +2,9 @@
 //  PhotoLibrary.swift
 //  Pairfoil
 //
-//  One phone's camera roll as Recent Photos reads it: lists the camera and
-//  screenshot folders, makes thumbnails from the start of each photo, and
-//  fetches a whole photo only when asked. Off the main actor; the SFTP
+//  One phone's photos as the menu bar strip and the Photos page read them:
+//  lists the chosen folders, makes thumbnails from the start of each photo,
+//  and fetches a whole photo only when asked. Off the main actor; the SFTP
 //  session it uses is its own, closed when it has been idle a little while,
 //  so the phone's server isn't kept busy between looks.
 //
@@ -13,7 +13,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 
-/// What Recent Photos needs from the phone's storage. SFTPTransport, the
+/// What Photos needs from the phone's storage. SFTPTransport, the
 /// Finder drive's SFTP transport, provides it; tests use a fake.
 ///
 /// Not ADB: its reads stream the whole file, which would make every
@@ -24,7 +24,8 @@ protocol PhonePhotoSource: Actor {
     /// A file or folder's attributes; a folder's date changes when a file
     /// is added to it or removed.
     func info(_ path: String) async throws -> RemoteFile
-    func list(_ path: String) async throws -> [RemoteFile]
+    /// `progress` hears how many entries have come so far.
+    func list(_ path: String, progress: (@Sendable (Int) -> Void)?) async throws -> [RemoteFile]
     /// Up to `length` bytes at `offset`; fewer only at the end of the file.
     func read(_ path: String, offset: Int64, length: Int) async throws -> Data
     /// Writes the file into `fileDescriptor`, from offset 0.
@@ -34,69 +35,150 @@ protocol PhonePhotoSource: Actor {
 
 extension SFTPTransport: PhonePhotoSource {}
 
+/// What a folder's listing is kept as: its photos and videos, and the
+/// names of its subfolders, without the rest of what the phone sent.
+nonisolated struct FolderListing: Sendable {
+    var folderDate: Date
+    var listed: Date
+    var photos: [PhonePhoto]
+    var subfolders: [String]
+}
+
 actor PhotoLibrary {
     private let source: any PhonePhotoSource
     let cache: PhotoCache
-    private let cacheLimit: Int64
+    private let limits: PhotoCache.Limits
     /// How long the session stays open after the last use: long enough for
     /// a Copy or Save right after a refresh to skip logging in again.
     private let idleDelay: Duration
     private var users = 0
     private var idleClose: Task<Void, Never>?
     /// Whole photos being fetched, so two asks for one share a download.
-    private var fetches: [String: Task<URL, Error>] = [:]
+    private var fetches: [String: Fetch] = [:]
     /// The phone was unpaired: nothing more is written to the cache.
     private var isShutDown = false
     /// Photos someone asked for whole, which stay in the cache.
     private var kept = Set<String>()
-    /// Each folder's last listing and the folder's date then. A folder
-    /// whose date hasn't moved is not listed again: listing a camera
-    /// folder of thousands of photos costs the phone a stat per file.
-    private var listings: [String: (folderDate: Date, listed: Date, files: [RemoteFile])] = [:]
+    /// Each folder's last listing. A folder whose date hasn't moved is not
+    /// listed again: listing a camera folder of thousands of photos costs
+    /// the phone a stat per file.
+    private var listings: [String: FolderListing] = [:]
     /// How long an unchanged folder's listing is trusted, in case the
     /// phone's storage layer doesn't move folder dates.
     private static let listingLifetime: TimeInterval = 10 * 60
+    /// Three thumbnails at a time: enough to hide the phone's latency,
+    /// few enough that the ones on screen aren't stuck behind a queue.
+    private let gate = RequestGate(width: 3)
+    /// Thumbnails written since the cache was last trimmed: trimming walks
+    /// every thumbnail, so not after each one.
+    private var thumbnailsSinceTrim = 0
 
-    init(source: any PhonePhotoSource, cache: PhotoCache, cacheLimit: Int64 = PhotoCache.defaultLimit,
+    private final class Fetch {
+        let task: Task<URL, Error>
+        var waiters = 0
+        var givenUp = 0
+        init(task: Task<URL, Error>) { self.task = task }
+    }
+
+    init(source: any PhonePhotoSource, cache: PhotoCache, limits: PhotoCache.Limits = PhotoCache.Limits(),
          idleDelay: Duration = .seconds(20)) {
         self.source = source
         self.cache = cache
-        self.cacheLimit = cacheLimit
+        self.limits = limits
         self.idleDelay = idleDelay
     }
 
     // MARK: - Listing
 
-    /// The newest photos and videos in the camera and screenshot folders,
-    /// from their listings alone: names, sizes and dates, no file contents.
-    func scan(limit: Int = PhotoScan.limit) async throws -> [PhonePhoto] {
+    /// The storage volumes the phone shares.
+    func roots() async throws -> [String] {
+        beginUse()
+        defer { endUse() }
+        return try await source.storageRoots()
+    }
+
+    /// The newest photos and videos in the chosen folders, from their
+    /// listings alone: names, sizes and dates, no file contents.
+    func scan(_ choice: PhotoFolderChoice, limit: Int = PhotoScan.limit) async throws -> [PhonePhoto] {
         beginUse()
         defer { endUse() }
         let roots = try await source.storageRoots()
-        var files: [RemoteFile] = []
-        for folder in PhotoScan.candidateFolders(roots: roots) {
-            do {
-                files += try await listing(of: folder)
-            } catch is SFTPError {
-                // Not on this phone (most have only some of the folders),
-                // or not readable: the others still count.
-                continue
+        var photos: [PhonePhoto] = []
+        for chosen in choice.folders {
+            for folder in PhotoFolderChoice.absolute(chosen, roots: roots) {
+                do {
+                    photos += try await listing(of: folder, progress: nil).photos
+                } catch is SFTPError {
+                    // Not on this phone (most have only some of the
+                    // folders), or not readable: the others still count.
+                    continue
+                }
             }
         }
-        return PhotoScan.newest(files, limit: limit)
+        return PhotoScan.newest(photos, limit: limit)
     }
 
-    /// A folder's files: the last listing if the folder's date says
-    /// nothing was added or removed since, else a new one.
-    private func listing(of folder: String) async throws -> [RemoteFile] {
+    /// A folder's photos and videos, in no order; the last listing if the
+    /// folder's date says nothing was added or removed since.
+    func photos(in folder: String, progress: (@Sendable (Int) -> Void)? = nil) async throws -> [PhonePhoto] {
+        beginUse()
+        defer { endUse() }
+        return try await listing(of: folder, progress: progress).photos
+    }
+
+    /// How many entries the folder had when last listed, to show how far a
+    /// new listing has got.
+    func lastCount(of folder: String) -> Int? {
+        listings[folder].map { $0.photos.count + $0.subfolders.count }
+    }
+
+    /// A folder's subfolders, absolute, by name, hidden ones left out.
+    func subfolders(of folder: String) async throws -> [String] {
+        beginUse()
+        defer { endUse() }
+        return try await listing(of: folder, progress: nil).subfolders
+            .filter { !$0.hasPrefix(".") }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .map { joinPath(folder, $0) }
+    }
+
+    /// The folders worth offering when choosing which ones Photos reads:
+    /// what's under DCIM, Pictures and Movies, and the known places the
+    /// phone has. Relative to the volumes.
+    func foundFolders() async throws -> [String] {
+        beginUse()
+        defer { endUse() }
+        let roots = try await source.storageRoots()
+        let containers = PhotoFolderDiscovery.containerFolders(roots: roots)
+        var subfolders: [String: [String]] = [:]
+        var withMedia = Set<String>()
+        for container in containers {
+            guard let found = try? await listing(of: container.absolute, progress: nil) else { continue }
+            subfolders[container.absolute] = found.subfolders
+            if !found.photos.isEmpty { withMedia.insert(container.absolute) }
+        }
+        var known: [String] = []
+        for folder in PhotoFolderDiscovery.knownFolders {
+            for root in roots where (try? await source.info(joinPath(root, folder)))?.isDirectory == true {
+                known.append(folder)
+                break
+            }
+        }
+        return PhotoFolderDiscovery.found(containers: containers, subfolders: subfolders, withMedia: withMedia,
+                                          knownPresent: known)
+    }
+
+    private func listing(of folder: String, progress: (@Sendable (Int) -> Void)?) async throws -> FolderListing {
         let date = try await source.info(folder).modified
         if let date, let last = listings[folder], last.folderDate == date,
            Date().timeIntervalSince(last.listed) < Self.listingLifetime {
-            return last.files
+            return last
         }
-        let files = try await source.list(folder)
-        if let date { listings[folder] = (date, Date(), files) }
-        return files
+        let files = try await source.list(folder, progress: progress)
+        let listing = FolderListing(folderDate: date ?? .distantPast, listed: Date(), photos: PhotoScan.media(files),
+                                    subfolders: files.filter(\.isDirectory).map(\.name))
+        if date != nil { listings[folder] = listing }
+        return listing
     }
 
     // MARK: - Thumbnails
@@ -111,9 +193,25 @@ actor PhotoLibrary {
     /// The photo's thumbnail on disk, made if needed: from the thumbnail
     /// in its first bytes, else from the whole photo when that's small
     /// enough. Nil for videos and for photos no thumbnail can be made of.
+    /// Waits its turn behind newer requests; cancelled while waiting, it
+    /// costs nothing.
     func thumbnail(for photo: PhonePhoto) async throws -> URL? {
         if let cached = cachedThumbnail(for: photo) { return cached }
         guard !photo.isVideo else { return nil }
+        try await gate.enter()
+        let result: Result<URL?, Error>
+        do {
+            result = .success(try await makeThumbnail(for: photo))
+        } catch {
+            result = .failure(error)
+        }
+        await gate.leave()
+        return try result.get()
+    }
+
+    private func makeThumbnail(for photo: PhonePhoto) async throws -> URL? {
+        // Made while this one waited its turn.
+        if let cached = cachedThumbnail(for: photo) { return cached }
         beginUse()
         defer { endUse() }
 
@@ -128,14 +226,19 @@ actor PhotoLibrary {
             if image == nil, photo.size <= PhotoThumbnailer.maxWholeFileForThumbnail {
                 let whole = try await fetch(photo, progress: nil)
                 image = PhotoThumbnailer.thumbnail(ofFileAt: whole)
-                // Fetched only to make the thumbnail: the cache keeps
-                // thumbnails, and whole photos only when someone asked.
+                // Fetched only to make the thumbnail: whole photos stay
+                // only when someone asked for them.
                 if !kept.contains(photo.cacheKey) { cache.removeFile(for: photo) }
             }
         }
         guard let image, let data = PhotoThumbnailer.jpegData(image), !isShutDown else { return nil }
         let url = cache.thumbnailURL(for: photo)
         try cache.store(data, at: url)
+        thumbnailsSinceTrim += 1
+        if thumbnailsSinceTrim >= 200 {
+            thumbnailsSinceTrim = 0
+            PhotoCache.trim(root: cache.root, area: .thumbnails, limit: limits.thumbnails)
+        }
         return url
     }
 
@@ -149,16 +252,38 @@ actor PhotoLibrary {
         return try await fetch(photo, progress: progress)
     }
 
+    /// Fetches a photo whole, or joins a fetch of it already running. The
+    /// download stops once everyone waiting for it has given up (a Cancel,
+    /// a thumbnail scrolled away), so it doesn't spend the phone's data on
+    /// a photo nobody wants any more.
     private func fetch(_ photo: PhonePhoto, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         if let cached = cache.existing(cache.fileURL(for: photo)) {
             cache.touch(cached)
             return cached
         }
-        if let running = fetches[photo.cacheKey] { return try await running.value }
-        let task = Task { try await self.download(photo, progress: progress) }
-        fetches[photo.cacheKey] = task
-        defer { fetches[photo.cacheKey] = nil }
-        return try await task.value
+        let key = photo.cacheKey
+        let fetch: Fetch
+        if let running = fetches[key] {
+            fetch = running
+        } else {
+            fetch = Fetch(task: Task { try await self.download(photo, progress: progress) })
+            fetches[key] = fetch
+        }
+        fetch.waiters += 1
+        let task = fetch.task
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            Task { await self.giveUp(key) }
+        }
+        if fetches[key] === fetch { fetches[key] = nil }
+        return try result.get()
+    }
+
+    private func giveUp(_ key: String) {
+        guard let fetch = fetches[key] else { return }
+        fetch.givenUp += 1
+        if fetch.givenUp >= fetch.waiters { fetch.task.cancel() }
     }
 
     private func download(_ photo: PhonePhoto, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
@@ -203,7 +328,7 @@ actor PhotoLibrary {
         }
         try? FileManager.default.removeItem(at: destination)
         try FileManager.default.moveItem(at: partial, to: destination)
-        PhotoCache.trim(root: cache.root, limit: cacheLimit)
+        PhotoCache.trim(root: cache.root, area: .files, limit: limits.files, keeping: destination)
         return destination
     }
 
@@ -231,13 +356,14 @@ actor PhotoLibrary {
         await source.close()
     }
 
-    /// The phone was unpaired, or Recent Photos turned off: closes the
+    /// The phone was unpaired, or Photos turned off: closes the
     /// session and removes what was kept for the phone. A fetch still
     /// running finds the library shut and writes nothing.
     func shutDown() async {
         isShutDown = true
         idleClose?.cancel()
-        for task in fetches.values { task.cancel() }
+        for fetch in fetches.values { fetch.task.cancel() }
+        listings.removeAll()
         cache.clear()
         await source.close()
     }

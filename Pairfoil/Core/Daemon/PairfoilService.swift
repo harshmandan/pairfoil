@@ -62,8 +62,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let presenterPlugin = PresenterPlugin()
     let smsPlugin: SMSPlugin
     let contactsPlugin: ContactsPlugin
-    let runCommandPlugin = RunCommandPlugin()
+    let runCommandPlugin: RunCommandPlugin
     let lockDevicePlugin = LockDevicePlugin()
+    let doNotDisturbPlugin: DoNotDisturbPlugin
     let sftpPlugin = SftpPlugin()
 
     let udpDiscovery: UDPDiscoveryService
@@ -114,15 +115,20 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     init(storage: DeviceStorage = .standard, trustStore: TrustStore = .shared) {
         self.storage = storage
         self.trustStore = trustStore
-        clipboardPlugin = ClipboardPlugin(defaults: storage.defaults)
+        // Before any plugin reads a setting that moved to each phone.
+        SettingsMigration.run(defaults: storage.defaults, trustStore: trustStore)
+        runCommandPlugin = RunCommandPlugin(defaults: storage.defaults, trustStore: trustStore)
+        clipboardPlugin = ClipboardPlugin(defaults: storage.defaults, trustStore: trustStore)
         notificationPlugin = NotificationPlugin(
             imagesDirectory: storage.isStandard ? NotificationImages.defaultDirectory : storage.notificationImagesRoot,
             glyphsDirectory: storage.appGlyphsRoot)
         batteryPlugin = BatteryPlugin(defaults: storage.defaults)
         smsPlugin = SMSPlugin(
             readState: storage.isStandard ? .shared : SMSReadStateStore(defaults: storage.defaults),
-            attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore)
+            attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore,
+            rcsChats: RCSChatStore(root: storage.rcsChatsRoot, defaults: storage.defaults))
         contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
+        doNotDisturbPlugin = DoNotDisturbPlugin(defaults: storage.defaults)
         udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
         self.plugins = [
             pingPlugin,
@@ -144,7 +150,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             contactsPlugin,
             runCommandPlugin,
             lockDevicePlugin,
-            sftpPlugin
+            sftpPlugin,
+            doNotDisturbPlugin
         ]
         udpDiscovery.delegate = self
         mdnsDiscovery.delegate = self
@@ -156,6 +163,14 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         }
         // From init too: a switch flipped before start still applies.
         observePluginSwitches()
+        // Messaging notifications feed Messages' RCS chats, while the SMS
+        // plugin decides whether the device wants them.
+        notificationPlugin.onMessagingNotification = { [weak self] notification in
+            self?.smsPlugin.handleMessagingNotification(notification)
+        }
+        notificationPlugin.onNotificationRemoved = { [weak self] deviceId, id in
+            self?.smsPlugin.messagingNotificationRemoved(id: id, deviceId: deviceId)
+        }
     }
 
     func start() {
@@ -266,6 +281,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         udpDiscovery.sendDirectPresence(to: ip)
         udpDiscovery.broadcastPresence()
         return true
+    }
+
+    /// Settings › Network › Saved Addresses › Remove.
+    func removeManualPeer(address: String) {
+        PairfoilLog("[PairfoilService] Removing saved address \(address)")
+        udpDiscovery.removeKnownTarget(ip: address)
     }
 
     func sendFiles(_ urls: [URL], to deviceId: String) {

@@ -19,6 +19,8 @@ struct ThreadSummary: Identifiable, Equatable {
     /// The contact's photo for a one-to-one thread.
     let photo: Data?
     let isSenderID: Bool
+    /// An RCS chat from notifications, or a thread whose latest message is one.
+    let isRCS: Bool
     /// The name, the numbers and the last text, folded, for search.
     let searchKey: String
 
@@ -51,6 +53,7 @@ struct ThreadSummary: Identifiable, Equatable {
         unreadCount = device.unreadCount(for: thread)
         photo = device.photo(for: thread)
         isSenderID = device.isSenderID(thread)
+        isRCS = thread.showsRCS
         searchKey = Self.fold([title, thread.title, snippet].joined(separator: "\n"))
     }
 

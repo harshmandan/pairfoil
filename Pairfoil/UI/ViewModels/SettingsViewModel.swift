@@ -60,6 +60,7 @@ final class SettingsViewModel {
         self.deviceId = DeviceIdentity.current?.deviceId ?? ""
         self.certificateFingerprint = DeviceIdentity.current?.certificateFingerprint ?? ""
         reloadPairedDevices()
+        reloadSavedAddresses()
         self.checkLaunchAtLoginStatus()
     }
 
@@ -115,6 +116,34 @@ final class SettingsViewModel {
     /// settled before a connection counts as connected.
     func tlsVersion(for device: PairedDevice) -> String? {
         liveTLSVersion(device.deviceId)
+    }
+
+    /// Why a setting for all phones does nothing now: the plugin it belongs
+    /// to is off for every paired phone. Nil while any phone has it on, or
+    /// none is paired (the setting is ready for the first one).
+    func offEverywhereReason(_ plugin: PluginID) -> String? {
+        guard !pairedDevices.isEmpty, !pairedDevices.contains(where: { $0.isPluginEnabled(plugin) }) else { return nil }
+        let name = String(localized: plugin.info.name)
+        return pairedDevices.count == 1
+            ? String(localized: "\(name) is off for \(pairedDevices[0].deviceName) in Settings › Devices.")
+            : String(localized: "\(name) is off for all your phones in Settings › Devices.")
+    }
+
+    /// Addresses saved with Connect by Address (Settings › Network).
+    var savedAddresses: [String] = []
+
+    func reloadSavedAddresses() {
+        guard !isMockMode else { return }
+        savedAddresses = UDPDiscoveryService.savedAddresses(in: .standard)
+    }
+
+    func removeSavedAddress(_ address: String) {
+        guard !isMockMode else {
+            savedAddresses.removeAll { $0 == address }
+            return
+        }
+        PairfoilService.shared.removeManualPeer(address: address)
+        reloadSavedAddresses()
     }
 
     /// Port the TCP listener actually bound, which peers dial back on.
@@ -196,6 +225,7 @@ final class SettingsViewModel {
             )
         ]
         vm.launchAtLogin = .on
+        vm.savedAddresses = ["192.168.1.42", "100.88.17.53"]
         vm.tailscaleStatus = .running(selfIP: "100.101.42.7", phones: [
             TailscalePeer(name: "Pixel 9 Pro", ip: "100.88.17.53")
         ])

@@ -24,6 +24,10 @@ nonisolated struct PhoneNotification: Identifiable, Hashable, Sendable {
     var conversation: [ConversationLine] = []
     /// A group chat's name; nil for a one-to-one chat.
     var groupName: String? = nil
+    /// The title the phone sent. A chat's `title` is rewritten to its first
+    /// sender, who can be the phone's owner; the RCS chats key on this.
+    var rawTitle: String? = nil
+    var chatTitle: String { rawTitle ?? title }
     /// Android 15 replaced the text with "Sensitive notification content hidden".
     var isRedacted = false
 

@@ -31,7 +31,12 @@ struct UIStateTests {
         nearby.pairingTimeout = .milliseconds(50)
         nearby.pair()
         #expect(nearby.isAwaitingPairing)
-        try await Task.sleep(for: .milliseconds(400))
+        // Waits for the timeout instead of a fixed time: under load the timer
+        // can fire well after 50 ms.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while nearby.isAwaitingPairing, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         #expect(!nearby.isAwaitingPairing)
 
         // Asking again starts the wait again, and an answer ends it early
@@ -56,11 +61,11 @@ struct UIStateTests {
 
         let id = "settings_follow_device_0123456789ab"
         store.add(device: PairedDevice(deviceId: id, deviceName: "Pixel", deviceType: .phone, certificateFingerprint: "AA"))
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitUntil { settings.pairedDevices.map(\.deviceId) == [id] }
         #expect(settings.pairedDevices.map(\.deviceId) == [id])
 
         store.remove(deviceId: id, reason: "test")
-        try await Task.sleep(for: .milliseconds(200))
+        try await waitUntil { settings.pairedDevices.isEmpty }
         #expect(settings.pairedDevices.isEmpty)
     }
 
@@ -205,5 +210,15 @@ struct UIStateTests {
         phone.transfers = [done]
         #expect(phone.activeTransferCount == 0)
         #expect(phone.activeTransfer == nil)
+    }
+}
+
+/// Waits for `condition` instead of a fixed time, so a busy machine doesn't
+/// fail tests whose work hops through the main actor.
+@MainActor
+func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while !condition(), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
     }
 }

@@ -23,12 +23,14 @@ final class TelephonyPlugin: PairfoilPlugin {
     private let pauser: CallMediaPauser
     private let card: any CallCardShowing
     private let removeBanners: ([String]) -> Void
+    private let isPaused: () -> Bool
 
-    /// Tests pass their own pauser, card and banner remover. The defaults
-    /// are resolved in the body because default arguments are evaluated
-    /// outside the main actor, where the shared instances live.
+    /// Tests pass their own pauser, card, banner remover and pause. The
+    /// defaults are resolved in the body because default arguments are
+    /// evaluated outside the main actor, where the shared instances live.
     init(pauser: CallMediaPauser? = nil, card: (any CallCardShowing)? = nil,
-         removeBanners: (([String]) -> Void)? = nil) {
+         removeBanners: (([String]) -> Void)? = nil, isPaused: (() -> Bool)? = nil) {
+        self.isPaused = isPaused ?? { PauseState.isPaused() }
         self.pauser = pauser ?? .shared
         self.card = card ?? CallCard.shared
         self.removeBanners = removeBanners ?? {
@@ -76,11 +78,16 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        handle(packet, deviceId: deviceId, deviceName: connection.peerDeviceInfo?.deviceName)
+    }
 
+    /// A telephony event from a phone. Separate so tests can send events
+    /// without a connection.
+    func handle(_ packet: NetworkPacket, deviceId: String, deviceName: String?) {
         let event = packet.string(for: "event") ?? ""
         let identifier = Self.bannerIdentifier(deviceId: deviceId, event: event)
         let isCall = event == "ringing" || event == "talking"
-        PairfoilLog("[TelephonyPlugin] \(event)\(packet.bool(for: "isCancel") ? " cancelled" : "") from \(connection.peerDeviceInfo?.deviceName ?? deviceId)")
+        PairfoilLog("[TelephonyPlugin] \(event)\(packet.bool(for: "isCancel") ? " cancelled" : "") from \(deviceName ?? deviceId)")
 
         // A cancel retracts what was posted for this event; for a call, it ended.
         if packet.bool(for: "isCancel") {
@@ -91,8 +98,12 @@ final class TelephonyPlugin: PairfoilPlugin {
             }
             return
         }
+        // Paused from the menu bar: nothing on this Mac rings, pops up or
+        // stops the music. The phone still rings, and texts still reach
+        // the Messages list through their own plugin.
+        if isPaused() { return }
         if isCall {
-            pauser.callStarted(deviceId)
+            pauser.callStarted(deviceId, answered: event == "talking")
         }
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
@@ -112,7 +123,7 @@ final class TelephonyPlugin: PairfoilPlugin {
             let caller = CallCard.Caller(
                 name: who, isContact: name != nil, number: name != nil ? number : nil,
                 photo: photo,
-                deviceName: connection.peerDeviceInfo?.deviceName ?? String(localized: "your phone")
+                deviceName: deviceName ?? String(localized: "your phone")
             )
             switch event {
             case "ringing": card.ringing(deviceId: deviceId, caller: caller)

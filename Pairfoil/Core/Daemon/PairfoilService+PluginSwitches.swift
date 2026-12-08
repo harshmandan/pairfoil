@@ -21,6 +21,7 @@ extension PairfoilService {
             (.battery, batteryPlugin),
             (.clipboard, clipboardPlugin),
             (.notifications, notificationPlugin),
+            (.dnd, doNotDisturbPlugin),
             (.connectivityReport, connectivityReportPlugin),
             (.telephony, telephonyPlugin),
             (.sms, smsPlugin),
@@ -116,6 +117,8 @@ extension PairfoilService {
         for connection in pluginConnections {
             reconcilePlugins(for: connection)
         }
+        // Built-in commands follow the plugin that does the same thing.
+        runCommandPlugin.resendChangedLists()
     }
 
     /// Brings one running connection's plugins in line with its device's

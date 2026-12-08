@@ -111,39 +111,3 @@ final class KeepAwake {
         return String(localized: "Kept awake since \(time) (from \(requestedBy))")
     }
 }
-
-/// Entries Pairfoil adds to the phone's Run Command list and runs itself.
-/// Their IDs start with a prefix no other command can have: the user's own
-/// commands get UUIDs, shortcuts get "shortcut:", and a saved command that
-/// somehow carries the prefix is left out, so a key never means two things.
-/// The phone lists commands by name, so these sit together as "Is Mac
-/// awake?", "Keep Mac awake", "Let Mac sleep" in English: the status first,
-/// to check before changing it. The order here matches.
-enum BuiltInCommand: String, CaseIterable {
-    case status = "pairfoil:awake-status"
-    case keepAwake = "pairfoil:keep-awake"
-    case allowSleep = "pairfoil:allow-sleep"
-
-    nonisolated static let prefix = "pairfoil:"
-
-    nonisolated static func isReserved(_ id: String) -> Bool { id.hasPrefix(prefix) }
-
-    var name: String {
-        switch self {
-        case .status: String(localized: "Is Mac awake?")
-        case .keepAwake: String(localized: "Keep Mac awake")
-        case .allowSleep: String(localized: "Let Mac sleep")
-        }
-    }
-
-    /// The phone shows this under the name, where a shell command would be.
-    var summary: String {
-        switch self {
-        case .status: String(localized: "Built into Pairfoil: tells whether the Mac is kept awake")
-        case .keepAwake: String(localized: "Built into Pairfoil: stops the Mac sleeping when idle")
-        case .allowSleep: String(localized: "Built into Pairfoil: lets the Mac sleep again")
-        }
-    }
-
-    var command: RemoteCommand { RemoteCommand(id: rawValue, name: name, command: summary) }
-}

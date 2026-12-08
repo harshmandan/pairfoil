@@ -39,9 +39,10 @@ private actor FakePhotoSource: PhonePhotoSource {
         return RemoteFile(path: path, name: (path as NSString).lastPathComponent, isDirectory: true, size: 0, modified: date)
     }
 
-    func list(_ path: String) async throws -> [RemoteFile] {
+    func list(_ path: String, progress: (@Sendable (Int) -> Void)?) async throws -> [RemoteFile] {
         guard let files = folders[path] else { throw SFTPError.noSuchFile }
         listings.append(path)
+        progress?(files.count)
         return files
     }
 
@@ -124,20 +125,21 @@ struct RecentPhotosTests {
         #expect(PhotoScan.newest(files).count == 5)
     }
 
-    @Test func looksInTheKnownFoldersOfEachVolume() {
-        let folders = PhotoScan.candidateFolders(roots: ["/storage/emulated/0", "/storage/1234-ABCD"])
+    @Test func looksInTheChosenFoldersOfEachVolume() {
+        let choice = PhotoFolderChoice()
+        let folders = choice.folders.flatMap { PhotoFolderChoice.absolute($0, roots: ["/storage/emulated/0", "/storage/1234-ABCD"]) }
         #expect(folders.contains("/storage/emulated/0/DCIM/Camera"))
         #expect(folders.contains("/storage/emulated/0/Pictures/Screenshots"))
         #expect(folders.contains("/storage/emulated/0/DCIM/Screenshots"))
         #expect(folders.contains("/storage/1234-ABCD/DCIM/Camera"))
         // A shared folder that is DCIM itself (older Android).
-        let picked = PhotoScan.candidateFolders(roots: ["/DCIM"])
+        let picked = choice.folders.flatMap { PhotoFolderChoice.absolute($0, roots: ["/DCIM"]) }
         #expect(picked.contains("/DCIM/Camera"))
         #expect(picked.contains("/DCIM/Screenshots"))
         #expect(Set(picked).count == picked.count)
     }
 
-    @Test func scanListsOnlyKnownFoldersAndSkipsMissingOnes() async throws {
+    @Test func scanListsOnlyChosenFoldersAndSkipsMissingOnes() async throws {
         let source = FakePhotoSource()
         let camera = "/storage/emulated/0/DCIM/Camera"
         await source.setFolder(camera, [file(camera, "a.jpg", 10), file(camera, "b.jpg", 20)])
@@ -145,18 +147,18 @@ struct RecentPhotosTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = PhotoLibrary(source: source, cache: PhotoCache(root: root, deviceId: "phone"))
 
-        let photos = try await library.scan()
+        let photos = try await library.scan(PhotoFolderChoice())
         #expect(photos.map(\.name) == ["b.jpg", "a.jpg"])
         #expect(await source.downloads.isEmpty)
         #expect(await source.reads.isEmpty)
 
         // The folder's date hasn't moved: no second listing.
-        _ = try await library.scan()
+        _ = try await library.scan(PhotoFolderChoice())
         #expect(await source.listings == [camera])
         // A new photo moves it.
         await source.setFolder(camera, [file(camera, "a.jpg", 10), file(camera, "b.jpg", 20), file(camera, "c.jpg", 30)],
                                date: Date(timeIntervalSince1970: 2))
-        #expect(try await library.scan().first?.name == "c.jpg")
+        #expect(try await library.scan(PhotoFolderChoice()).first?.name == "c.jpg")
         #expect(await source.listings == [camera, camera])
     }
 
@@ -194,7 +196,7 @@ struct RecentPhotosTests {
         let source = FakePhotoSource()
         let camera = "/storage/emulated/0/DCIM/Camera"
         let jpeg = try cameraJPEG()
-        let photo = PhonePhoto(path: joinPath(camera, "a.jpg"), name: "a.jpg", size: Int64(jpeg.count), modified: Date())
+        let photo = PhonePhoto(path: joinPath(camera, "a.jpg"), size: Int64(jpeg.count), modified: Date())
         await source.setContents(photo.path, jpeg)
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -215,7 +217,7 @@ struct RecentPhotosTests {
     @Test func fetchesASmallPhotoWithoutAThumbnailWholeButKeepsOnlyTheThumbnail() async throws {
         let source = FakePhotoSource()
         let png = try cameraJPEG(width: 400, height: 300, thumbnail: false) // no EXIF thumbnail, as a PNG screenshot
-        let photo = PhonePhoto(path: "/storage/emulated/0/Pictures/Screenshots/s.png", name: "s.png",
+        let photo = PhonePhoto(path: "/storage/emulated/0/Pictures/Screenshots/s.png",
                                size: Int64(png.count), modified: Date())
         await source.setContents(photo.path, png)
         let root = temporaryRoot()
@@ -238,7 +240,7 @@ struct RecentPhotosTests {
 
     @Test func videosGetNoThumbnailAndNoDownload() async throws {
         let source = FakePhotoSource()
-        let video = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/v.mp4", name: "v.mp4", size: 50_000_000, modified: Date())
+        let video = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/v.mp4", size: 50_000_000, modified: Date())
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = PhotoLibrary(source: source, cache: PhotoCache(root: root, deviceId: "phone"))
@@ -253,7 +255,7 @@ struct RecentPhotosTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let library = PhotoLibrary(source: source, cache: PhotoCache(root: root, deviceId: "phone"),
                                    idleDelay: .milliseconds(50))
-        _ = try await library.scan()
+        _ = try await library.scan(PhotoFolderChoice())
         // Polled: under a loaded test run the idle timer can fire late.
         for _ in 0..<200 where await source.closes == 0 {
             try await Task.sleep(for: .milliseconds(50))
@@ -273,7 +275,7 @@ struct RecentPhotosTests {
         #expect(key.count == 32 && key.allSatisfy(\.isHexDigit))
 
         let cache = PhotoCache(root: URL(fileURLWithPath: "/tmp/Photos"), deviceId: "../phone")
-        let photo = PhonePhoto(path: "/DCIM/Camera/a.jpg", name: "a.jpg", size: 10, modified: date)
+        let photo = PhonePhoto(path: "/DCIM/Camera/a.jpg", size: 10, modified: date)
         #expect(cache.thumbnailURL(for: photo).path.hasPrefix("/tmp/Photos/phone/"))
         #expect(cache.fileURL(for: photo).lastPathComponent == "a.jpg")
     }
@@ -282,7 +284,7 @@ struct RecentPhotosTests {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let cache = PhotoCache(root: root, deviceId: "phone")
-        let photos = (0..<4).map { PhonePhoto(path: "/p/\($0).jpg", name: "\($0).jpg", size: 1, modified: Date(timeIntervalSince1970: 1)) }
+        let photos = (0..<4).map { PhonePhoto(path: "/p/\($0).jpg", size: 1, modified: Date(timeIntervalSince1970: 1)) }
         for (index, photo) in photos.enumerated() {
             let url = cache.fileURL(for: photo)
             try cache.store(Data(repeating: 1, count: 100_000), at: url)
@@ -293,7 +295,7 @@ struct RecentPhotosTests {
         // The oldest is used again.
         cache.touch(cache.fileURL(for: photos[0]))
 
-        PhotoCache.trim(root: root, limit: 250_000)
+        PhotoCache.trim(root: root, area: .files, limit: 250_000)
         let left = photos.filter { cache.existing(cache.fileURL(for: $0)) != nil }
         #expect(left.map(\.name) == ["0.jpg", "3.jpg"])
         // An emptied photo's folder goes with it.
@@ -314,7 +316,7 @@ struct RecentPhotosTests {
     @Test func shuttingDownRemovesThePhonesCacheAndWritesNoMore() async throws {
         let source = FakePhotoSource()
         let jpeg = try cameraJPEG()
-        let photo = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/a.jpg", name: "a.jpg", size: Int64(jpeg.count), modified: Date())
+        let photo = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/a.jpg", size: Int64(jpeg.count), modified: Date())
         await source.setContents(photo.path, jpeg)
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }

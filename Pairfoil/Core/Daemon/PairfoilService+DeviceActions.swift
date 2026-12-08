@@ -38,6 +38,11 @@ protocol DeviceActions: AnyObject {
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String)
     func loadEarlierMessages(_ threadId: Int64, on deviceId: String)
     func markThreadRead(_ threadId: Int64, on deviceId: String)
+    /// Marks an RCS chat rebuilt from notifications read on this Mac.
+    func markRCSChatRead(_ chatKey: String, on deviceId: String)
+    /// Replies in an RCS chat through its notification on the phone, and
+    /// shows the reply in the chat. False when it couldn't be sent.
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool
     func setPhoneVolume(_ volume: Int, deviceId: String)
     func mediaAction(_ action: String, deviceId: String)
     func setMediaLoopStatus(_ status: String, deviceId: String)
@@ -50,6 +55,19 @@ protocol DeviceActions: AnyObject {
     /// Banners and sounds for the notification's app, from its phone, on this Mac.
     func muteApp(of notification: PhoneNotification)
     func unmuteApp(of notification: PhoneNotification)
+    /// A word filter for the device's notifications on this Mac.
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String)
+    /// Asks the phone to turn its Do Not Disturb on or off.
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String)
+}
+
+/// Nothing, for the stand-ins previews and tests use; PairfoilService does
+/// these for real.
+extension DeviceActions {
+    func markRCSChatRead(_ chatKey: String, on deviceId: String) {}
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool { false }
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {}
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {}
 }
 
 extension PairfoilService: DeviceActions {
@@ -94,19 +112,20 @@ extension PairfoilService: DeviceActions {
     }
 
     func executeCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId, plugin: .runcommand))
+        runCommandPlugin.startCommand(key: commandId, deviceId: deviceId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func saveCommand(_ command: RemoteCommand, on deviceId: String) {
-        if runCommandPlugin.commands.contains(where: { $0.id == command.id }) {
-            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
+        let connection = connection(for: deviceId, plugin: .runcommand)
+        if runCommandPlugin.commands(for: deviceId).contains(where: { $0.id == command.id }) {
+            runCommandPlugin.updateCommand(command, deviceId: deviceId, connection: connection)
         } else {
-            runCommandPlugin.addCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
+            runCommandPlugin.addCommand(command, deviceId: deviceId, connection: connection)
         }
     }
 
     func deleteCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId, plugin: .runcommand))
+        runCommandPlugin.removeCommand(id: commandId, deviceId: deviceId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
@@ -148,6 +167,23 @@ extension PairfoilService: DeviceActions {
         smsPlugin.markThreadRead(threadId: threadId, deviceId: deviceId)
     }
 
+    func markRCSChatRead(_ chatKey: String, on deviceId: String) {
+        smsPlugin.rcsChats.markRead(chatKey, deviceId: deviceId)
+    }
+
+    /// Only through the notification's own reply: that's what the app
+    /// sends as RCS. With the phone gone or the notification taken down,
+    /// nothing is sent, and certainly not an SMS in its place.
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool {
+        guard connection(for: notification.deviceId, plugin: .notifications) != nil,
+              notificationPlugin.notifications[notification.deviceId]?.contains(where: {
+                  $0.id == notification.id && $0.replyId == notification.replyId
+              }) == true else { return false }
+        notificationPlugin.reply(to: notification, text: text)
+        smsPlugin.rcsChats.noteSent(text, chatKey: chatKey, deviceId: notification.deviceId)
+        return true
+    }
+
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {
         guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.choosePlayer(player, connection: conn)
@@ -171,6 +207,15 @@ extension PairfoilService: DeviceActions {
 
     func unmuteApp(of notification: PhoneNotification) {
         notificationPlugin.unmuteApp(of: notification)
+    }
+
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {
+        notificationPlugin.addFilter(rule, deviceId: deviceId)
+    }
+
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {
+        guard isPluginEnabled(.dnd, for: deviceId) else { return }
+        doNotDisturbPlugin.setEnabled(enabled, deviceId: deviceId)
     }
 }
 

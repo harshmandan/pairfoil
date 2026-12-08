@@ -11,7 +11,7 @@ import SwiftUI
 struct PhoneDriveToggle: View {
     var body: some View {
         @Bindable var files = PhoneFilesController.shared
-        Toggle("Show as a drive in Finder", isOn: $files.isEnabled)
+        Toggle("Show phones in Finder", isOn: $files.isEnabled)
             .toggleStyle(.switch)
             .labelsHidden()
             .controlSize(.small)
@@ -24,8 +24,8 @@ struct PhoneDriveToggle: View {
 struct PhoneDriveRow: View {
     var body: some View {
         PermissionRow(
-            title: "Show phone in Finder",
-            detail: "Mounts your phone as a drive while it's connected. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
+            title: "Show phones in Finder",
+            detail: "Mounts each connected phone as a drive, for phones with Phone Files on. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
             systemImage: "externaldrive",
             status: PhoneFilesController.shared.isEnabled ? .allowed : .unknown
         ) {

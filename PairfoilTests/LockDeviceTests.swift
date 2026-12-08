@@ -22,10 +22,9 @@ private final class FakeScreenLock: ScreenLocking {
 @MainActor
 @Suite struct LockDeviceTests {
     private let screen = FakeScreenLock()
-    private let defaults = UserDefaults(suiteName: "LockDeviceTests-\(UUID().uuidString)")!
 
     private func plugin() -> LockDevicePlugin {
-        LockDevicePlugin(locker: screen, defaults: defaults, settle: .zero)
+        LockDevicePlugin(locker: screen, settle: .zero)
     }
 
     private func request(_ body: [String: Any]) -> NetworkPacket {
@@ -60,11 +59,14 @@ private final class FakeScreenLock: ScreenLocking {
         #expect(bodies(replies) == [["isLocked": true]])
     }
 
-    @Test func turnedOffInSettingsNothingLocks() async {
-        defaults.set(false, forKey: LockDevicePlugin.settingKey)
-        let replies = await plugin().replies(to: request(["setLocked": true]), from: "Pixel")
-        #expect(screen.lockCalls == 0)
-        #expect(bodies(replies) == [["lockResult": false], ["isLocked": false]])
+    /// The Lock This Mac switch is the only one: with it off for a phone,
+    /// a lock request never reaches the plugin and isn't advertised.
+    @Test func lockThisMacOffDropsTheRequest() {
+        var device = PairedDevice(deviceId: "phone", deviceName: "Pixel", deviceType: .phone, certificateFingerprint: "")
+        #expect(PluginCatalog.accepts(incoming: PacketType.lockRequest, from: device))
+        device[plugin: .lockdevice] = false
+        #expect(!PluginCatalog.accepts(incoming: PacketType.lockRequest, from: device))
+        #expect(!PluginCatalog.capabilities(for: device).incoming.contains(PacketType.lockRequest))
     }
 
     @Test func aFailedLockIsReportedAsFailed() async {

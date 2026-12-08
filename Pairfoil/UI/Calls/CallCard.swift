@@ -29,7 +29,7 @@ protocol CallCardShowing: AnyObject {
 final class CallCard: CallCardShowing {
     static let shared = CallCard()
 
-    /// Settings › General › "Show calls in a floating card". On by default.
+    /// Settings › General › Calls & Media › "Show calls in a floating card". On by default.
     nonisolated static let settingKey = "pairfoil_call_card"
 
     nonisolated static var isEnabled: Bool {

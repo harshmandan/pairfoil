@@ -9,12 +9,22 @@ import SwiftUI
 
 struct PermissionsSettings: View {
     @Bindable var viewModel: SettingsViewModel
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
 
     var body: some View {
         Form {
             Section {
                 MacPermissionRows()
-                PhoneDriveRow()
+                // Turned on and off in Files only; here it's one more thing
+                // macOS may ask about, so its state shows with a way there.
+                PermissionRow(
+                    title: "Show phones in Finder",
+                    detail: "Mounts each connected phone with Phone Files on as a drive. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
+                    systemImage: "externaldrive",
+                    status: PhoneFilesController.shared.isEnabled ? .allowed : .unknown
+                ) {
+                    Button("Files…") { navigation?.show(.files) }
+                }
             } header: {
                 Text("This Mac")
             } footer: {
@@ -28,17 +38,6 @@ struct PermissionsSettings: View {
                 }
             }
 
-            Section("Presenter") {
-                // A plain row: LabeledContent with a button sat 2 pt above
-                // the centre of its box.
-                HStack {
-                    Text("Laser pointer")
-                    Spacer()
-                    Button("Show Test Pointer") {
-                        PresenterOverlayWindowController.shared.update(xPos: 0.5, yPos: 0.5)
-                    }
-                }
-            }
         }
         .formStyle(.grouped)
     }
@@ -53,7 +52,7 @@ private struct PhoneFileAccessRow: View {
     var body: some View {
         let state = PhoneFilesController.shared.driveState(for: deviceId)
         let answer = PhoneFileAccess.shared.answers[deviceId]
-        // Turned on and off once for every phone, in Show phone in Finder above.
+        // Turned on and off once for every phone, in Settings › Files.
         PermissionRow(title: "Files", detail: detail(state, answer), systemImage: "folder", status: status(state, answer)) {
             EmptyView()
         }
@@ -62,7 +61,7 @@ private struct PhoneFileAccessRow: View {
     /// What the phone last answered decides; a drive can be mounted while
     /// the phone refuses every listing.
     private func status(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> Permissions.Status {
-        if state == .turnedOff { return .unknown }
+        if state == .turnedOff || state == .phoneFilesOff { return .unknown }
         switch answer {
         case .shared: return .allowed
         case .refused, .noAnswer: return .off
@@ -73,7 +72,7 @@ private struct PhoneFileAccessRow: View {
     }
 
     private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> LocalizedStringKey {
-        if state != .turnedOff {
+        if state != .turnedOff, state != .phoneFilesOff {
             switch answer {
             case .refused(let message) where Self.isPermissionError(message):
                 return Self.allFilesAccessHelp(deviceName)
@@ -90,7 +89,9 @@ private struct PhoneFileAccessRow: View {
         case .failed(let message):
             return "The phone drive couldn't start: \(message)"
         case .turnedOff:
-            return "Checked when Show phone in Finder is on and \(deviceName) is connected."
+            return "Checked when Show phones in Finder is on and \(deviceName) is connected."
+        case .phoneFilesOff:
+            return "Phone Files is off for \(deviceName) in Settings › Devices, so its storage isn't used."
         case .notConnected, .ejected:
             return "Shows \(deviceName) in Finder as a drive. Checked when the phone connects."
         case .mounting:

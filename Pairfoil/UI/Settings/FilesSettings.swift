@@ -18,23 +18,23 @@ struct FilesSettings: View {
             ReceivedFilesSection()
 
             Section {
-                Toggle("Mount phones as drives", isOn: $files.isEnabled)
+                Toggle("Show phones in Finder", isOn: $files.isEnabled)
+            } header: {
+                Text("Phone Drive")
             } footer: {
-                Text("While a paired phone is connected, it appears in Finder as a drive named after it. Files are read from the phone as you open them, so videos play right away.")
+                Text("While a paired phone is connected, it appears in Finder as a drive named after it. Files are read from the phone as you open them, so videos play right away. Only phones with Phone Files on get a drive; how each one is reached is under Phone Files in Settings › Devices.")
                     .foregroundStyle(.secondary)
             }
 
-            if files.isEnabled {
-                ForEach(viewModel.pairedDevices) { device in
-                    PhoneFilesSection(deviceId: device.deviceId, name: device.deviceName, type: device.deviceType)
-                }
+            RestoreDefaultsSection(message: "Received files go to Downloads again, and phones stop showing in Finder. Folders chosen for one phone stay.") {
+                SettingsReset.restore(.files)
             }
         }
         .formStyle(.grouped)
     }
 }
 
-/// Where files phones send are saved. One folder for every phone.
+/// Where files phones send are saved, unless a phone has its own folder.
 private struct ReceivedFilesSection: View {
     private let folder = DownloadFolder.shared
 
@@ -69,17 +69,18 @@ private struct ReceivedFilesSection: View {
         } header: {
             Text("Received Files")
         } footer: {
-            Text("Files from all your phones are saved here.")
+            Text("Files from your phones are saved here, unless a phone has its own folder in Settings › Devices.")
                 .foregroundStyle(.secondary)
         }
         .onAppear { folder.refresh() }
     }
 }
 
-private struct PhoneFilesSection: View {
+/// How one phone's drive reaches it: KDE Connect's SFTP or ADB. Shown
+/// under Phone Files on the phone's page in Settings › Devices.
+struct PhoneDriveOptions: View {
     let deviceId: String
     let name: String
-    let type: DeviceType
     @Bindable private var files = PhoneFilesController.shared
     // Copies of the saved values, seeded in onAppear. Seeding must not save
     // them back: saving rebuilds the phone's ADB connection on a live drive.
@@ -100,7 +101,7 @@ private struct PhoneFilesSection: View {
     }
 
     var body: some View {
-        Section {
+        Group {
             Picker("Access files using", selection: methodSelection) {
                 ForEach(PhoneFilesMethod.allCases) { Text($0.title).tag($0) }
             }
@@ -138,13 +139,9 @@ private struct PhoneFilesSection: View {
 
             HStack {
                 Spacer()
-                Button("Show in Finder") { files.showInFinder(deviceId) }
+                Button("Open in Finder") { files.showInFinder(deviceId) }
                     .disabled(!files.mountedDevices.contains(deviceId))
-            }
-        } header: {
-            HStack(spacing: 8) {
-                DeviceSymbol(type: type)
-                Text(name)
+                    .accessibilityLabel("Open \(name) in Finder")
             }
         }
         .onAppear {
@@ -159,5 +156,18 @@ private struct PhoneFilesSection: View {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard trimmed != files.adbAddress(for: deviceId) else { return }
         files.setADBAddress(trimmed, for: deviceId)
+    }
+}
+
+/// A phone's name and symbol, heading its section.
+struct PhoneHeader: View {
+    let name: String
+    let type: DeviceType
+
+    var body: some View {
+        HStack(spacing: 8) {
+            DeviceSymbol(type: type)
+            Text(name)
+        }
     }
 }

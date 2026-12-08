@@ -423,6 +423,7 @@ struct PairfoilTests {
             PacketType.runcommandOutput,
             PacketType.sftpRequest,                        // SftpPlugin
             PacketType.lock,                               // LockDevicePlugin
+            PacketType.dndRequest,                         // DoNotDisturbPlugin
         ]
         #expect(DeviceInfo.defaultOutgoingCapabilities == sent,
                 "advertised but not sent: \(DeviceInfo.defaultOutgoingCapabilities.subtracting(sent).sorted()); sent but not advertised: \(sent.subtracting(DeviceInfo.defaultOutgoingCapabilities).sorted())")
@@ -485,9 +486,9 @@ struct PairfoilTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let plugin = RunCommandPlugin(defaults: defaults)
         let cmd = RemoteCommand(id: "test_echo", name: "Echo Test", command: "echo 'Antigravity Test'")
-        plugin.addCommand(cmd)
+        plugin.addCommand(cmd, deviceId: "phone")
 
-        plugin.startCommand(key: "test_echo", connection: nil)
+        plugin.startCommand(key: "test_echo", deviceId: "phone", connection: nil)
 
         // Give process a moment to execute
         try await Task.sleep(nanoseconds: 300_000_000)

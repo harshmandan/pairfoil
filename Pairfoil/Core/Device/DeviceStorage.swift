@@ -41,6 +41,8 @@ nonisolated struct DeviceStorage: @unchecked Sendable {
 
     var contactsRoot: URL { applicationSupport.appendingPathComponent("Contacts", isDirectory: true) }
     var finderMetadataRoot: URL { applicationSupport.appendingPathComponent("Finder Metadata", isDirectory: true) }
+    /// RCS chats rebuilt from notifications, a file per device.
+    var rcsChatsRoot: URL { applicationSupport.appendingPathComponent("RCS Chats", isDirectory: true) }
     /// Where phone drives are mounted.
     var mountsRoot: URL { applicationSupport.appendingPathComponent("Mounts", isDirectory: true) }
     var attachmentsRoot: URL { caches.appendingPathComponent("PairfoilAttachments", isDirectory: true) }

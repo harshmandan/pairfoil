@@ -260,7 +260,7 @@ struct SendSMSIntent: AppIntent {
         }
         let sms = try SMSIntentValidation.validate(
             number: number, message: message, simNumber: sim, sims: service.phoneSIMs(device.id))
-        service.sendSMS(sms.text, to: [sms.address], threadId: nil, subId: sms.subId, from: device.id)
+        service.sendSMS(sms.text, to: [sms.address], threadId: nil, subId: sms.subId, attachments: [], from: device.id)
         return .result(dialog: "Sent from \(device.name).")
     }
 }

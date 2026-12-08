@@ -116,11 +116,12 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
         let filename = matchingItem?.filename ?? SafeFilename.sanitize(packet.string(for: "filename"))
         let downloadsDir = URL.downloadsDirectory
-        let destinationURL = SafeFilename.uniqueURL(in: downloadsDir, for: filename)
         let itemId = matchingItem?.id
 
         do {
-            try FileManager.default.moveItem(at: payloadURL, to: destinationURL)
+            // Picks the name and moves in one step, so two files of the same
+            // name finishing together don't both pick "name" and lose one.
+            let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: downloadsDir, for: filename)
             Quarantine.mark(destinationURL, from: deviceName)
             let size = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
@@ -135,7 +136,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             notify(title: "File Received", body: "\(destinationURL.lastPathComponent) from \(deviceName)",
                    userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""])
         } catch {
-            PairfoilLog("[SharePlugin] Failed to move incoming file to \(destinationURL.path): \(error)")
+            PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
             updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
         }
     }

@@ -41,11 +41,13 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
     var tcpPort: Int? = 1716
 
     /// Packet types we accept. A peer only sends a type that appears here.
+    /// It must equal the types the plugins handle (a test checks this).
     static let defaultIncomingCapabilities: Set<String> = [
         PacketType.ping,
+        // The phone's notifications. Not notification.request or .reply:
+        // those come in only for KDE's sendnotifications, which a Mac can't
+        // do because it can't read other apps' notifications.
         PacketType.notification,
-        PacketType.notificationRequest,
-        PacketType.notificationReply,
         PacketType.clipboard,
         PacketType.clipboardConnect,
         PacketType.battery,
@@ -75,9 +77,12 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
     ]
 
     /// Packet types we emit. A peer only accepts a type that appears here.
+    /// It must equal the types the plugins send (a test checks this).
     static let defaultOutgoingCapabilities: Set<String> = [
         PacketType.ping,
-        PacketType.notification,
+        // Asking for, dismissing, replying to and acting on the phone's
+        // notifications. Not kdeconnect.notification itself: advertising it
+        // makes Android wait for this Mac's notifications, which never come.
         PacketType.notificationRequest,
         PacketType.notificationReply,
         PacketType.notificationAction,

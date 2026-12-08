@@ -376,6 +376,50 @@ struct PairfoilTests {
         #expect(!outgoing.contains("kdeconnect.mousepad.echo"))
     }
 
+    /// What the identity advertises must be exactly what the plugins handle
+    /// and send. An extra incoming type makes the phone send packets nobody
+    /// reads; an extra outgoing type makes it wait for packets that never come.
+    @MainActor @Test func testCapabilitiesMatchThePlugins() {
+        let handled = Set(PairfoilService.shared.plugins.flatMap(\.supportedPacketTypes))
+        #expect(DeviceInfo.defaultIncomingCapabilities == handled,
+                "advertised but not handled: \(DeviceInfo.defaultIncomingCapabilities.subtracting(handled).sorted()); handled but not advertised: \(handled.subtracting(DeviceInfo.defaultIncomingCapabilities).sorted())")
+
+        // Every type a plugin sends. Add a type here when a plugin starts
+        // sending it, and remove it when nothing sends it any more.
+        let sent: Set<String> = [
+            PacketType.ping,                               // PingPlugin
+            PacketType.notificationRequest,                // NotificationPlugin: request all, dismiss
+            PacketType.notificationReply,                  // NotificationPlugin: reply
+            PacketType.notificationAction,                 // NotificationPlugin: action buttons
+            PacketType.clipboard,                          // ClipboardPlugin
+            PacketType.clipboardConnect,                   // ClipboardPlugin, on connect
+            PacketType.battery,                            // BatteryPlugin
+            PacketType.mprisRequest,                       // MediaControlPlugin
+            PacketType.mpris,                              // MacMediaPlugin
+            PacketType.findmyphoneRequest,                 // FindMyPhonePlugin
+            PacketType.systemvolume,                       // MacVolumePlugin
+            PacketType.shareRequest,                       // SharePlugin
+            PacketType.mousepadKeyboardstate,              // MousepadPlugin
+            PacketType.smsRequest,                         // SMSPlugin
+            PacketType.smsRequestConversations,
+            PacketType.smsRequestConversation,
+            PacketType.smsRequestAttachment,
+            PacketType.contactsRequestAllUidsTimestamps,   // ContactsPlugin
+            PacketType.contactsRequestVcardsByUid,
+            PacketType.telephonyRequestMute,               // TelephonyPlugin
+            PacketType.runcommand,                         // RunCommandPlugin
+            PacketType.runcommandOutput,
+            PacketType.sftpRequest,                        // SftpPlugin
+        ]
+        #expect(DeviceInfo.defaultOutgoingCapabilities == sent,
+                "advertised but not sent: \(DeviceInfo.defaultOutgoingCapabilities.subtracting(sent).sorted()); sent but not advertised: \(sent.subtracting(DeviceInfo.defaultOutgoingCapabilities).sorted())")
+
+        // KDE's sendnotifications: a Mac can't read other apps' notifications.
+        #expect(!DeviceInfo.defaultOutgoingCapabilities.contains(PacketType.notification))
+        #expect(!DeviceInfo.defaultIncomingCapabilities.contains(PacketType.notificationRequest))
+        #expect(!DeviceInfo.defaultIncomingCapabilities.contains(PacketType.notificationReply))
+    }
+
     @Test func testSMSMessageParsing() throws {
         let smsJSON = """
         {

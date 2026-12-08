@@ -17,11 +17,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// and shown for every notification from that app.
     @Published private(set) var appGlyphs: [String: [String: Data]] = [:]
 
-    let supportedPacketTypes = [
-        PacketType.notification,
-        PacketType.notificationRequest,
-        PacketType.notificationReply
-    ]
+    // Only the phone's notifications. notification.request and .reply are
+    // what this plugin sends; receiving them is KDE's sendnotifications.
+    let supportedPacketTypes = [PacketType.notification]
 
     private let images = NotificationImages()
     private var imageTracker = NotificationImageTracker()

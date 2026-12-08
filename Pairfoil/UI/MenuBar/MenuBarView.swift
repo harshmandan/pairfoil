@@ -110,11 +110,11 @@ struct MenuBarView: View {
                     .allowsHitTesting(false)
             }
         }
-        // Just the routine announcement: a thorough one makes a connected phone reconnect.
-        .onAppear {
-            appModel.refreshDiscovery(thorough: false)
-            readClipboard()
-        }
+        // No announcement from here: the service makes one whenever one of
+        // Pairfoil's windows becomes key, the popover's included, so each
+        // opening counts as the user looking. This one ran only on the
+        // first opening, and doubled the service's.
+        .onAppear(perform: readClipboard)
         // The popover is kept between openings, so onAppear runs only once;
         // the clipboard is read again each time it's shown.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in

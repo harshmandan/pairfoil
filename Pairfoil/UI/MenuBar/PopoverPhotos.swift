@@ -20,12 +20,13 @@ struct PopoverRecentPhotos: View {
     /// The photo shown large in place of the strip, if any.
     @State private var previewing: PhonePhoto?
 
-    /// Four to a row, filling the menu's width: a menu doesn't scroll
-    /// sideways, so the strip shows what fits and Show All the rest.
-    static let photosShown = 4
+    /// Up to ten in a row that scrolls sideways, sized so four fill the
+    /// menu's width; Show All has the rest.
+    static let photosShown = 10
+    static let photosInView = 4
     static let thumbnailSpacing: CGFloat = 6
     static let thumbnailSize: CGFloat =
-        (Metrics.popoverWidth - 2 * PopoverMetrics.textInset - CGFloat(photosShown - 1) * thumbnailSpacing) / CGFloat(photosShown)
+        (Metrics.popoverWidth - 2 * PopoverMetrics.textInset - CGFloat(photosInView - 1) * thumbnailSpacing) / CGFloat(photosInView)
 
     var body: some View {
         if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
@@ -95,14 +96,15 @@ struct PopoverRecentPhotos: View {
     }
 
     private func strip(_ feed: RecentPhotos.Feed) -> some View {
-        HStack(spacing: Self.thumbnailSpacing) {
-            ForEach(feed.photos.prefix(Self.photosShown)) { photo in
-                PhotoThumb(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
-                    previewing = photo
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: Self.thumbnailSpacing) {
+                ForEach(feed.photos.prefix(Self.photosShown)) { photo in
+                    PhotoThumb(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
+                        previewing = photo
+                    }
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.thumbnailSize)
     }
 }
@@ -160,9 +162,8 @@ private struct PhotoMenu: View {
     var photos = RecentPhotos.shared
 
     var body: some View {
-        if let show {
-            Button("View", systemImage: "eye", action: show)
-        }
+        // No "View": clicking the photo shows it larger, and two items
+        // that both "show" the photo read as the same thing.
         Button("Open", systemImage: "arrow.up.forward.app") { photos.open(photo, on: deviceId) }
         Button("Copy", systemImage: "doc.on.doc") { photos.copy(photo, on: deviceId) }
         Button("Save to \(DownloadFolder.shared.displayName)", systemImage: "arrow.down.circle") {

@@ -12,12 +12,15 @@ import SwiftUI
 /// be copied without leaving the popover.
 struct PopoverNotificationRow: View {
     let item: PhoneNotification
+    /// The app's glyph, as the window shows beside the app's name.
+    var glyph: Data?
     let open: () -> Void
 
     var body: some View {
         MenuRow(title: item.displayTitle,
                 subtitle: [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
                     .compactMap { $0 }.joined(separator: " – "),
+                icon: .glyph(glyph.flatMap(NotificationAppIcon.image), placeholder: "app.badge"),
                 detail: item.code == nil ? item.date.formatted(.dateTime.hour().minute()) : nil,
                 focusID: "notification-\(item.id)",
                 action: open) {

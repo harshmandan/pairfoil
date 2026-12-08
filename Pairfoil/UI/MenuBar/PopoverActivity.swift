@@ -26,7 +26,10 @@ struct PopoverNotifications: View {
             MenuRow(title: String(localized: "No Notifications"), focusID: "notifications-none") { open(.notifications) }
         }
         ForEach(notifications.prefix(Self.shown)) { item in
-            PopoverNotificationRow(item: item) { open(.notifications) }
+            PopoverNotificationRow(item: item,
+                                   glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item)) {
+                open(.notifications)
+            }
         }
         if notifications.count > Self.shown {
             MenuRow(title: String(localized: "Show All Notifications…")) { open(.notifications) }
@@ -41,7 +44,7 @@ struct PopoverUnreadMessages: View {
     let appModel: PairfoilAppModel
     let open: (DeviceSection) -> Void
     let closePopover: () -> Void
-    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
+    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     /// The conversation whose reply field is open, if any. Kept while the
     /// popover closes, since the popover itself is kept.

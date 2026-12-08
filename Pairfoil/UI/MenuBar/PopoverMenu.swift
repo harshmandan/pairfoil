@@ -36,6 +36,8 @@ enum MenuRowIcon {
     case round(String, isOn: Bool = false)
     /// A picture in a rounded square the size of a round icon (album art).
     case picture(NSImage?, placeholder: String)
+    /// An app's one-colour glyph, as Android sends it, in a round icon.
+    case glyph(NSImage?, placeholder: String)
 }
 
 /// A round icon as Control Center draws them: a grey circle, or a blue one
@@ -248,6 +250,23 @@ struct MenuRow<Trailing: View>: View {
         case .round(let symbol, let isOn):
             RoundIcon(systemImage: symbol, isOn: isOn, isHighlighted: isHighlighted)
                 .opacity(isEnabled ? 1 : 0.5)
+        case .glyph(let image, let placeholder):
+            Group {
+                if let image {
+                    Image(nsImage: image)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(PopoverMetrics.iconSize * 0.24)
+                } else {
+                    Image(systemName: placeholder)
+                        .font(.system(size: PopoverMetrics.iconSize * 0.5, weight: .medium))
+                }
+            }
+            .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+            .background(Circle().fill(isHighlighted ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(.primary.opacity(0.16))))
+            .accessibilityHidden(true)
         case .picture(let image, let placeholder):
             Group {
                 if let image {

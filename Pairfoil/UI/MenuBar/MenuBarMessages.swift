@@ -10,8 +10,8 @@
 import Foundation
 
 enum MenuBarMessages {
-    /// Settings › General. Off unless turned on: the popover shows only
-    /// the count of unread texts by default.
+    /// Settings › General. On unless turned off: the popover lists the
+    /// newest unread conversations, not just their count.
     static let settingKey = "pairfoil_menubar_unread_messages"
     /// Shows "New Message" in place of who texted and what they said.
     static let hidePreviewsKey = "pairfoil_menubar_hide_message_previews"

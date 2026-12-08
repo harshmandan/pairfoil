@@ -14,7 +14,7 @@ struct GeneralSettings: View {
     @Bindable var viewModel: SettingsViewModel
     @AppStorage(MotionPreference.key) private var reduceMotion = false
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
-    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
+    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
     @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true

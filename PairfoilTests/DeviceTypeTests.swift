@@ -43,6 +43,8 @@ import Testing
 
     @Test func thisMacIsALaptopOrADesktop() {
         #expect([.laptop, .desktop].contains(DeviceType.thisMac))
-        #expect(MacModel.identifier()?.hasPrefix("Mac") == true || MacModel.identifier()?.hasPrefix("iMac") == true)
+        // CI runs on a virtual Mac, which reports a model like "VirtualMac2,1".
+        let model = MacModel.identifier() ?? ""
+        #expect(["Mac", "iMac", "VirtualMac"].contains { model.hasPrefix($0) })
     }
 }

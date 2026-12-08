@@ -115,10 +115,7 @@ final class PhoneMount {
         stopWatcher()
         let mountPoint = mountPoint
         _ = await Task.detached { Self.forceUnmount(mountPoint) }.value
-        await server.stop()
-        hostName?.remove()
-        hostName = nil
-        Self.removeMountPoint(mountPoint)
+        await stopAfterEject()
         PairfoilLog("[Files] Unmounted \(name)")
     }
 
@@ -207,7 +204,6 @@ final class PhoneMount {
         }
     }
 
-    @discardableResult
     nonisolated private static func runNow(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)

@@ -18,6 +18,12 @@ protocol DeviceActions: AnyObject {
     func cancelTransfer(_ transferId: UUID)
     func sendFiles(_ urls: [URL], to deviceId: String)
     func ringPhone(_ deviceId: String)
+    /// Keys for the phone's KDE Connect keyboard.
+    func typeOnPhone(_ keys: [RemoteKey], deviceId: String)
+    /// This Mac's clipboard, typed on the phone as text.
+    func pasteOnPhone(_ deviceId: String)
+    /// A move, click or scroll for the phone's pointer.
+    func sendPointer(_ command: PointerCommand, deviceId: String)
     func pair(with deviceId: String)
     func unpair(deviceId: String)
     func executeCommand(_ commandId: String, on deviceId: String)
@@ -54,6 +60,22 @@ extension PairfoilService: DeviceActions {
         guard let text = NSPasteboard.general.string(forType: .string),
               let conn = connection(for: deviceId, plugin: .clipboard) else { return }
         clipboardPlugin.send(text, to: conn)
+    }
+
+    func typeOnPhone(_ keys: [RemoteKey], deviceId: String) {
+        guard let conn = connection(for: deviceId, plugin: .remotekeyboard) else { return }
+        remoteKeyboardPlugin.send(keys, to: deviceId, over: conn)
+    }
+
+    func sendPointer(_ command: PointerCommand, deviceId: String) {
+        guard let conn = connection(for: deviceId, plugin: .remotecontrol) else { return }
+        remoteControlPlugin.send(command, over: conn)
+    }
+
+    /// Text only: the phone's keyboard can't take files or pictures.
+    func pasteOnPhone(_ deviceId: String) {
+        guard let text = NSPasteboard.general.string(forType: .string), let key = RemoteKey.text(text) else { return }
+        typeOnPhone([key], deviceId: deviceId)
     }
 
     func copyReceivedClipboard(_ text: String) {

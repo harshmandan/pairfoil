@@ -32,6 +32,8 @@ extension PairfoilService {
             (.systemvolume, macVolumePlugin),
             (.findmyphone, findMyPhonePlugin),
             (.findthisdevice, findMyPhonePlugin),
+            (.remotekeyboard, remoteKeyboardPlugin),
+            (.remotecontrol, remoteControlPlugin),
             (.mousepad, mousepadPlugin),
             (.presenter, presenterPlugin),
             (.runcommand, runCommandPlugin),

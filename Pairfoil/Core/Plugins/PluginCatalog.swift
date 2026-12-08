@@ -29,6 +29,8 @@ nonisolated enum PluginID: String, CaseIterable, Codable, Sendable, Identifiable
     case systemvolume
     case findmyphone
     case findthisdevice
+    case remotekeyboard
+    case remotecontrol
     case mousepad
     case presenter
     case runcommand
@@ -103,6 +105,13 @@ nonisolated enum PluginCatalog {
         PluginInfo(id: .findmyphone, name: "Find My Phone",
                    summary: "Ring the phone from this Mac.",
                    outgoing: [PacketType.findmyphoneRequest]),
+        PluginInfo(id: .remotekeyboard, name: "Type on Phone",
+                   summary: "Type on the phone from this Mac's keyboard, with KDE Connect's keyboard on the phone.",
+                   incoming: [PacketType.mousepadKeyboardstate, PacketType.mousepadEcho],
+                   outgoing: [PacketType.mousepadRequest]),
+        PluginInfo(id: .remotecontrol, name: "Phone Pointer",
+                   summary: "Move the phone's pointer and tap from this Mac, with KDE Connect's mouse receiver on the phone.",
+                   outgoing: [PacketType.mousepadRequest]),
         PluginInfo(id: .mpriscontrol, name: "Media on This Mac",
                    summary: "Let the phone see and control what plays on this Mac.",
                    incoming: [PacketType.mprisRequest], outgoing: [PacketType.mpris]),

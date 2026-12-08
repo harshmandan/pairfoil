@@ -122,6 +122,12 @@ struct OverviewPane: View {
                     if device.isPluginEnabled(.clipboard) {
                         ClipboardMenu(device: device)
                     }
+                    if device.isPluginEnabled(.remotekeyboard) {
+                        TypeOnPhoneButton(device: device)
+                    }
+                    if device.isPluginEnabled(.remotecontrol) {
+                        PhonePointerButton(device: device)
+                    }
                 }
                 .glassButton()
                 .buttonBorderShape(.capsule)
@@ -168,6 +174,37 @@ private struct FilesPanel: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
         }
+    }
+}
+
+// MARK: - Type on phone
+
+/// Opens the Type on Phone panel. Always offered, since the phone's keyboard
+/// can be switched on while the panel is open; the panel says how.
+private struct TypeOnPhoneButton: View {
+    let device: DeviceViewModel
+    @State private var isShowing = false
+
+    var body: some View {
+        Button("Type on Phone", systemImage: "keyboard") { isShowing.toggle() }
+            .popover(isPresented: $isShowing, arrowEdge: .bottom) {
+                TypeOnPhonePanel(device: device)
+            }
+            .help("Type on \(device.name) with this Mac's keyboard")
+    }
+}
+
+/// Opens the Phone Pointer panel, a trackpad for the phone.
+private struct PhonePointerButton: View {
+    let device: DeviceViewModel
+    @State private var isShowing = false
+
+    var body: some View {
+        Button("Pointer", systemImage: "cursorarrow.motionlines") { isShowing.toggle() }
+            .popover(isPresented: $isShowing, arrowEdge: .bottom) {
+                PhonePointerPanel(device: device)
+            }
+            .help("Move the pointer on \(device.name) from this Mac")
     }
 }
 

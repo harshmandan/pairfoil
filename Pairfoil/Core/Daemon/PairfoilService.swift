@@ -57,6 +57,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let macMediaPlugin = MacMediaPlugin()
     let sharePlugin = SharePlugin()
     let mousepadPlugin = MousepadPlugin()
+    let remoteKeyboardPlugin = RemoteKeyboardPlugin()
+    let remoteControlPlugin = RemoteControlPlugin()
     let presenterPlugin = PresenterPlugin()
     let smsPlugin: SMSPlugin
     let contactsPlugin: ContactsPlugin
@@ -135,6 +137,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             macMediaPlugin,
             sharePlugin,
             mousepadPlugin,
+            remoteKeyboardPlugin,
+            remoteControlPlugin,
             presenterPlugin,
             smsPlugin,
             contactsPlugin,

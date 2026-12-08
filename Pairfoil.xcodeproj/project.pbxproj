@@ -92,6 +92,13 @@
 			);
 			target = 380DA5A5306B8D3000598FE4 /* Pairfoil */;
 		};
+		38E1A7C3309F00A100D15C0D /* Exceptions for "PairfoilShare" folder in "Pairfoil" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ShareRefusal.swift,
+			);
+			target = 380DA5A5306B8D3000598FE4 /* Pairfoil */;
+		};
 		3810E0A5309F00A100D15C0D /* Exceptions for "PairfoilWidgets" folder in "PairfoilWidgets" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -125,6 +132,7 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				38226D9B307CF7BF00449642 /* Exceptions for "PairfoilShare" folder in "PairfoilShare" target */,
+				38E1A7C3309F00A100D15C0D /* Exceptions for "PairfoilShare" folder in "Pairfoil" target */,
 			);
 			path = PairfoilShare;
 			sourceTree = "<group>";

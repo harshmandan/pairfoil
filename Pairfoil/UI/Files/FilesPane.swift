@@ -8,6 +8,7 @@ import AppKit
 
 struct FilesPane: View {
     let device: DeviceViewModel
+    private let folder = DownloadFolder.shared
 
     var body: some View {
         GlassPage {
@@ -15,20 +16,27 @@ struct FilesPane: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 PanelHeader("Transfers") {
-                    Button("Open Downloads") {
-                        if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
-                            NSWorkspace.shared.open(downloads)
-                        }
-                    }
-                    .buttonStyle(.link)
+                    Button("Open \(folder.displayName)") { folder.showInFinder() }
+                        .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
-                Text("Files from \(device.name) are saved to your Downloads folder.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                Group {
+                    if let missing = folder.unavailable {
+                        Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
+                              systemImage: "exclamationmark.triangle")
+                    } else if folder.chosen == nil {
+                        Text("Files from \(device.name) are saved to your Downloads folder.")
+                    } else {
+                        Text("Files from \(device.name) are saved to \(folder.displayName).")
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
             }
         }
+        // The folder may have gone, or come back, since this was last shown.
+        .onAppear { folder.refresh() }
     }
 }
 

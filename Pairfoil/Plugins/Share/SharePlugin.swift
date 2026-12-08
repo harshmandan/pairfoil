@@ -197,7 +197,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
 
         let filename = matchingItem?.filename ?? SafeFilename.sanitize(packet.string(for: "filename"))
-        let downloadsDir = URL.downloadsDirectory
+        // Settings › Files, or Downloads when that folder is gone.
+        let downloadsDir = DownloadFolder.shared.folderForReceivedFile()
         let itemId = matchingItem?.id
 
         do {
@@ -430,8 +431,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// The device was unpaired: files still on their way to or from it stop,
-    /// and its transfers leave the list. Files already saved in Downloads
-    /// are the user's and stay.
+    /// and its transfers leave the list. Files already saved are the
+    /// user's and stay.
     func forget(deviceId: String) {
         for item in transfers where item.deviceId == deviceId && item.status == .transferring {
             cancelTransfer(id: item.id)

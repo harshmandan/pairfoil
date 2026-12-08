@@ -49,8 +49,7 @@ final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin, @uncheck
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.connectivityReport,
-              let deviceId = connection.peerDeviceInfo?.deviceId,
+        guard let deviceId = connection.peerDeviceInfo?.deviceId,
               let strengths = packet.object(for: "signalStrengths") else { return }
 
         var parsed: [Int64: SignalStrength] = [:]

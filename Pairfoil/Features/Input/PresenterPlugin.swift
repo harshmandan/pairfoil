@@ -27,8 +27,6 @@ final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.presenter else { return }
-
         if packet.bool(for: "stop") == true {
             lock.withLock {
                 self.xPos = 0.5

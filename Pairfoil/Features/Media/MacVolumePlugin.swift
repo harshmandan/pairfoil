@@ -42,7 +42,6 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.systemvolumeRequest else { return }
         queue.async {
             if packet.has("requestSinks") {
                 PairfoilLog("[MacVolume] \(connection.peerDeviceInfo?.deviceName ?? "Phone") asked for this Mac's volume")

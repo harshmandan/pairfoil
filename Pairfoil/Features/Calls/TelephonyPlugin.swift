@@ -24,8 +24,7 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
     func onDisconnected(connection: DeviceConnection) {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.telephony,
-              let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
         let event = packet.string(for: "event") ?? ""
         let identifier = "pairfoil-telephony-\(deviceId)-\(event)"

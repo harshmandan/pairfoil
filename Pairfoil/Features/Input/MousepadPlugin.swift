@@ -24,8 +24,6 @@ final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
     func onDisconnected(connection: DeviceConnection) {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.mousepadRequest else { return }
-
         // Synthesize input event
         InputSynthesizer.shared.handlePacket(packet)
 

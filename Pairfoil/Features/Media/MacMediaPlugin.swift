@@ -55,7 +55,6 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.mprisRequest else { return }
         queue.async { self.handle(packet, from: connection) }
     }
 

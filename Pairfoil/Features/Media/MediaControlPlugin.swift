@@ -77,8 +77,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.mpris,
-              let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
         if packet.body["playerList"] != nil {
             let playerList = packet.stringArray(for: "playerList")

@@ -154,8 +154,6 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendab
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.clipboard || packet.type == PacketType.clipboardConnect else { return }
-
         guard let deviceId = connection.peerDeviceInfo?.deviceId,
               let paired = TrustStore.shared.pairedDevice(for: deviceId),
               let content = packet.string(for: "content"), !content.isEmpty else {

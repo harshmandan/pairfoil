@@ -13,8 +13,6 @@ final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
     func onDisconnected(connection: DeviceConnection) {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.ping else { return }
-
         let message = packet.string(for: "message") ?? "Ping!"
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
 

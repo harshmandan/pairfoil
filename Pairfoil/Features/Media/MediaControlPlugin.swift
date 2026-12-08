@@ -38,26 +38,44 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.mpris]
 
+    /// What one phone's media players are doing.
+    struct PhoneMedia {
+        /// The shown player's track.
+        var nowPlaying: NowPlaying?
+        /// Players advertised by the phone.
+        var players: [String] = []
+        /// The player chosen in the picker; none means follow whichever is playing.
+        var chosenPlayer: String?
+        /// Album art for the shown track, from the payload when offered.
+        var albumArt: Data?
+        /// Each player's state. The phone reports each player separately;
+        /// merging them made the display flip between apps.
+        var playerStates: [String: NowPlaying] = [:]
+        /// Each player's art URL.
+        var artURLByPlayer: [String: String] = [:]
+        /// The art the current track points to, as the phone names it.
+        var albumArtURL: String?
+
+        /// Whether anything a reader sees differs; the rest is bookkeeping.
+        func looksSame(as other: PhoneMedia) -> Bool {
+            nowPlaying == other.nowPlaying && players == other.players
+                && chosenPlayer == other.chosenPlayer && albumArt == other.albumArt
+        }
+    }
+
+    /// By device id. Changes are announced only when something shown changes,
+    /// not for every report from a player that isn't shown.
+    private(set) var media: [String: PhoneMedia] = [:]
+
     /// The shown player's track, per device id.
-    @Published private(set) var nowPlaying: [String: NowPlaying] = [:]
+    var nowPlaying: [String: NowPlaying] {
+        media.compactMapValues(\.nowPlaying)
+    }
 
-    /// Each player's state, by device then player. The phone reports each
-    /// player separately; merging them made the display flip between apps.
-    private var playerStates: [String: [String: NowPlaying]] = [:]
-    /// Each player's art URL, by device then player.
-    private var artURLByPlayer: [String: [String: String]] = [:]
-    /// The player chosen in the picker, per device; none means follow
-    /// whichever is playing.
-    @Published private(set) var chosenPlayer: [String: String] = [:]
-
-    /// Album art per device id, decoded from the payload when offered.
-    @Published private(set) var albumArt: [String: Data] = [:]
-
-    /// Players advertised by the peer.
-    @Published private(set) var players: [String: [String]] = [:]
-
-    /// The art each device's current track points to, as the phone names it.
-    private var albumArtURLs: [String: String] = [:]
+    private func store(_ updated: PhoneMedia, for deviceId: String) {
+        if !updated.looksSame(as: media[deviceId] ?? PhoneMedia()) { objectWillChange.send() }
+        media[deviceId] = updated
+    }
 
     func onConnected(connection: DeviceConnection) {
         requestState(connection: connection)
@@ -66,38 +84,36 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
     /// Its state belongs to the device, not the connection, and is kept.
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
 
+    /// Everything goes but the player chosen in the picker.
     func onDisconnected(connection: DeviceConnection) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
-        nowPlaying.removeValue(forKey: deviceId)
-        playerStates.removeValue(forKey: deviceId)
-        artURLByPlayer.removeValue(forKey: deviceId)
-        albumArt.removeValue(forKey: deviceId)
-        albumArtURLs.removeValue(forKey: deviceId)
-        players.removeValue(forKey: deviceId)
+        store(PhoneMedia(chosenPlayer: media[deviceId]?.chosenPlayer), for: deviceId)
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        var phone = media[deviceId] ?? PhoneMedia()
+        defer { store(phone, for: deviceId) }
 
         if packet.body["playerList"] != nil {
             let playerList = packet.stringArray(for: "playerList")
-            let known = Set(playerStates[deviceId]?.keys.map { $0 } ?? [])
-            if players[deviceId] != playerList { players[deviceId] = playerList }
-            playerStates[deviceId] = playerStates[deviceId]?.filter { playerList.contains($0.key) }
-            if let chosen = chosenPlayer[deviceId], !playerList.contains(chosen) { chosenPlayer[deviceId] = nil }
+            let known = Set(phone.playerStates.keys)
+            phone.players = playerList
+            phone.playerStates = phone.playerStates.filter { playerList.contains($0.key) }
+            if let chosen = phone.chosenPlayer, !playerList.contains(chosen) { phone.chosenPlayer = nil }
             // Each player answers for itself, so a new one is asked directly.
             for player in playerList where !known.contains(player) {
                 requestNowPlaying(of: player, connection: connection)
             }
             if playerList.isEmpty {
-                nowPlaying.removeValue(forKey: deviceId)
-                albumArt.removeValue(forKey: deviceId)
-                albumArtURLs.removeValue(forKey: deviceId)
+                phone.nowPlaying = nil
+                phone.albumArt = nil
+                phone.albumArtURL = nil
             }
         }
 
         guard let player = packet.string(for: "player"), !player.isEmpty else { return }
-        var state = playerStates[deviceId]?[player] ?? NowPlaying()
+        var state = phone.playerStates[player] ?? NowPlaying()
         state.player = player
         if let title = packet.string(for: "title") { state.title = title }
         if let artist = packet.string(for: "artist") { state.artist = artist }
@@ -110,18 +126,11 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         ]
         for (key, field) in bools where packet.body[key] != nil { state[keyPath: field] = packet.bool(for: key) }
 
-        playerStates[deviceId, default: [:]][player] = state
+        phone.playerStates[player] = state
         if let url = packet.string(for: "albumArtUrl"), !packet.bool(for: "transferringAlbumArt") {
-            artURLByPlayer[deviceId, default: [:]][player] = url
+            phone.artURLByPlayer[player] = url
         }
-        showCurrentPlayer(deviceId: deviceId, connection: connection)
-    }
-
-    /// The player to show: the one chosen, else the one shown while it plays,
-    /// else any that's playing, else the one shown, else the first.
-    private func currentPlayerName(deviceId: String) -> String? {
-        Self.playerToShow(chosen: chosenPlayer[deviceId], shown: nowPlaying[deviceId]?.player,
-                          states: playerStates[deviceId] ?? [:], order: players[deviceId] ?? [])
+        showCurrentPlayer(&phone, connection: connection)
     }
 
     nonisolated static func playerToShow(chosen: String?, shown: String?, states: [String: NowPlaying], order: [String]) -> String? {
@@ -132,16 +141,20 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         return order.first { states[$0] != nil } ?? states.keys.sorted().first
     }
 
-    private func showCurrentPlayer(deviceId: String, connection: DeviceConnection) {
-        guard let name = currentPlayerName(deviceId: deviceId), let state = playerStates[deviceId]?[name] else { return }
-        if nowPlaying[deviceId] != state { nowPlaying[deviceId] = state }
+    /// Shows the player to show: the one chosen, else the one shown while it
+    /// plays, else any that's playing, else the one shown, else the first.
+    private func showCurrentPlayer(_ phone: inout PhoneMedia, connection: DeviceConnection) {
+        guard let name = Self.playerToShow(chosen: phone.chosenPlayer, shown: phone.nowPlaying?.player,
+                                           states: phone.playerStates, order: phone.players),
+              let state = phone.playerStates[name] else { return }
+        phone.nowPlaying = state
 
         // The phone names the track's art by URL and sends the image only when
         // asked for that URL, as a payload on a later packet.
-        if let url = artURLByPlayer[deviceId]?[name], url != albumArtURLs[deviceId] {
-            albumArtURLs[deviceId] = url
+        if let url = phone.artURLByPlayer[name], url != phone.albumArtURL {
+            phone.albumArtURL = url
             if url.isEmpty {
-                albumArt.removeValue(forKey: deviceId)
+                phone.albumArt = nil
             } else {
                 connection.send(packet: NetworkPacket(
                     type: PacketType.mprisRequest,
@@ -155,8 +168,10 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
     /// is playing.
     func choosePlayer(_ player: String?, connection: DeviceConnection) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
-        chosenPlayer[deviceId] = player
-        showCurrentPlayer(deviceId: deviceId, connection: connection)
+        var phone = media[deviceId] ?? PhoneMedia()
+        phone.chosenPlayer = player
+        showCurrentPlayer(&phone, connection: connection)
+        store(phone, for: deviceId)
         if let player { requestNowPlaying(of: player, connection: connection) }
     }
 
@@ -172,7 +187,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
               let deviceId = connection.peerDeviceInfo?.deviceId,
               packet.bool(for: "transferringAlbumArt"),
               // Art for a track that's already been replaced is stale.
-              let url = packet.string(for: "albumArtUrl"), url == albumArtURLs[deviceId] else { return }
+              let url = packet.string(for: "albumArtUrl"), url == media[deviceId]?.albumArtURL else { return }
         // The file is removed when this returns; it's moved aside at once
         // (cheap) and read off the main thread.
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-art-\(UUID().uuidString)")
@@ -181,8 +196,9 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
             let data = try? Data(contentsOf: kept)
             try? FileManager.default.removeItem(at: kept)
             DispatchQueue.main.async { [weak self] in
-                guard let self, let data, self.albumArtURLs[deviceId] == url else { return }
-                if self.albumArt[deviceId] != data { self.albumArt[deviceId] = data }
+                guard let self, let data, var phone = self.media[deviceId], phone.albumArtURL == url else { return }
+                phone.albumArt = data
+                self.store(phone, for: deviceId)
             }
         }
     }
@@ -226,7 +242,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
 
     private func currentPlayer(connection: DeviceConnection) -> String? {
         guard let deviceId = connection.peerDeviceInfo?.deviceId,
-              let player = nowPlaying[deviceId]?.player,
+              let player = media[deviceId]?.nowPlaying?.player,
               !player.isEmpty else { return nil }
         return player
     }

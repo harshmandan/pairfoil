@@ -28,7 +28,6 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     nonisolated static let shortcutPrefix = "shortcut:"
     /// The user's Shortcuts, as commands, when sharing them is on.
     private var shortcutCommands: [RemoteCommand] = []
-    private var connections: [String: DeviceConnection] = [:]
     private let defaults: UserDefaults
 
     /// Tests pass their own `defaults` so they never touch the saved commands.
@@ -38,16 +37,8 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     }
 
     func onConnected(connection: DeviceConnection) {
-        if let id = connection.peerDeviceInfo?.deviceId {
-            connections[id] = connection
-        }
         sendConfig(to: connection)
         refreshShortcuts()
-    }
-
-    func onDisconnected(connection: DeviceConnection) {
-        guard let id = connection.peerDeviceInfo?.deviceId else { return }
-        if connections[id] === connection { connections[id] = nil }
     }
 
     // MARK: - Shortcuts
@@ -66,7 +57,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
                 guard commands != self.shortcutCommands else { return }
                 self.shortcutCommands = commands
                 PairfoilLog("[RunCommandPlugin] Sharing \(commands.count) Shortcut(s)")
-                for connection in self.connections.values { self.sendConfig(to: connection) }
+                for connection in PairfoilService.shared.pluginConnections { self.sendConfig(to: connection) }
             }
         }
     }

@@ -152,7 +152,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// phone controlling a computer.
     func setPhoneVolume(_ volume: Int, deviceId: String) {
         guard let conn = connectedDevices[deviceId],
-              !(mediaControlPlugin.players[deviceId] ?? []).isEmpty else { return }
+              !(mediaControlPlugin.media[deviceId]?.players ?? []).isEmpty else { return }
         mediaControlPlugin.setVolume(volume, connection: conn)
     }
 

@@ -229,6 +229,13 @@ extension PairfoilService {
         }
     }
 
+    /// The connections whose plugins are running: one per device, verified
+    /// and paired. During onConnected and onDisconnected it already includes,
+    /// or no longer includes, the connection being reported.
+    var pluginConnections: [DeviceConnection] {
+        connectedDevices.values.filter { activatedConnections.contains(ObjectIdentifier($0)) }
+    }
+
     /// Starts plugins for a connection once: when it is the device's active
     /// connection and verified as paired. Both conditions can become true in
     /// either order, so both paths call this.

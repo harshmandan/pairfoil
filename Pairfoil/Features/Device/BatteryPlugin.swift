@@ -24,7 +24,6 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
     @Published private(set) var deviceBatteries: [String: DeviceBatteryInfo] = [:]
 
-    private var connections: [String: DeviceConnection] = [:]
     private var lastSent: MacBatteryStatus?
 
     init() {
@@ -32,9 +31,6 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     }
 
     func onConnected(connection: DeviceConnection) {
-        if let id = connection.peerDeviceInfo?.deviceId {
-            connections[id] = connection
-        }
         // Like desktop KDE Connect: the current charge as soon as the phone connects.
         if let packet = Self.packet(MacBattery.status()) { connection.send(packet: packet) }
         // The phone reports its battery when it changes, not when it
@@ -54,7 +50,6 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
     func onDisconnected(connection: DeviceConnection) {
         if let id = connection.peerDeviceInfo?.deviceId {
-            if connections[id] === connection { connections[id] = nil }
             // Deferred a turn, so a reconnect already queued behind this
             // disconnect keeps the battery on screen.
             DispatchQueue.main.async {
@@ -91,13 +86,10 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     /// Tells every connected phone about this Mac's battery, when it changed.
     private func reportMacBattery() {
         guard let status = MacBattery.status() else { return }
-        // Everything here runs on the main thread: the battery callback is on
-        // the main run loop, and connects are delivered there too.
         guard status != lastSent, let packet = Self.packet(status) else { return }
         lastSent = status
-        let targets = Array(connections.values)
         PairfoilLog("[Battery] This Mac: \(status.charge)%\(status.isCharging ? ", plugged in" : "")")
-        for connection in targets { connection.send(packet: packet) }
+        for connection in PairfoilService.shared.pluginConnections { connection.send(packet: packet) }
     }
 
     /// Nothing on a Mac without a battery, as desktop KDE Connect does.

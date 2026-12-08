@@ -29,7 +29,6 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// Pairfoil started mustn't replace what's on this Mac.
     private var lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
     private var timer: Timer?
-    private var activeConnections: [DeviceConnection] = []
     private var settingsChange: AnyCancellable?
 
     nonisolated static let privateTypes: Set<NSPasteboard.PasteboardType> = [
@@ -63,7 +62,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// other wakeups: a copy reaches the phone well before it can be pasted.
     private func updateMonitoring() {
         observeAwayIfNeeded()
-        let wanted = !isAway && activeConnections.contains { Self.sendsCopies(to: $0) }
+        let wanted = !isAway && PairfoilService.shared.pluginConnections.contains { Self.sendsCopies(to: $0) }
         if wanted, timer == nil {
             // Catch up silently: a copy made while nobody was connected
             // isn't sent the moment a phone appears.
@@ -130,10 +129,6 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     }
 
     func onConnected(connection: DeviceConnection) {
-        guard let deviceId = connection.peerDeviceInfo?.deviceId,
-              TrustStore.shared.pairedDevice(for: deviceId) != nil else {
-            return
-        }
         // Turning sending on or off in Settings starts or stops the checks
         // without reconnecting.
         if settingsChange == nil {
@@ -141,14 +136,10 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
                 self?.updateMonitoring()
             }
         }
-
-        activeConnections.removeAll { $0.peerDeviceInfo?.deviceId == deviceId }
-        activeConnections.append(connection)
         updateMonitoring()
     }
 
     func onDisconnected(connection: DeviceConnection) {
-        activeConnections.removeAll { $0 === connection }
         updateMonitoring()
     }
 
@@ -246,7 +237,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
 
     func broadcastClipboard(content: String) {
         let packet = NetworkPacket(type: PacketType.clipboard, body: ["content": content])
-        for connection in activeConnections where Self.sendsCopies(to: connection) {
+        for connection in PairfoilService.shared.pluginConnections where Self.sendsCopies(to: connection) {
             connection.send(packet: packet)
         }
     }

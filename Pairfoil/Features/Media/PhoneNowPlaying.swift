@@ -81,7 +81,7 @@ final class PhoneNowPlaying {
             return
         }
         addCommandsOnce()
-        let art = plugin.albumArt[id]
+        let art = plugin.media[id]?.albumArt
         guard id != deviceId || track != shown || art != shownArt else { return }
         deviceId = id
         shown = track

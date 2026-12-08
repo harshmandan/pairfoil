@@ -252,16 +252,17 @@ final class PairfoilAppModel {
             update(dev, \.receivedClipboard, service.clipboardPlugin.received[id] ?? [])
             update(dev, \.appGlyphs, service.notificationPlugin.appGlyphs[id] ?? [:])
 
-            let nowPlaying = service.mediaControlPlugin.nowPlaying[id]
+            let media = service.mediaControlPlugin.media[id]
+            let nowPlaying = media?.nowPlaying
             update(dev, \.nowPlayingTitle, nowPlaying?.title)
             update(dev, \.nowPlayingArtist, nowPlaying?.artist)
             update(dev, \.nowPlayingAlbum, nowPlaying?.album)
             update(dev, \.nowPlayingIsPlaying, nowPlaying?.isPlaying ?? false)
-            update(dev, \.mediaPlayers, service.mediaControlPlugin.players[id] ?? [])
+            update(dev, \.mediaPlayers, media?.players ?? [])
             update(dev, \.currentMediaPlayer, nowPlaying?.player)
-            dev.setAlbumArt(service.mediaControlPlugin.albumArt[id])
+            dev.setAlbumArt(media?.albumArt)
 
-            let hasPlayer = !(service.mediaControlPlugin.players[id] ?? []).isEmpty
+            let hasPlayer = !(media?.players ?? []).isEmpty
             if hasPlayer, let nowPlaying {
                 update(dev, \.volume, Float(nowPlaying.volume) / 100)
             }

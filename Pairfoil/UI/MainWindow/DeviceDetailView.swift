@@ -13,7 +13,6 @@ struct DeviceDetailView: View {
     let appModel: PairfoilAppModel
     let section: DeviceSection
     let onSelectSection: (DeviceSection) -> Void
-    let onConnectByIP: () -> Void
 
     @State private var isDropTargeted = false
     /// The notifications banner was closed. It stays closed; Settings ›
@@ -28,7 +27,7 @@ struct DeviceDetailView: View {
             case .available:
                 NearbyDeviceView(device: device)
             case .offline:
-                OfflineDeviceView(device: device, appModel: appModel, onConnectByIP: onConnectByIP)
+                OfflineDeviceView(device: device, appModel: appModel)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -205,7 +204,6 @@ struct NearbyDeviceView: View {
 struct OfflineDeviceView: View {
     let device: DeviceViewModel
     let appModel: PairfoilAppModel
-    let onConnectByIP: () -> Void
 
     @State private var deviceToUnpair: DeviceViewModel?
 
@@ -226,13 +224,10 @@ struct OfflineDeviceView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
-            HStack(spacing: 12) {
-                PhoneSearchButton(appModel: appModel, title: "Look Again")
-                Button("Connect by Address…", action: onConnectByIP)
-                    .controlSize(.small)
-                    .glassButton()
-            }
-            .frame(minHeight: 28)
+            // Connect by Address is one step inside Can't Find Your Phone,
+            // with the checks that say whether it's needed.
+            PhoneSearchButton(appModel: appModel, title: "Look Again")
+                .frame(minHeight: 28)
 
             Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                 .buttonStyle(.link)

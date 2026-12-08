@@ -162,8 +162,7 @@ struct MainWindowView: View {
                 device: device,
                 appModel: appModel,
                 section: device.isConnected ? route.section : .overview,
-                onSelectSection: { appModel.show($0, of: device.id) },
-                onConnectByIP: { appModel.isShowingConnectByIP = true }
+                onSelectSection: { appModel.show($0, of: device.id) }
             )
         } else if !appModel.hasPairedPhone {
             // Also with phones nearby: the page lists them to pair, and

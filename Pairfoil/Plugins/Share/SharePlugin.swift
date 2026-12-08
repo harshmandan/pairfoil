@@ -124,6 +124,9 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             // name finishing together don't both pick "name" and lose one.
             let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: downloadsDir, for: filename)
             Quarantine.mark(destinationURL, from: deviceName)
+            // After the move: moving keeps the temporary file's dates, which
+            // are the download's.
+            ReceivedFileDates.apply(from: packet, to: destinationURL)
             let size = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
 

@@ -335,9 +335,7 @@ struct PairRequestSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     VStack(spacing: 2) {
-                        ForEach(FingerprintFormat.rows(fingerprint), id: \.self) { row in
-                            Text(row)
-                        }
+                        ForEach(FingerprintFormat.rows(fingerprint), id: \.self) { Text($0) }
                     }
                     .font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled)

@@ -87,10 +87,6 @@ struct OverviewPane: View {
         .readableCardList()
     }
 
-    /// Rows' own side inset, on top of the list's. None, so every card on
-    /// the page has the same edges as the notification cards.
-    fileprivate static let margin: CGFloat = 0
-
     // MARK: Header and actions
 
     private var header: some View {
@@ -156,11 +152,11 @@ struct OverviewPane: View {
 
 private extension View {
     /// A row of the overview's list that isn't a notification: kept to the
-    /// page's column, with no separator and nothing behind it.
+    /// page's column, with no separator and nothing behind it. No side inset
+    /// of its own, so every card has the same edges as the notification cards.
     func overviewRow(top: CGFloat = 12, bottom: CGFloat = 12) -> some View {
         frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: top, leading: OverviewPane.margin, bottom: bottom, trailing: OverviewPane.margin))
-
+            .listRowInsets(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
     }
@@ -387,27 +383,25 @@ private struct NotificationPreviewRow: View {
 /// Shown only while Accessibility access is missing; once granted there's nothing to say.
 private struct RemoteInputRow: View {
     var body: some View {
-        Group {
-            if Permissions.shared.accessibility == .off {
-                HStack(spacing: 14) {
-                    Image(systemName: "cursorarrow.motionlines")
-                        .font(.title2)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.tint)
-                        .frame(width: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Use your phone as a trackpad")
-                            .fontWeight(.semibold)
-                        Text("Pairfoil needs Accessibility access to move the pointer and type for your phone.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    Button("Allow…") { Permissions.shared.turnOnAccessibility() }
+        if Permissions.shared.accessibility == .off {
+            HStack(spacing: 14) {
+                Image(systemName: "cursorarrow.motionlines")
+                    .font(.title2)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tint)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use your phone as a trackpad")
+                        .fontWeight(.semibold)
+                    Text("Pairfoil needs Accessibility access to move the pointer and type for your phone.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-                .padding(16)
-                .contentCard()
+                Spacer(minLength: 8)
+                Button("Allow…") { Permissions.shared.turnOnAccessibility() }
             }
+            .padding(16)
+            .contentCard()
         }
     }
 }

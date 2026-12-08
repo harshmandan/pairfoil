@@ -10,14 +10,10 @@
 
 import SwiftUI
 
-enum GlassMetrics {
-    static let panelRadius: CGFloat = 20
-}
-
 extension View {
     /// A floating panel: Liquid Glass, or a thick material with a hairline edge.
     @ViewBuilder
-    func glassPanel(radius: CGFloat = GlassMetrics.panelRadius) -> some View {
+    func glassPanel(radius: CGFloat) -> some View {
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
         } else {
@@ -83,7 +79,6 @@ extension View {
 struct GlassCircleButton: View {
     let title: String
     let systemImage: String
-    var showsTitle = true
     var size: CGFloat = 44
     var isProminent = false
     let action: () -> Void
@@ -91,12 +86,10 @@ struct GlassCircleButton: View {
     var body: some View {
         VStack(spacing: 6) {
             button
-            if showsTitle {
-                Text(title)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
+            Text(title)
+                .font(.caption)
+                .lineLimit(1)
+                .fixedSize()
         }
         .help(title)
     }
@@ -269,24 +262,20 @@ struct GlassPage<Content: View>: View {
 }
 
 /// A titled card, with an optional note under it.
-struct GlassSection<Trailing: View, Content: View>: View {
+struct GlassSection<Content: View>: View {
     let title: String
     var footer: String?
-    @ViewBuilder var trailing: Trailing
     @ViewBuilder var content: Content
 
-    init(_ title: String, footer: String? = nil,
-         @ViewBuilder trailing: () -> Trailing = { EmptyView() },
-         @ViewBuilder content: () -> Content) {
+    init(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.footer = footer
-        self.trailing = trailing()
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PanelHeader(title) { trailing }
+            PanelHeader(title)
             VStack(spacing: 0) { content }
                 .contentCard()
             if let footer {

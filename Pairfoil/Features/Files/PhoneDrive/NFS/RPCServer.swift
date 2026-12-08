@@ -161,7 +161,7 @@ nonisolated final class RPCServer: @unchecked Sendable {
 
     /// Reads one RPC record (possibly several fragments) and handles it.
     private func readRecord(on connection: NWConnection, accumulated: Data) {
-        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] header, _, isComplete, error in
+        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] header, _, _, error in
             guard let self, let header, header.count == 4, error == nil else { return connection.cancel() }
             let word = header.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
             let isLast = word & 0x8000_0000 != 0
@@ -178,7 +178,6 @@ nonisolated final class RPCServer: @unchecked Sendable {
                     self.readRecord(on: connection, accumulated: record)
                 }
             }
-            _ = isComplete
         }
     }
 

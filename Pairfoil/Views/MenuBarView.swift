@@ -129,54 +129,51 @@ struct MenuBarView: View {
     // MARK: - Sections
 
     private func deviceCard(_ device: DeviceViewModel) -> some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: device.deviceType.systemImageName)
-                    .font(.system(size: 26, weight: .light))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tint)
-                    .frame(width: 30)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name)
-                        .font(.headline)
-                        .lineLimit(1)
-                    // The phone's state reads on the phone, not in a title above it.
-                    HStack(spacing: 10) {
-                        // How it's connected says that it is: green, as on the overview.
-                        if !device.isViaTailscale {
-                            Label {
-                                Text("Wi-Fi")
-                            } icon: {
-                                Image(systemName: "wifi").foregroundStyle(.green)
-                            }
-                        }
-                        if let battery = device.batteryPercent {
-                            Label("\(battery)%", systemImage: DeviceSymbols.battery(battery, charging: device.isCharging))
-                        }
-                        if let network = device.networkType, !network.isEmpty {
-                            Label(network, systemImage: "cellularbars")
-                        }
-                        if device.isViaTailscale {
-                            Label {
-                                Text("Tailscale")
-                            } icon: {
-                                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.green)
-                            }
+        HStack(spacing: 12) {
+            Image(systemName: device.deviceType.systemImageName)
+                .font(.system(size: 26, weight: .light))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(.tint)
+                .frame(width: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                // The phone's state reads on the phone, not in a title above it.
+                HStack(spacing: 10) {
+                    // How it's connected says that it is: green, as on the overview.
+                    if !device.isViaTailscale {
+                        Label {
+                            Text("Wi-Fi")
+                        } icon: {
+                            Image(systemName: "wifi").foregroundStyle(.green)
                         }
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
+                    if let battery = device.batteryPercent {
+                        Label("\(battery)%", systemImage: DeviceSymbols.battery(battery, charging: device.isCharging))
+                    }
+                    if let network = device.networkType, !network.isEmpty {
+                        Label(network, systemImage: "cellularbars")
+                    }
+                    if device.isViaTailscale {
+                        Label {
+                            Text("Tailscale")
+                        } icon: {
+                            Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.green)
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
-                if appModel.connectedDevices.count > 1 { deviceSwitcher }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 4)
+            Spacer(minLength: 0)
+            if appModel.connectedDevices.count > 1 { deviceSwitcher }
         }
-        .padding(.top, 2)
+        .padding(.horizontal, 6)
+        .padding(.top, 6)
     }
 
     // MARK: What's waiting
@@ -264,8 +261,6 @@ struct MenuBarView: View {
         }
         .padding(.horizontal, 6)
     }
-
-    /// One line of the clipboard. The row truncates it to fit.
 
     private func replyingThreadBinding(_ threadId: Int64) -> Binding<Bool> {
         Binding(get: { replyingThreadId == threadId },
@@ -625,8 +620,6 @@ private struct MenuRow: View {
     let systemImage: String
     /// A count or state shown at the trailing edge ("3", "2 unread").
     var detail: String?
-    /// A second line under the title, cut short if it's long.
-    var subtitle: String?
     /// The key pressed with Command, if the row has an equivalent.
     var shortcut: Character?
     let action: () -> Void
@@ -641,15 +634,7 @@ private struct MenuRow: View {
             HStack {
                 // One icon column, so titles line up whatever the symbol's width.
                 Label {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                        if let subtitle {
-                            Text(subtitle)
-                                .font(.caption)
-                                .foregroundStyle(isHovering ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
-                                .truncationMode(.tail)
-                        }
-                    }
+                    Text(title)
                 } icon: {
                     Image(systemName: systemImage)
                         .frame(width: 20)

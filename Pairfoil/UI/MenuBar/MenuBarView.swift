@@ -44,14 +44,8 @@ struct MenuBarView: View {
             // shows, so a transfer's progress or a new notification redraws
             // that section and not the whole popover, which is kept, and so
             // kept redrawing, while it's closed.
-            if let request = appModel.incomingPairRequest {
-                Group {
-                    PopoverPairRequest(request: request, appModel: appModel)
-                    PopoverSeparator()
-                }
-                .staggeredEntrance(0)
-            }
-
+            // A pairing request opens its own window (PairRequestWindow),
+            // never a row here.
             if let device = appModel.primaryDevice {
                 Group {
                     PopoverDeviceHeader(device: device, appModel: appModel) { open(.overview, on: device) }

@@ -2,11 +2,11 @@
 //  PairRequestWindow.swift
 //  Pairfoil
 //
-//  A phone asking to pair, in a small floating panel of its own, as macOS
-//  shows a Bluetooth pairing request: it appears whether or not Pairfoil's
-//  window is open, and without taking focus from the app in use. The
-//  notification banner may be off, and a request only in the menu bar went
-//  unseen.
+//  A phone asking to pair, in a window of its own on top of everything and
+//  focused, as macOS shows a Bluetooth pairing request. It's the one place
+//  a request shows: the notification banner may be off, and a request in
+//  the menu bar went unseen. The request has to be answered on the phone
+//  within seconds, so it takes focus.
 //
 
 import AppKit
@@ -33,9 +33,7 @@ final class PairRequestWindow {
         let hosting = NSHostingView(rootView: view)
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
-            // Non-activating: it floats above the app in use, which keeps
-            // focus until the panel is clicked.
-            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .fullSizeContentView],
             backing: .buffered, defer: false
         )
         panel.titleVisibility = .hidden
@@ -47,7 +45,8 @@ final class PairRequestWindow {
         panel.isReleasedWhenClosed = false
         panel.contentView = hosting
         panel.center()
-        panel.orderFrontRegardless()
+        NSApp.activate()
+        panel.makeKeyAndOrderFront(nil)
         self.panel = panel
         shownID = request.id
     }

@@ -257,12 +257,12 @@ import ScreenCaptureKit
             ("7-hover-footer", { model(nearby: two()) }, 460, "Open Pairfoil"),
             ("8-pairing", { model(nearby: [pairing()]) }, 440, nil),
             ("9-away", { model(away: [.mockOfflinePhone()]) }, 420, nil),
-            ("10-pair-request-first-phone", firstRequest, 560, nil),
-            ("11-pair-request-another-phone", { let m = PairfoilAppModel.mockPairRequest(); m.lookingDuration = .zero; return m }, 560, nil),
-            ("12-connected", connected, 900, nil),
-            ("13-connected-hover-header", connected, 900, "header"),
-            ("14-several", { PairfoilAppModel.mock() }, 980, nil),
-            ("15-keychain-problem", identityProblem, 380, nil),
+            // A request opens its own window; the menu shows the rest as usual.
+            ("10-pair-request-open", firstRequest, 560, nil),
+            ("11-connected", connected, 900, nil),
+            ("12-connected-hover-header", connected, 900, "header"),
+            ("13-several", { PairfoilAppModel.mock() }, 980, nil),
+            ("14-keychain-problem", identityProblem, 380, nil),
         ]
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
@@ -327,7 +327,7 @@ import ScreenCaptureKit
 
             let withPhotos = MenuBarView(appModel: .mock())
             try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
-                             dark: dark, titled: false, to: file("menubar-16-recent-photos", look))
+                             dark: dark, titled: false, to: file("menubar-15-recent-photos", look))
 
             let tabs: [(String, AnyView, CGFloat)] = [
                 ("1-general", AnyView(GeneralSettings(viewModel: .mock())), 1900),

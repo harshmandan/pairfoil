@@ -2,49 +2,11 @@
 //  PopoverPairing.swift
 //  Pairfoil
 //
-//  A pairing request, nearby phones to pair with, and what the popover
-//  shows when no phone is connected, all as menu rows.
+//  Nearby phones to pair with, and what the popover shows when no phone
+//  is connected, as menu rows.
 //
 
 import SwiftUI
-
-/// A phone asking to pair: who, the code to compare, then Pair and Decline
-/// as plain rows.
-struct PopoverPairRequest: View {
-    let request: PairRequestViewModel
-    let appModel: PairfoilAppModel
-
-    var body: some View {
-        PopoverSectionLabel(title: String(localized: "Pairing Request"))
-        // Not a control: the rows under it answer the request.
-        HStack(spacing: 9) {
-            RoundIcon(systemImage: request.deviceType.systemImageName, isOn: true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("\(request.deviceName) wants to pair")
-                    .font(PopoverMetrics.titleFont)
-                    .lineLimit(1)
-                // The same key KDE Connect shows on the phone; comparing the
-                // two is what makes pairing safe on a shared network.
-                if let key = request.verificationKey {
-                    Text("Code \(Text(key).monospaced()) – check \(request.deviceName) shows it too")
-                        .font(PopoverMetrics.detailFont)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, PopoverMetrics.textInset)
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-        MenuRow(title: String(localized: "Pair with \(request.deviceName)"), focusID: "pair-accept") {
-            appModel.acceptIncomingPairRequest(request)
-        }
-        MenuRow(title: String(localized: "Decline"), focusID: "pair-decline") {
-            appModel.rejectIncomingPairRequest()
-        }
-    }
-}
 
 /// No phone connected: the header says whether none is paired or the
 /// paired ones are away. The nearby list under it is the way to find one.

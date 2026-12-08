@@ -27,6 +27,12 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
     /// sends a tap, which mustn't click.
     private var lastScrollAt = Date.distantPast
     private let scroller = MomentumScroller()
+    /// Remote input is handled here, in arrival order, rather than on the
+    /// main thread: pointer moves come 60 to 120 times a second and lagged
+    /// behind SwiftUI layout and SMS syncs while they waited for main.
+    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.input", qos: .userInteractive)
+    /// The last Accessibility answer and when it was asked.
+    private var trust: (isTrusted: Bool, checkedAt: Date)?
 
     /// Upstream SpecialKeysMap table verbatim (macosremoteinput.mm:16-50)
     private static let specialKeysMap: [CGKeyCode] = [
@@ -67,13 +73,37 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     private init() {}
 
+    /// Handles a kdeconnect.mousepad.request packet on the input queue,
+    /// straight from the connection's queue.
+    func enqueue(_ packet: NetworkPacket) {
+        queue.async { self.handlePacket(packet) }
+    }
+
+    /// AXIsProcessTrusted is a round trip to the system; asking it for every
+    /// pointer move was wasteful. The answer is kept for a couple of seconds,
+    /// so granting or revoking access still takes effect almost at once.
+    private static let trustLifetime: TimeInterval = 2
+
+    func isTrusted() -> Bool {
+        let now = Date()
+        if let trust = lock.withLock({ trust }), now.timeIntervalSince(trust.checkedAt) < Self.trustLifetime {
+            return trust.isTrusted
+        }
+        let isTrusted = AXIsProcessTrusted()
+        let previous = lock.withLock { () -> Bool? in
+            defer { trust = (isTrusted, now) }
+            return trust?.isTrusted
+        }
+        if !isTrusted, previous != false {
+            PairfoilLog("[InputSynthesizer] Dropping remote input: Accessibility permission not granted")
+        }
+        return isTrusted
+    }
+
     /// Handles a kdeconnect.mousepad.request packet and synthesizes events.
     @discardableResult
     func handlePacket(_ packet: NetworkPacket) -> Bool {
-        guard AXIsProcessTrusted() else {
-            PairfoilLog("[InputSynthesizer] Dropped event: Accessibility permission not granted")
-            return false
-        }
+        guard isTrusted() else { return false }
 
         let dx = packet.double(for: "dx")
         let dy = packet.double(for: "dy")
@@ -146,26 +176,41 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     /// Types text or a special key, holding the packet's modifiers around it.
     private func typeKeys(_ key: String, specialKey: Int?, packet: NetworkPacket) {
-        let modifiers = [("ctrl", kVK_Control), ("alt", kVK_Option), ("shift", kVK_Shift), ("super", kVK_Command)]
-            .filter { packet.bool(for: $0.0) }
-            .map { CGKeyCode($0.1) }
-        for code in modifiers { postKeyEvent(keyCode: code, isDown: true) }
+        var modifiers: KeyStrokes.Modifiers = []
+        if packet.bool(for: "ctrl") { modifiers.insert(.control) }
+        if packet.bool(for: "alt") { modifiers.insert(.option) }
+        if packet.bool(for: "shift") { modifiers.insert(.shift) }
+        if packet.bool(for: "super") { modifiers.insert(.command) }
+        let strokes = KeyStrokes.strokes(key: key, specialKey: specialKey.map { Self.specialKeysMap[$0] },
+                                         modifiers: modifiers, layout: KeyboardLayoutMap.shared.current)
 
-        if let specialKey {
-            let code = Self.specialKeysMap[specialKey]
-            postKeyEvent(keyCode: code, isDown: true)
-            postKeyEvent(keyCode: code, isDown: false)
-        } else {
-            for char in key.utf16 {
-                var unichar = char
-                if let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true) {
-                    event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unichar)
-                    event.post(tap: .cgSessionEventTap)
+        // Everything goes to one tap, so a modifier can't land after the key
+        // it modifies; each key also carries the flags itself, for apps that
+        // read only those.
+        var held: CGEventFlags = []
+        for (code, flag) in modifiers.keys {
+            held.insert(flag)
+            postKeyEvent(keyCode: code, isDown: true, flags: held)
+        }
+        for stroke in strokes {
+            for isDown in [true, false] {
+                switch stroke {
+                case .key(let code, let flags):
+                    postKeyEvent(keyCode: code, isDown: isDown, flags: flags)
+                case .text(let units, let flags):
+                    guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: isDown) else { continue }
+                    event.flags = flags
+                    units.withUnsafeBufferPointer {
+                        event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress)
+                    }
+                    event.post(tap: .cghidEventTap)
                 }
             }
         }
-
-        for code in modifiers.reversed() { postKeyEvent(keyCode: code, isDown: false) }
+        for (code, flag) in modifiers.keys.reversed() {
+            held.remove(flag)
+            postKeyEvent(keyCode: code, isDown: false, flags: held)
+        }
     }
 
     // MARK: - Event Helpers
@@ -223,8 +268,9 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
         }
     }
 
-    private func postKeyEvent(keyCode: CGKeyCode, isDown: Bool) {
+    private func postKeyEvent(keyCode: CGKeyCode, isDown: Bool, flags: CGEventFlags) {
         if let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: isDown) {
+            event.flags = flags
             event.post(tap: .cghidEventTap)
         }
     }
@@ -242,7 +288,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
     /// without Accessibility access.
     @discardableResult
     func pressMediaKey(_ key: MediaKey) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+        guard isTrusted() else { return false }
         for down in [true, false] {
             let event = NSEvent.otherEvent(
                 with: .systemDefined, location: .zero,

@@ -165,6 +165,14 @@ extension PairfoilService {
     }
 
     nonisolated func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket) {
+        // Remote input skips the main actor: pointer moves arrive up to 120
+        // times a second and lagged behind UI work there. DeviceConnection
+        // has already checked the phone is paired, and mousepad requests
+        // carry no payload.
+        if packet.type == PacketType.mousepadRequest {
+            InputSynthesizer.shared.enqueue(packet)
+            return
+        }
         Task { @MainActor in
             let handlers = self.plugins.filter { $0.supportedPacketTypes.contains(packet.type) }
             for plugin in handlers {

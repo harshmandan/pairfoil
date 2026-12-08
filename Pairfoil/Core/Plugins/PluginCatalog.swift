@@ -101,7 +101,7 @@ nonisolated enum PluginCatalog {
                    incoming: [PacketType.shareRequest, PacketType.shareRequestUpdate],
                    outgoing: [PacketType.shareRequest]),
         PluginInfo(id: .sftp, name: "Phone Files",
-                   summary: "Open the phone's storage in Finder.",
+                   summary: "Read the phone's storage, for its drive in Finder and its photos.",
                    incoming: [PacketType.sftp], outgoing: [PacketType.sftpRequest]),
         PluginInfo(id: .mprisremote, name: "Phone Media",
                    summary: "Show and control what plays on the phone.",

@@ -24,6 +24,14 @@ import Testing
         #expect(PhoneFilesController.wantedMounts(isEnabled: true, connected: all, paired: ["a"], ejected: [], filesOff: []) == ["a"])
     }
 
+    @Test func showInFinderOffTakesAwayOnlyThatPhonesDrive() {
+        let all: Set<String> = ["a", "b"]
+        // Phone Files stays on for "b", so its photos still load; it just
+        // gets no drive.
+        #expect(PhoneFilesController.wantedMounts(isEnabled: true, connected: all, paired: all, ejected: [], filesOff: [],
+                                                  notInFinder: ["b"]) == ["a"])
+    }
+
     private func phone(_ change: (inout PairedDevice) -> Void = { _ in }) -> PairedDevice {
         var device = PairedDevice(deviceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", deviceName: "Pixel 9 Pro",
                                   deviceType: .phone, certificateFingerprint: "")

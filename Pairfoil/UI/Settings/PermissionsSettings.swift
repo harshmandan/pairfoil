@@ -61,7 +61,7 @@ private struct PhoneFileAccessRow: View {
     /// What the phone last answered decides; a drive can be mounted while
     /// the phone refuses every listing.
     private func status(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> Permissions.Status {
-        if state == .turnedOff || state == .phoneFilesOff { return .unknown }
+        if state == .turnedOff || state == .phoneFilesOff || state == .hiddenFromFinder { return .unknown }
         switch answer {
         case .shared: return .allowed
         case .refused, .noAnswer: return .off
@@ -72,7 +72,7 @@ private struct PhoneFileAccessRow: View {
     }
 
     private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> LocalizedStringKey {
-        if state != .turnedOff, state != .phoneFilesOff {
+        if state != .turnedOff, state != .phoneFilesOff, state != .hiddenFromFinder {
             switch answer {
             case .refused(let message) where Self.isPermissionError(message):
                 return Self.allFilesAccessHelp(deviceName)
@@ -92,6 +92,8 @@ private struct PhoneFileAccessRow: View {
             return "Checked when Show phones in Finder is on and \(deviceName) is connected."
         case .phoneFilesOff:
             return "Phone Files is off for \(deviceName) in Settings › Devices, so its storage isn't used."
+        case .hiddenFromFinder:
+            return "Show in Finder is off for \(deviceName) in Settings › Devices."
         case .notConnected, .ejected:
             return "Shows \(deviceName) in Finder as a drive. Checked when the phone connects."
         case .mounting:

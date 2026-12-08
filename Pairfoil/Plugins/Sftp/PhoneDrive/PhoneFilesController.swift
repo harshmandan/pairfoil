@@ -60,6 +60,9 @@ final class PhoneFilesController {
         case turnedOff
         /// The phone's own Phone Files switch is off: no drive, by SFTP or ADB.
         case phoneFilesOff
+        /// Phone Files is on, for photos say, but the phone's Show in Finder
+        /// switch is off.
+        case hiddenFromFinder
         case notConnected, mounting, mounted, ejected, failed(String)
     }
 
@@ -74,6 +77,7 @@ final class PhoneFilesController {
     func driveState(for deviceId: String) -> DriveState {
         if !isEnabled { return .turnedOff }
         if !isAllowed(deviceId) { return .phoneFilesOff }
+        if !showsInFinder(deviceId) { return .hiddenFromFinder }
         if mountedDevices.contains(deviceId) { return .mounted }
         if mountingDevices.contains(deviceId) { return .mounting }
         if !connected.contains(deviceId) { return .notConnected }
@@ -185,6 +189,25 @@ final class PhoneFilesController {
 
     // MARK: - Settings per phone
 
+    /// Moves when a phone's Show in Finder switch changes, so views reading
+    /// it redraw; the switch itself is in the defaults.
+    private(set) var finderRevision = 0
+
+    /// Whether the phone gets a drive. On unless turned off, and apart from
+    /// Phone Files' other uses: photos still load with it off. Kept under
+    /// a key ending in the device ID, so unpairing clears it.
+    func showsInFinder(_ deviceId: String) -> Bool {
+        _ = finderRevision
+        return UserDefaults.standard.object(forKey: "pairfoil_files_finder_\(deviceId)") as? Bool ?? true
+    }
+
+    func setShowsInFinder(_ shows: Bool, for deviceId: String) {
+        UserDefaults.standard.set(shows, forKey: "pairfoil_files_finder_\(deviceId)")
+        finderRevision += 1
+        if shows { ejectedDevices.remove(deviceId) }
+        Task { await syncMounts() }
+    }
+
     func method(for deviceId: String) -> PhoneFilesMethod {
         UserDefaults.standard.string(forKey: "pairfoil_files_method_\(deviceId)").flatMap(PhoneFilesMethod.init) ?? .sftp
     }
@@ -289,7 +312,8 @@ final class PhoneFilesController {
             mounts[deviceId] != nil && Date.now.timeIntervalSince(date) < Self.reconnectGrace ? deviceId : nil
         })
         let wanted = Self.wantedMounts(isEnabled: isEnabled, connected: connected.union(lingering), paired: Set(paired.keys),
-                                       ejected: ejectedDevices, filesOff: filesOff)
+                                       ejected: ejectedDevices, filesOff: filesOff,
+                                       notInFinder: Set(paired.keys.filter { !showsInFinder($0) }))
         if !lingering.isEmpty {
             Task {
                 try? await Task.sleep(for: .seconds(Self.reconnectGrace))
@@ -305,12 +329,13 @@ final class PhoneFilesController {
     }
 
     /// The phones that should have a drive: connected (or just gone) and
-    /// paired, with Show phones in Finder on, their Phone Files switch on,
-    /// and not ejected.
+    /// paired, with Show phones in Finder on, their Phone Files and Show
+    /// in Finder switches on, and not ejected.
     nonisolated static func wantedMounts(isEnabled: Bool, connected: Set<String>, paired: Set<String>,
-                                         ejected: Set<String>, filesOff: Set<String>) -> Set<String> {
+                                         ejected: Set<String>, filesOff: Set<String>,
+                                         notInFinder: Set<String> = []) -> Set<String> {
         guard isEnabled else { return [] }
-        return connected.intersection(paired).subtracting(ejected).subtracting(filesOff)
+        return connected.intersection(paired).subtracting(ejected).subtracting(filesOff).subtracting(notInFinder)
     }
 
     private func router(for deviceId: String) -> PhoneFilesRouter {

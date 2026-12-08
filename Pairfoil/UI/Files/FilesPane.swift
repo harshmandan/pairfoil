@@ -144,6 +144,9 @@ private struct PhoneDriveSection: View {
                             .glassButton()
                     case .phoneFilesOff:
                         EmptyView()
+                    case .hiddenFromFinder:
+                        Button("Show in Finder") { files.setShowsInFinder(true, for: device.id) }
+                            .glassButton()
                     case .mounting:
                         // The title beside it says "Mounting…".
                         ProgressView().controlSize(.small)
@@ -165,6 +168,7 @@ private struct PhoneDriveSection: View {
         case .failed: String(localized: "Couldn't mount")
         case .turnedOff: String(localized: "Turned off")
         case .phoneFilesOff: String(localized: "Phone Files is off")
+        case .hiddenFromFinder: String(localized: "Not in Finder")
         case .notConnected: String(localized: "Not connected")
         }
     }
@@ -177,6 +181,7 @@ private struct PhoneDriveSection: View {
         case .failed(let reason): reason
         case .turnedOff: String(localized: "Show phones in Finder is off. You can turn it on in Settings › Files.")
         case .phoneFilesOff: String(localized: "\(device.name) has no drive while Phone Files is off for it in Settings › Devices.")
+        case .hiddenFromFinder: String(localized: "Show in Finder is off for \(device.name) in Settings › Devices.")
         case .notConnected: String(localized: "The drive appears when \(device.name) connects.")
         }
     }

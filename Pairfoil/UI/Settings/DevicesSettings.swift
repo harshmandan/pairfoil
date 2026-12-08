@@ -122,7 +122,11 @@ struct DeviceSettingsPage: View {
                 Label("Devices", systemImage: "chevron.left").hidden()
             }
             .padding(.horizontal, 20)
-            .padding(.top, 12)
+            .padding(.vertical, 8)
+            // A bar of its own, as a toolbar is: the form scrolled under the
+            // bare header and showed through it, cut in half.
+            .background(.bar)
+            .overlay(alignment: .bottom) { Divider() }
 
             Form {
                 Section {
@@ -387,7 +391,15 @@ private struct PhoneFilesOptions: View {
 
     var body: some View {
         if files.isEnabled {
-            PhoneDriveOptions(deviceId: device.deviceId, name: device.deviceName)
+            // Its own switch: a phone can share photos without a drive.
+            Toggle(isOn: Binding(get: { files.showsInFinder(device.deviceId) },
+                                 set: { files.setShowsInFinder($0, for: device.deviceId) })) {
+                Text("Show in Finder")
+                Text("Mounts \(device.deviceName) as a drive while it's connected.")
+            }
+            if files.showsInFinder(device.deviceId) {
+                PhoneDriveOptions(deviceId: device.deviceId, name: device.deviceName)
+            }
         } else {
             ElsewhereRow("Show phones in Finder is off for all your phones.", button: "Files…") { navigation?.show(.files) }
         }

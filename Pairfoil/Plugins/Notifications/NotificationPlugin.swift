@@ -28,6 +28,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private let glyphsDirectory: URL
 
     private var activeConnections: [String: DeviceConnection] = [:]
+    /// Given each notification from an RCS-capable messaging app, as it
+    /// arrives or changes, for Messages' RCS chats (SMSPlugin decides).
+    var onMessagingNotification: ((PhoneNotification) -> Void)?
+    /// Given the device and ID of a notification the phone took down.
+    var onNotificationRemoved: ((String, String) -> Void)?
     /// Devices whose notifications are being mirrored right now.
     private var syncingDevices: Set<String> = []
     private var settingsObserver: AnyCancellable?
@@ -399,6 +404,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if isCancel {
             let listed = notifications[deviceId]?.first { $0.id == notifId }
             removeLocally(id: notifId, deviceId: deviceId)
+            onNotificationRemoved?(deviceId, notifId)
             // A copy hidden behind it is still on the phone: listed now, quietly.
             if let standIn = deduper.removed(id: notifId, deviceId: deviceId, listedItem: listed) {
                 var list = notifications[deviceId] ?? []
@@ -412,6 +418,10 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         let item = Self.notification(from: packet, id: notifId, deviceId: deviceId,
                                      image: images.image(deviceId: deviceId, hash: packet.string(for: "payloadHash")))
         rememberGlyph(of: item)
+        // Before the deduper, which may hide it: the chat still wants it.
+        if let package = item.packageName, RCSNotifications.packages.contains(package) {
+            onMessagingNotification?(item)
+        }
         var list = notifications[deviceId] ?? []
         let previous = list.first { $0.id == notifId }
         let isUpdate = previous != nil
@@ -475,7 +485,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// when already stored.
     nonisolated static func notification(from packet: NetworkPacket, id notifId: String, deviceId: String, image: Data?) -> PhoneNotification {
         let appName = packet.string(for: "appName") ?? "Notification"
-        var title = packet.string(for: "title") ?? ""
+        let rawTitle = packet.string(for: "title") ?? ""
+        var title = rawTitle
         var text = packet.string(for: "text") ?? (packet.string(for: "ticker") ?? "")
         // A chat sends its recent messages with their senders, as the
         // desktop app shows them: the chat's name as the title, then each
@@ -512,6 +523,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         )
         item.conversation = conversation
         item.groupName = groupName
+        item.rawTitle = rawTitle
         item.isRedacted = isRedacted
         return item
     }
@@ -769,7 +781,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                     title: route.title, text: route.text,
                     threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
                     contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
-                )
+                ) ?? rcsThreadId(notificationId: userInfo["notifId"] as? String, deviceId: deviceId)
             }
             PairfoilAppModel.shared.openMessages(deviceId: deviceId, threadId: threadId)
             return
@@ -793,6 +805,16 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             dismiss(id: notifId, deviceId: deviceId, over: connection)
             PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
         }
+    }
+
+    /// The Messages thread of an RCS chat this notification is from, while
+    /// the phone still shows it: a group's name matches no SMS thread.
+    private func rcsThreadId(notificationId: String?, deviceId: String) -> Int64? {
+        guard let notificationId,
+              let item = notifications[deviceId]?.first(where: { $0.id == notificationId }),
+              let key = RCSNotifications.chatUpdate(from: item)?.key else { return nil }
+        return PairfoilAppModel.shared.connectedDevices.first { $0.id == deviceId }?
+            .smsThreads.first { $0.rcsChatKey == key }?.threadId
     }
 
     /// Who a text-message notification is from and what it says, or nil

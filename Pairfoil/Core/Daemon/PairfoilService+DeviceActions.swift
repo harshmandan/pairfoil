@@ -38,6 +38,11 @@ protocol DeviceActions: AnyObject {
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String)
     func loadEarlierMessages(_ threadId: Int64, on deviceId: String)
     func markThreadRead(_ threadId: Int64, on deviceId: String)
+    /// Marks an RCS chat rebuilt from notifications read on this Mac.
+    func markRCSChatRead(_ chatKey: String, on deviceId: String)
+    /// Replies in an RCS chat through its notification on the phone, and
+    /// shows the reply in the chat. False when it couldn't be sent.
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool
     func setPhoneVolume(_ volume: Int, deviceId: String)
     func mediaAction(_ action: String, deviceId: String)
     func setMediaLoopStatus(_ status: String, deviceId: String)
@@ -59,6 +64,8 @@ protocol DeviceActions: AnyObject {
 /// Nothing, for the stand-ins previews and tests use; PairfoilService does
 /// these for real.
 extension DeviceActions {
+    func markRCSChatRead(_ chatKey: String, on deviceId: String) {}
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool { false }
     func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {}
     func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {}
 }
@@ -157,6 +164,23 @@ extension PairfoilService: DeviceActions {
 
     func markThreadRead(_ threadId: Int64, on deviceId: String) {
         smsPlugin.markThreadRead(threadId: threadId, deviceId: deviceId)
+    }
+
+    func markRCSChatRead(_ chatKey: String, on deviceId: String) {
+        smsPlugin.rcsChats.markRead(chatKey, deviceId: deviceId)
+    }
+
+    /// Only through the notification's own reply: that's what the app
+    /// sends as RCS. With the phone gone or the notification taken down,
+    /// nothing is sent, and certainly not an SMS in its place.
+    func replyInRCSChat(_ text: String, chatKey: String, through notification: PhoneNotification) -> Bool {
+        guard connection(for: notification.deviceId, plugin: .notifications) != nil,
+              notificationPlugin.notifications[notification.deviceId]?.contains(where: {
+                  $0.id == notification.id && $0.replyId == notification.replyId
+              }) == true else { return false }
+        notificationPlugin.reply(to: notification, text: text)
+        smsPlugin.rcsChats.noteSent(text, chatKey: chatKey, deviceId: notification.deviceId)
+        return true
     }
 
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {

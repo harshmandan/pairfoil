@@ -13,12 +13,20 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
     let threadId: Int64
     var addresses: [String] = []
     var messages: [SMSMessage] = []
+    /// The RCS chat whose messages were added here, if any (see RCSThreads).
+    var rcsChatKey: String? = nil
+    /// An RCS-only thread's name: the group's, or the person's as the
+    /// phone showed it. Its addresses are names, not numbers.
+    var rcsTitle: String? = nil
+    /// An RCS group, which is one even before a second person has written.
+    var isRCSGroup = false
 
     var lastMessage: SMSMessage? {
         messages.last
     }
 
     var title: String {
+        if let rcsTitle { return rcsTitle }
         if !addresses.isEmpty {
             return addresses.joined(separator: ", ")
         }
@@ -28,7 +36,7 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
     /// More than one other person takes part. The phone can list one
     /// address twice, which isn't a group.
     var isGroup: Bool {
-        Set(addresses).count > 1
+        isRCSGroup || Set(addresses).count > 1
     }
 
     /// Whether this is the conversation with exactly these people, however
@@ -60,6 +68,13 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
         // Sender names such as "Mom" aren't numbers, so compare them as written too.
         return sender != previousSender && !ContactBook.isSameNumber(sender, previousSender)
     }
+
+    /// Only the RCS chat: there's no SMS thread on the phone behind it.
+    var isRCSOnly: Bool { rcsTitle != nil }
+
+    /// Whether the list marks it RCS: an RCS-only thread, or one whose
+    /// latest message came from an RCS chat.
+    var showsRCS: Bool { isRCSOnly || lastMessage?.isRCS == true }
 
     var snippet: String {
         lastMessage?.body ?? ""

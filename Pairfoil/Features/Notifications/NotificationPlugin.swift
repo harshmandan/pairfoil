@@ -196,11 +196,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     func reply(to notification: PhoneNotification, text: String) {
         guard let replyId = notification.replyId,
               let connection = activeConnections[notification.deviceId] else { return }
+        sendReply(replyId: replyId, text: text, deviceId: notification.deviceId, over: connection)
+    }
+
+    private func sendReply(replyId: String, text: String, deviceId: String, over connection: DeviceConnection) {
         connection.send(packet: NetworkPacket(
             type: PacketType.notificationReply,
             body: ["requestReplyId": replyId, "message": text]
         ))
-        PairfoilLog("[NotificationPlugin] Sent notification reply to \(notification.deviceId)")
+        PairfoilLog("[NotificationPlugin] Sent notification reply to \(deviceId)")
     }
 
     // MARK: - App glyphs
@@ -254,13 +258,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// Asks the phone to dismiss a notification; the phone confirms with a cancel packet.
     func dismiss(_ notification: PhoneNotification) {
-        if let connection = activeConnections[notification.deviceId] {
-            connection.send(packet: NetworkPacket(
-                type: PacketType.notificationRequest,
-                body: ["cancel": notification.id]
-            ))
-        }
-        removeLocally(id: notification.id, deviceId: notification.deviceId)
+        dismiss(id: notification.id, deviceId: notification.deviceId, over: activeConnections[notification.deviceId])
+    }
+
+    private func dismiss(id: String, deviceId: String, over connection: DeviceConnection?) {
+        connection?.send(packet: NetworkPacket(
+            type: PacketType.notificationRequest,
+            body: ["cancel": id]
+        ))
+        removeLocally(id: id, deviceId: deviceId)
     }
 
     /// Puts a verification code on the clipboard.
@@ -501,18 +507,19 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             // Keep the source until scheduling has finished: the system moves
             // the file when adding the request, not when creating the attachment.
             defer { prepared?.removeSource() }
-            guard let self, self.imageTracker.currentToken(for: key) == token,
-                  self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true,
-                  TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true,
-                  !NativeNotificationFilter.shouldSuppress(item) else { return }
+            guard let self else { return }
+            @MainActor func isStillWanted() -> Bool {
+                self.imageTracker.currentToken(for: key) == token
+                    && self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true
+                    && TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true
+                    && !NativeNotificationFilter.shouldSuppress(item)
+            }
+            guard isStillWanted() else { return }
             do {
                 try await UNUserNotificationCenter.current().add(request)
             } catch {
                 PairfoilLog("[NotificationPlugin] Failed to display notification: \(error)")
-                guard prepared != nil, self.imageTracker.currentToken(for: key) == token,
-                      self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true,
-                      TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true,
-                      !NativeNotificationFilter.shouldSuppress(item) else { return }
+                guard prepared != nil, isStillWanted() else { return }
                 // A rejected attachment must not suppress the text notification.
                 content.attachments = []
                 let fallback = UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil)
@@ -637,26 +644,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
         if let textResponse = response as? UNTextInputNotificationResponse,
            let replyId = userInfo["replyId"] as? String, !replyId.isEmpty {
-            let replyText = textResponse.userText
-            let replyPacket = NetworkPacket(
-                type: PacketType.notificationReply,
-                body: [
-                    "requestReplyId": replyId,
-                    "message": replyText
-                ]
-            )
-            connection.send(packet: replyPacket)
-            PairfoilLog("[NotificationPlugin] Sent a notification reply to \(deviceId)")
-        } else if response.actionIdentifier == Self.dismissAction {
-            if let notifId = userInfo["notifId"] as? String {
-                let dismissPacket = NetworkPacket(
-                    type: PacketType.notificationRequest,
-                    body: ["cancel": notifId]
-                )
-                connection.send(packet: dismissPacket)
-                removeLocally(id: notifId, deviceId: deviceId)
-                PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
-            }
+            sendReply(replyId: replyId, text: textResponse.userText, deviceId: deviceId, over: connection)
+        } else if response.actionIdentifier == Self.dismissAction,
+                  let notifId = userInfo["notifId"] as? String {
+            dismiss(id: notifId, deviceId: deviceId, over: connection)
+            PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
         }
 
         completionHandler()

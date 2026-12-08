@@ -19,37 +19,16 @@ struct ConversationView: View {
     @State private var composerHeight: CGFloat = 56
 
     var body: some View {
-        // The header and the message field float over the conversation with
-        // nothing behind them.
+        // The header and the message field float over the conversation; the
+        // header has the soft edge blur behind it, the field nothing.
         MessageList(thread: thread, device: device, topRoom: 86, bottomRoom: composerHeight)
             .overlay(alignment: .top) {
-                HoverBlurBar(edge: .top) {
+                EdgeBlurBar(edge: .top) {
                     ConversationHeader(thread: thread, device: device)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 60)
                         .padding(.top, 8)
                         .padding(.bottom, 14)
-                        // New Message at the conversation's top-leading
-                        // corner, where Messages has it.
-                        .overlay(alignment: .topLeading) {
-                            // Drawn to the toolbar's own measure, a 36 pt glass
-                            // circle with its centre 26 pt down, so it reads as
-                            // one of the toolbar's buttons. A glass button style
-                            // adds padding of its own and comes out larger.
-                            Button { device.composeRequests += 1 } label: {
-                                Image(systemName: "square.and.pencil")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .frame(width: 36, height: 36)
-                                    .glassCircle()
-                                    .contentShape(.circle)
-                            }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut("n", modifiers: .command)
-                            .help("New Message")
-                            .accessibilityLabel("New Message")
-                            .padding(.leading, 12)
-                            .padding(.top, 8)
-                        }
                 }
             }
             .overlay(alignment: .bottom) {

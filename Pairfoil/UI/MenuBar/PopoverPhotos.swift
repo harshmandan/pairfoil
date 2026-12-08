@@ -20,7 +20,12 @@ struct PopoverRecentPhotos: View {
     /// The photo shown large in place of the strip, if any.
     @State private var previewing: PhonePhoto?
 
-    static let thumbnailSize: CGFloat = 70
+    /// Four to a row, filling the menu's width: a menu doesn't scroll
+    /// sideways, so the strip shows what fits and Show All the rest.
+    static let photosShown = 4
+    static let thumbnailSpacing: CGFloat = 6
+    static let thumbnailSize: CGFloat =
+        (Metrics.popoverWidth - 2 * PopoverMetrics.textInset - CGFloat(photosShown - 1) * thumbnailSpacing) / CGFloat(photosShown)
 
     var body: some View {
         if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
@@ -90,15 +95,14 @@ struct PopoverRecentPhotos: View {
     }
 
     private func strip(_ feed: RecentPhotos.Feed) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 6) {
-                ForEach(feed.photos) { photo in
-                    PhotoThumb(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
-                        previewing = photo
-                    }
+        HStack(spacing: Self.thumbnailSpacing) {
+            ForEach(feed.photos.prefix(Self.photosShown)) { photo in
+                PhotoThumb(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
+                    previewing = photo
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: Self.thumbnailSize)
     }
 }

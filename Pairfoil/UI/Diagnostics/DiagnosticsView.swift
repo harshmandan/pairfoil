@@ -148,6 +148,9 @@ private struct HintRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
                 .foregroundStyle(color)
+                // One width for every symbol, so the text lines up: the
+                // triangle is wider than the circles.
+                .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(hint.title).bold()

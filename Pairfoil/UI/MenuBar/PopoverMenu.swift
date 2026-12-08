@@ -44,18 +44,24 @@ struct RoundIcon: View {
     let systemImage: String
     var isOn = false
     var size: CGFloat = PopoverMetrics.iconSize
+    /// On a highlighted row: white on the blue, as the row's text is. A
+    /// grey circle there turned muddy.
+    var isHighlighted = false
+
+    private var fill: AnyShapeStyle {
+        if isHighlighted { return AnyShapeStyle(.white.opacity(isOn ? 0.3 : 0.2)) }
+        // 10% all but vanished on the dark menu material.
+        return isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.16))
+    }
 
     var body: some View {
         Image(systemName: systemImage)
             // Control Center's glyphs fill a little over half the circle.
             .font(.system(size: size * 0.56, weight: .medium))
             .symbolRenderingMode(.monochrome)
-            .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .foregroundStyle(isOn || isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .frame(width: size, height: size)
-            .background {
-                // 10% all but vanished on the dark menu material.
-                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.16)))
-            }
+            .background { Circle().fill(fill) }
             .accessibilityHidden(true)
     }
 }
@@ -240,7 +246,7 @@ struct MenuRow<Trailing: View>: View {
         case .none:
             EmptyView()
         case .round(let symbol, let isOn):
-            RoundIcon(systemImage: symbol, isOn: isOn)
+            RoundIcon(systemImage: symbol, isOn: isOn, isHighlighted: isHighlighted)
                 .opacity(isEnabled ? 1 : 0.5)
         case .picture(let image, let placeholder):
             Group {

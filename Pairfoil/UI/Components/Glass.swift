@@ -168,14 +168,13 @@ struct GroupCardBackground: View {
     }
 }
 
-/// A bar floating over a scroll view. It has no background at rest: what
-/// scrolls behind shows through untouched. While the pointer is over it, it
-/// takes the bar material with a hairline at its inner edge, as Messages'
-/// header does: a clean band, not a fade.
-struct HoverBlurBar<Content: View>: View {
+/// A bar floating over a scroll view, with the soft edge Liquid Glass
+/// draws where content scrolls under: the bar material, fading out away
+/// from the window's edge. No hairline, and always there, so what scrolls
+/// under it never meets its text.
+struct EdgeBlurBar<Content: View>: View {
     let edge: VerticalEdge
     @ViewBuilder var content: Content
-    @State private var isHovering = false
 
     var body: some View {
         content
@@ -183,12 +182,16 @@ struct HoverBlurBar<Content: View>: View {
             .background {
                 Rectangle()
                     .fill(.bar)
-                    .overlay(alignment: edge == .top ? .bottom : .top) { Divider() }
-                    .opacity(isHovering ? 1 : 0)
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: 0),
+                                               .init(color: .black, location: 0.6),
+                                               .init(color: .clear, location: 1)],
+                                       startPoint: edge == .top ? .top : .bottom,
+                                       endPoint: edge == .top ? .bottom : .top)
+                    }
+                    .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
-            .onHover { isHovering = $0 }
-            .animation(.easeOut(duration: 0.18), value: isHovering)
     }
 }
 

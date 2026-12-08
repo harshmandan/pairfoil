@@ -274,9 +274,24 @@ private struct ThreadListColumn: View {
         // line over any top inset, and the pill should have only rows
         // behind it, as in Messages.
         .overlay(alignment: .top) {
-            SearchPill(text: Bindable(state).searchText)
-                .padding(.horizontal, 10)
-                .padding(.top, searchTop)
+            // New Message beside the search field, at the top of the list,
+            // where Messages has it.
+            HStack(spacing: 8) {
+                SearchPill(text: Bindable(state).searchText)
+                Button { device.composeRequests += 1 } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 15, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .glassCircle()
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("n", modifiers: .command)
+                .help("New Message")
+                .accessibilityLabel("New Message")
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, searchTop)
         }
         .task(id: state.searchText) {
             let query = ThreadSummary.fold(state.searchText)

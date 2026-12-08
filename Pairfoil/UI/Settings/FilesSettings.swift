@@ -18,15 +18,24 @@ struct FilesSettings: View {
             ReceivedFilesSection()
 
             Section {
-                Toggle("Mount phones as drives", isOn: $files.isEnabled)
+                Toggle("Show phones in Finder", isOn: $files.isEnabled)
             } footer: {
-                Text("While a paired phone is connected, it appears in Finder as a drive named after it. Files are read from the phone as you open them, so videos play right away.")
+                Text("While a paired phone is connected, it appears in Finder as a drive named after it. Files are read from the phone as you open them, so videos play right away. Only phones with Phone Files on in Settings › Devices get a drive.")
                     .foregroundStyle(.secondary)
             }
 
             if files.isEnabled {
                 ForEach(viewModel.pairedDevices) { device in
-                    PhoneFilesSection(deviceId: device.deviceId, name: device.deviceName, type: device.deviceType)
+                    if device.isPluginEnabled(.sftp) {
+                        PhoneFilesSection(deviceId: device.deviceId, name: device.deviceName, type: device.deviceType)
+                    } else {
+                        Section {
+                            Text("Phone Files is off for \(device.deviceName), so it has no drive. Turn it on in Settings › Devices.")
+                                .foregroundStyle(.secondary)
+                        } header: {
+                            PhoneHeader(name: device.deviceName, type: device.deviceType)
+                        }
+                    }
                 }
             }
         }
@@ -138,14 +147,12 @@ private struct PhoneFilesSection: View {
 
             HStack {
                 Spacer()
-                Button("Show in Finder") { files.showInFinder(deviceId) }
+                Button("Open in Finder") { files.showInFinder(deviceId) }
                     .disabled(!files.mountedDevices.contains(deviceId))
+                    .accessibilityLabel("Open \(name) in Finder")
             }
         } header: {
-            HStack(spacing: 8) {
-                DeviceSymbol(type: type)
-                Text(name)
-            }
+            PhoneHeader(name: name, type: type)
         }
         .onAppear {
             method = files.method(for: deviceId)
@@ -159,5 +166,18 @@ private struct PhoneFilesSection: View {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard trimmed != files.adbAddress(for: deviceId) else { return }
         files.setADBAddress(trimmed, for: deviceId)
+    }
+}
+
+/// A phone's name and symbol, heading its section.
+struct PhoneHeader: View {
+    let name: String
+    let type: DeviceType
+
+    var body: some View {
+        HStack(spacing: 8) {
+            DeviceSymbol(type: type)
+            Text(name)
+        }
     }
 }

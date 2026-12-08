@@ -134,7 +134,7 @@ private struct PhoneDriveSection: View {
                     case .mounted:
                         Button("Eject") { files.eject(device.id) }
                             .glassButton()
-                        Button("Show in Finder") { files.showInFinder(device.id) }
+                        Button("Open in Finder") { files.showInFinder(device.id) }
                             .buttonStyle(.borderedProminent)
                     case .ejected, .failed:
                         Button("Mount") { files.mountAgain(device.id) }
@@ -142,6 +142,8 @@ private struct PhoneDriveSection: View {
                     case .turnedOff:
                         Button("Turn On") { files.isEnabled = true }
                             .glassButton()
+                    case .phoneFilesOff:
+                        EmptyView()
                     case .mounting:
                         // The title beside it says "Mounting…".
                         ProgressView().controlSize(.small)
@@ -162,6 +164,7 @@ private struct PhoneDriveSection: View {
         case .ejected: String(localized: "Ejected")
         case .failed: String(localized: "Couldn't mount")
         case .turnedOff: String(localized: "Turned off")
+        case .phoneFilesOff: String(localized: "Phone Files is off")
         case .notConnected: String(localized: "Not connected")
         }
     }
@@ -172,7 +175,8 @@ private struct PhoneDriveSection: View {
         case .mounting: String(localized: "Connecting to \(device.name)'s storage.")
         case .ejected: String(localized: "The drive was ejected. Mount it again, or it comes back the next time \(device.name) connects.")
         case .failed(let reason): reason
-        case .turnedOff: String(localized: "Phones aren't mounted as drives. You can change this in Settings › Files.")
+        case .turnedOff: String(localized: "Show phones in Finder is off. You can turn it on in Settings › Files.")
+        case .phoneFilesOff: String(localized: "\(device.name) has no drive while Phone Files is off for it in Settings › Devices.")
         case .notConnected: String(localized: "The drive appears when \(device.name) connects.")
         }
     }

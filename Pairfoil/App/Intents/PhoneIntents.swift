@@ -281,7 +281,8 @@ struct OpenPhoneDriveIntent: AppIntent {
         let device = try PhoneDevices.resolve(phone)
         let service = PairfoilService.shared
         // Off is the user's choice; this never turns it on for them.
-        guard service.phoneDriveState(device.id) != .turnedOff else { throw PhoneIntentError.driveOff }
+        let state = service.phoneDriveState(device.id)
+        guard state != .turnedOff, state != .phoneFilesOff else { throw PhoneIntentError.driveOff }
         _ = try await PhoneDevices.connected(phone)
         // Mounting takes a moment after the phone connects.
         for _ in 0..<20 where service.phoneDriveState(device.id) != .mounted {

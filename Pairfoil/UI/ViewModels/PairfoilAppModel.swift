@@ -267,9 +267,11 @@ final class PairfoilAppModel {
 
         updateDevicePluginStates()
         ShareInbox.shared.publishConnectedDevices(connectedDevices)
+        let paired = trustStore.pairedDevices
         PhoneFilesController.shared.update(
-            paired: trustStore.pairedDevices.mapValues(\.deviceName),
-            connected: connectedIds
+            paired: paired.mapValues(\.deviceName),
+            connected: connectedIds,
+            filesOff: Set(paired.values.filter { !$0.isPluginEnabled(.sftp) }.map(\.deviceId))
         )
 
         settleRoute(connectedIds: connectedIds)

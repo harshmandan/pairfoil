@@ -11,54 +11,122 @@ import Foundation
 
 @MainActor
 final class CallMediaPauser {
-    static let shared = CallMediaPauser()
+    static let shared = CallMediaPauser(media: .system)
 
     /// Settings › General › "Pause media during calls". On by default.
     static let settingKey = "pairfoil_pause_media_during_calls"
 
-    private var isEnabled: Bool {
-        UserDefaults.standard.object(forKey: Self.settingKey) as? Bool ?? true
+    /// What's playing and how to control it; tests pass their own.
+    struct Media {
+        var status: () -> NowPlayingStatus
+        /// An explicit play or pause, which never starts what is stopped
+        /// or stops what is playing.
+        var send: (MediaRemote.Command) -> Void
+        /// The ⏯ key, for players that ignore commands from other apps
+        /// (Safari). False without Accessibility access.
+        var pressPlayPause: () -> Bool
+        var isEnabled: () -> Bool
+
+        static let system = Media(
+            status: { NowPlayingReader.shared.status() },
+            send: { command in
+                if !NowPlayingReader.shared.send(command) { MediaRemote.send(command) }
+            },
+            pressPlayPause: { InputSynthesizer.shared.pressMediaKey(.playPause) },
+            isEnabled: { UserDefaults.standard.object(forKey: CallMediaPauser.settingKey) as? Bool ?? true }
+        )
     }
+
+    private let media: Media
+    private let resumeDelay: Duration
+    private let checkDelay: Duration
 
     /// Phones with a call ringing or under way. Keyed by phone, not by event:
     /// an answered call goes from ringing to talking, and the phone only ends
     /// the last one.
-    private var activeCalls = Set<String>()
-    private var pausedForCall = false
+    private(set) var activeCalls = Set<String>()
+    /// The app Pairfoil paused, so it resumes that one and nothing else.
+    private(set) var pausedApp: String?
     private var resumeTask: Task<Void, Never>?
+    private var checkTask: Task<Void, Never>?
+
+    init(media: Media, resumeDelay: Duration = .seconds(2), checkDelay: Duration = .seconds(1)) {
+        self.media = media
+        self.resumeDelay = resumeDelay
+        self.checkDelay = checkDelay
+    }
 
     func callStarted(_ key: String) {
         activeCalls.insert(key)
         resumeTask?.cancel()
-        // The Now Playing reader knows whether something is playing; without
-        // it, any sound counts.
-        let isPlaying = NowPlayingReader.shared.state()?.isPlaying ?? SystemAudio.isPlaying()
-        guard isEnabled, !pausedForCall, isPlaying else { return }
-        Self.press(.pause)
-        pausedForCall = true
-        PairfoilLog("[Calls] Paused media for a call")
+        resumeTask = nil
+        guard media.isEnabled(), pausedApp == nil else { return }
+        // Only something known to be playing is paused. "Unknown" (the
+        // reader isn't running or hasn't reported) does nothing: guessing
+        // from whether the audio device is busy, and pressing ⏯ on that
+        // guess, used to start music when a call rang.
+        guard case .playing(let app) = media.status() else { return }
+        media.send(.pause)
+        pausedApp = app
+        PairfoilLog("[Calls] Paused \(app) for a call")
+        verify(after: .pause, app: app)
     }
 
     func callEnded(_ key: String) {
         activeCalls.remove(key)
-        guard activeCalls.isEmpty, pausedForCall else { return }
+        guard activeCalls.isEmpty, pausedApp != nil else { return }
         // Ringing ends just before "talking" starts when a call is answered;
         // waiting a moment keeps the music from blipping back on in between.
         resumeTask?.cancel()
         resumeTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, activeCalls.isEmpty, pausedForCall else { return }
-            pausedForCall = false
-            Self.press(.play)
+            try? await Task.sleep(for: resumeDelay)
+            guard !Task.isCancelled, activeCalls.isEmpty, let app = pausedApp else { return }
+            pausedApp = nil
+            resume(app)
+        }
+    }
+
+    private func resume(_ app: String) {
+        switch media.status() {
+        case .playing:
+            // The user started something during the call; leave it be.
+            PairfoilLog("[Calls] Something is already playing; not resuming \(app)")
+        case .notPlaying(let current) where current != app:
+            // Another app (or nothing) is Now Playing now; play would start it.
+            PairfoilLog("[Calls] \(app) is no longer the Now Playing app; not resuming it")
+        case .notPlaying:
+            media.send(.play)
+            PairfoilLog("[Calls] Resumed \(app) after the call")
+            verify(after: .play, app: app)
+        case .unknown:
+            // The reader stopped, as when the phone dropped mid-call. An
+            // explicit play is still safe: it never pauses anything.
+            media.send(.play)
             PairfoilLog("[Calls] Resumed media after the call")
         }
     }
 
-    /// The ⏯ key, which every player obeys, or a MediaRemote command without
-    /// Accessibility access. Only called when the state is known to flip.
-    private static func press(_ command: MediaRemote.Command) {
-        if !InputSynthesizer.shared.pressMediaKey(.playPause) {
-            MediaRemote.send(command)
+    /// Some players (Safari) ignore commands from other apps. If the state
+    /// hasn't moved a moment later, and the same app is still the one Now
+    /// Playing, the ⏯ key flips it: the state is known, so the toggle goes
+    /// the right way.
+    private func verify(after command: MediaRemote.Command, app: String) {
+        checkTask?.cancel()
+        checkTask = Task {
+            try? await Task.sleep(for: checkDelay)
+            guard !Task.isCancelled else { return }
+            let status = media.status()
+            switch command {
+            case .pause:
+                guard pausedApp == app, status == .playing(app: app) else { return }
+            case .play:
+                guard pausedApp == nil, activeCalls.isEmpty, status == .notPlaying(app: app) else { return }
+            default:
+                return
+            }
+            if media.pressPlayPause() {
+                PairfoilLog("[Calls] \(app) ignored the command; pressed ⏯ instead")
+            }
         }
     }
 }

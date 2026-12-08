@@ -15,8 +15,18 @@
 import AppKit
 import SwiftUI
 
+/// What TelephonyPlugin tells the card, so tests can stand in for it
+/// without opening a panel.
 @MainActor
-final class CallCard {
+protocol CallCardShowing: AnyObject {
+    func ringing(deviceId: String, caller: CallCard.Caller)
+    func talking(deviceId: String, caller: CallCard.Caller)
+    func ended(deviceId: String)
+    func missed(deviceId: String)
+}
+
+@MainActor
+final class CallCard: CallCardShowing {
     static let shared = CallCard()
 
     /// Settings › General › "Show calls in a floating card". On by default.

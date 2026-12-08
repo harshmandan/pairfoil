@@ -37,9 +37,13 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
 
     // MARK: - Lookup
 
-    /// The contact on `deviceId` with this phone number, safe from any thread.
-    nonisolated func contactNow(for number: String, on deviceId: String) -> Contact? {
-        queue.sync { working[deviceId]?.contact(for: number) }
+    /// The contact on `deviceId` with this phone number, from the copy
+    /// already published on the main thread. It never waits for the contacts
+    /// queue: that queue can spend seconds parsing vCards just after the phone
+    /// connects, and a call arriving then must not freeze the UI. A contact
+    /// still being parsed is simply not found yet.
+    func contact(for number: String, on deviceId: String) -> Contact? {
+        books[deviceId]?.contact(for: number)
     }
 
     // MARK: - Plugin

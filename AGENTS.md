@@ -90,9 +90,3 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   names the upstream commit in the message.
 - Don't push, open PRs or merge unless asked. PRs merge with merge commits
   (not squash), so authorship survives.
-
-## Planning
-
-The owner keeps local, git-ignored notes at the repo root: `CHECKLIST.md`
-(what's done and what's next) and `next.md` (watch-upstream list and decisions
-against, with reasons). Read them if present; tick items off as they land.

@@ -4,65 +4,7 @@
 //
 
 import Foundation
-import Security
 import Darwin
-
-// SecureTransport's I/O callbacks for the packet connection: the socket is
-// non-blocking, and SecureTransport retries whatever it is told would block.
-nonisolated private func kdeSSLRead(connection: SSLConnectionRef, data: UnsafeMutableRawPointer, dataLength: UnsafeMutablePointer<Int>) -> OSStatus {
-    kdeSSLTransfer(connection, dataLength, reading: true) { fd, offset, count in
-        Darwin.read(fd, data.advanced(by: offset), count)
-    }
-}
-
-nonisolated private func kdeSSLWrite(connection: SSLConnectionRef, data: UnsafeRawPointer, dataLength: UnsafeMutablePointer<Int>) -> OSStatus {
-    kdeSSLTransfer(connection, dataLength, reading: false) { fd, offset, count in
-        Darwin.write(fd, data.advanced(by: offset), count)
-    }
-}
-
-/// Moves up to `dataLength` bytes with `io(fd, offset, count)` and reports how
-/// many moved. Reading and writing differ only in the poll event and in how a
-/// closed socket is reported.
-nonisolated private func kdeSSLTransfer(_ connection: SSLConnectionRef, _ dataLength: UnsafeMutablePointer<Int>,
-                                        reading: Bool, _ io: (Int32, Int, Int) -> Int) -> OSStatus {
-    let fd = Int32(bitPattern: UInt32(UInt(bitPattern: connection)))
-    let requested = dataLength.pointee
-    var done = 0
-
-    func finish(_ status: OSStatus) -> OSStatus {
-        dataLength.pointee = done
-        return status
-    }
-    // A read that already has bytes hands them over before reporting the
-    // close; a write has nowhere to put the rest.
-    func closed() -> OSStatus {
-        finish(reading && done > 0 ? OSStatus(errSSLWouldBlock) : OSStatus(errSSLClosedGraceful))
-    }
-
-    while done < requested {
-        let n = io(fd, done, requested - done)
-        if n > 0 {
-            done += n
-            continue
-        }
-        if n == 0 { return closed() }
-        let err = errno
-        if err == EINTR { continue }
-        if err == EAGAIN || err == EWOULDBLOCK {
-            // Partway through a TLS record, wait briefly for the rest.
-            if done > 0 {
-                let event = Int16(reading ? POLLIN : POLLOUT)
-                var pollFd = pollfd(fd: fd, events: event, revents: 0)
-                if Darwin.poll(&pollFd, 1, 10) > 0 && (pollFd.revents & event) != 0 { continue }
-            }
-            return finish(OSStatus(errSSLWouldBlock))
-        }
-        if err == ECONNRESET || err == EPIPE || err == ESHUTDOWN || (reading && err == ENOTCONN) { return closed() }
-        return finish(OSStatus(errSSLClosedAbort))
-    }
-    return finish(noErr)
-}
 
 /// Called on the connection's own queue, never the main actor.
 nonisolated protocol DeviceConnectionDelegate: AnyObject, Sendable {
@@ -175,17 +117,21 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         set { stateLock.withLock { _pendingPairingRequest = newValue } }
     }
 
+    /// The socket until TLS starts; from then on the TLS stream owns it.
     private var socketFD: Int32 = -1
-    private var sslContext: SSLContext?
-    private var readSource: DispatchSourceRead?
+    private var tls: (any TLSStream)?
     private let connectionQueue: DispatchQueue
     private var readBuffer = Data()
     /// How far readBuffer has been searched for a line end, so a large packet
     /// arriving in pieces is scanned once, not once per piece.
     private var scannedBytes = 0
-    /// Reused for every read on the connection's queue.
-    private var readChunk = [UInt8](repeating: 0, count: 64 * 1024)
     private var isEncrypted = false
+    /// What TLS the connection settled on ("TLS 1.2"), for Settings.
+    private var _tlsVersion: String?
+    private(set) var tlsVersion: String? {
+        get { stateLock.withLock { _tlsVersion } }
+        set { stateLock.withLock { _tlsVersion = newValue } }
+    }
     private let lock = NSLock()
     private(set) var isDisconnected: Bool {
         get { stateLock.withLock { _isClosed } }
@@ -283,8 +229,8 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             return
         }
 
-        // Outbound connection starts SSL in SERVER mode (KDE Connect v8 protocol inversion)
-        self.startTLS(isServer: true)
+        // KDE Connect inverts the roles: the side that dialled is the TLS server.
+        self.startTLS(role: .server)
     }
 
     private func performIncomingHandshake() {
@@ -338,49 +284,40 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         self.targetDeviceId = info.deviceId
         self.plaintextProtocolVersion = info.protocolVersion
 
-        // Incoming connection starts SSL in CLIENT mode (KDE Connect v8 protocol inversion)
-        self.startTLS(isServer: false)
+        // KDE Connect inverts the roles: the side that accepted is the TLS client.
+        self.startTLS(role: .client)
     }
 
-    private func startTLS(isServer: Bool) {
-        PairfoilLog("[DeviceConnection] Starting TLS handshake (isServer: \(isServer)) on socket \(socketFD)")
+    private func startTLS(role: TLSRole) {
+        PairfoilLog("[DeviceConnection] Starting TLS handshake (\(role)) on socket \(socketFD)")
 
-        // Set non-blocking on socket so handshake uses polling with deadline
-        SocketAddress.setNonBlocking(socketFD)
+        let stream: any TLSStream = SecureTransportTLSStream(fd: socketFD, role: role, queue: connectionQueue)
+        // The stream closes the socket from here on.
+        socketFD = -1
+        self.tls = stream
 
-        guard let ctx = SSLCreateContext(kCFAllocatorDefault, isServer ? .serverSide : .clientSide, .streamType) else {
-            PairfoilLog("[DeviceConnection] Failed to create SSLContext")
+        let session: TLSSession
+        switch stream.handshake(deadline: Date().addingTimeInterval(Self.handshakeTimeout)) {
+        case .success(let result):
+            session = result
+        case .failure(let error):
+            PairfoilLog("[DeviceConnection] TLS handshake with \(host) failed: \(error)")
             disconnect()
             return
         }
 
-        SSLSetIOFuncs(ctx, kdeSSLRead, kdeSSLWrite)
-        SSLSetConnection(ctx, SSLConnectionRef(bitPattern: UInt(UInt32(bitPattern: socketFD))))
-        // KDE Connect for Android and desktop both speak TLS 1.2 or newer.
-        SSLSetProtocolVersionMin(ctx, .tlsProtocol12)
-        SSLSetCertificate(ctx, [DeviceIdentity.shared.secIdentity] as CFArray)
-        if isServer {
-            SSLSetClientSideAuthenticate(ctx, .alwaysAuthenticate)
-            SSLSetSessionOption(ctx, .breakOnClientAuth, true)
-        } else {
-            SSLSetSessionOption(ctx, .breakOnServerAuth, true)
-            SSLSetSessionOption(ctx, .breakOnCertRequested, true)
-        }
-
-        let status = SocketTLS.handshake(ctx, fd: socketFD, deadline: Date().addingTimeInterval(Self.handshakeTimeout))
-
-        guard status == noErr else {
-            PairfoilLog("[DeviceConnection] TLS Handshake failed with status: \(status)")
-            disconnect()
-            return
-        }
-
-        self.sslContext = ctx
         self.isEncrypted = true
-        PairfoilLog("[DeviceConnection] TLS Handshake completed successfully! (isServer: \(isServer))")
+        self.tlsVersion = session.version
+        PairfoilLog("[DeviceConnection] TLS handshake with \(host) completed (\(role)): \(session.version), \(session.cipher)")
 
-        extractPeerCertificate()
-        setupReadSource()
+        recordPeerCertificate(session.peerCertificate)
+        stream.startReading(onData: { [weak self] data in
+            self?.receive(data) ?? false
+        }, onClose: { [weak self] reason in
+            guard let self, !self.isDisconnected else { return }
+            PairfoilLog("[DeviceConnection] TLS connection with \(self.host) ended: \(reason)")
+            self.disconnect()
+        })
         // The identity after TLS gets the same short time as the one before.
         connectionQueue.asyncAfter(deadline: .now() + Self.identityTimeout) { [weak self] in
             guard let self, !self.isDisconnected, self.peerDeviceInfo == nil else { return }
@@ -392,63 +329,25 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         send(packet: fullIdentity)
     }
 
-    private func setupReadSource() {
-        guard socketFD >= 0 else { return }
-
-        let source = DispatchSource.makeReadSource(fileDescriptor: socketFD, queue: connectionQueue)
-        source.setEventHandler { [weak self] in
-            self?.readIncomingEncrypted()
+    /// Takes decrypted bytes from the TLS stream, on the connection's queue.
+    /// False once the connection is being dropped, so nothing read after the
+    /// problem is acted on.
+    private func receive(_ data: Data) -> Bool {
+        guard !isDisconnected else { return false }
+        lock.withLock {
+            readBuffer.append(data)
         }
-        source.setCancelHandler { [weak self] in
-            self?.cleanupSocket()
+        guard processReadBuffer() else { return false }
+        // Whatever is left is an incomplete packet. If it is already too big
+        // the peer is broken; clearing it would desync the stream, so drop
+        // the connection instead.
+        let pending = lock.withLock { readBuffer.count }
+        if pending > packetLimit {
+            PairfoilLog("[DeviceConnection] Packet from \(host) exceeded \(packetLimit) bytes without a terminator; disconnecting")
+            disconnect()
+            return false
         }
-        source.resume()
-        self.readSource = source
-    }
-
-    private func readIncomingEncrypted() {
-        guard let ctx = sslContext, !isDisconnected else { return }
-
-        while true {
-            var bytesRead: Int = 0
-            let status = SSLRead(ctx, &readChunk, readChunk.count, &bytesRead)
-
-            if bytesRead > 0 {
-                lock.withLock {
-                    readBuffer.append(readChunk, count: bytesRead)
-                }
-                guard processReadBuffer() else { return }
-                // Whatever is left is an incomplete packet. If it is already too big
-                // the peer is broken; clearing it would desync the stream, so drop
-                // the connection instead.
-                let pending = lock.withLock { readBuffer.count }
-                if pending > packetLimit {
-                    PairfoilLog("[DeviceConnection] Packet from \(host) exceeded \(packetLimit) bytes without a terminator; disconnecting")
-                    disconnect()
-                    return
-                }
-            }
-
-            if status == errSSLWouldBlock {
-                break
-            }
-
-            if status == errSSLClosedGraceful || status == errSSLClosedAbort {
-                PairfoilLog("[DeviceConnection] SSL connection closed gracefully/aborted by peer (status: \(status)) on socket \(socketFD)")
-                disconnect()
-                return
-            }
-
-            if status != noErr {
-                PairfoilLog("[DeviceConnection] SSLRead error: \(status) on socket \(socketFD)")
-                disconnect()
-                return
-            }
-
-            if bytesRead == 0 {
-                break
-            }
-        }
+        return true
     }
 
     /// How big one packet may be: small until the peer has proved it is a
@@ -543,13 +442,13 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         return true
     }
 
-    private func extractPeerCertificate() {
-        guard let ctx = sslContext, let certificate = SocketTLS.peerCertificate(ctx) else {
+    private func recordPeerCertificate(_ certificate: Data?) {
+        guard let certificate else {
             PairfoilLog("[DeviceConnection] Warning: could not read the peer certificate from \(host)")
             return
         }
-        let fingerprint = SocketTLS.fingerprint(of: certificate)
-        self.peerCertificateData = SecCertificateCopyData(certificate) as Data
+        let fingerprint = SocketTLS.fingerprint(ofDER: certificate)
+        self.peerCertificateData = certificate
         self.peerCertificateFingerprint = fingerprint
         PairfoilLog("[DeviceConnection] Peer certificate fingerprint: \(fingerprint)")
     }
@@ -778,7 +677,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     func send(packet: NetworkPacket) {
         guard let data = try? packet.serialize() else { return }
         connectionQueue.async { [weak self] in
-            guard let self, let ctx = self.sslContext, !self.isDisconnected else { return }
+            guard let self, let tls = self.tls, self.isEncrypted, !self.isDisconnected else { return }
             // Anything can claim a paired device's ID. Until the peer proves
             // it with the pinned certificate, it gets no files, links or text.
             guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
@@ -786,10 +685,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
                 return
             }
 
-            let status = SocketTLS.writeAll(ctx, fd: self.socketFD, data, deadline: Date().addingTimeInterval(Self.writeTimeout))
-            if status != noErr {
-                // A partial packet has been written; the stream is unusable now.
-                PairfoilLog("[DeviceConnection] SSLWrite of \(packet.type) failed with status \(status); disconnecting")
+            if case .failure(let error) = tls.write(data, deadline: Date().addingTimeInterval(Self.writeTimeout)) {
+                // A partial packet may have been written; the stream is unusable now.
+                PairfoilLog("[DeviceConnection] TLS write of \(packet.type) failed (\(error)); disconnecting")
                 self.disconnect()
             }
         }
@@ -802,22 +700,14 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
             PairfoilLog("[DeviceConnection] Disconnecting from \(self.host):\(self.port)")
 
-            if let source = self.readSource {
-                source.cancel()
-                self.readSource = nil
-            } else {
-                self.cleanupSocket()
-            }
+            self.cleanupSocket()
 
             self.delegate?.deviceConnectionDidDisconnect(self)
         }
     }
 
     private func cleanupSocket() {
-        if let ctx = sslContext {
-            SSLClose(ctx)
-            self.sslContext = nil
-        }
+        tls?.close()
         if socketFD >= 0 {
             close(socketFD)
             self.socketFD = -1

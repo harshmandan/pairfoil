@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import IOKit
 
 nonisolated enum DeviceType: String, Codable, Sendable {
     case desktop
@@ -30,11 +31,61 @@ nonisolated enum DeviceType: String, Codable, Sendable {
     }
 }
 
+// MARK: - This Mac
+
+nonisolated extension DeviceType {
+    /// What this Mac is, for the identity the phone sees: KDE Connect draws
+    /// a laptop or a desktop from it. Read once; it can't change while running.
+    static let thisMac: DeviceType = forMac(productName: MacModel.productName(),
+                                            model: MacModel.identifier(),
+                                            hasInternalBattery: MacBattery.status() != nil)
+
+    /// Every MacBook is a laptop and every other Mac a desktop. Apple
+    /// silicon model identifiers are often just "Mac14,3", which doesn't
+    /// say which, so the marketing name ("MacBook Air (M2, 2022)") is tried
+    /// first, then the identifier ("Macmini9,1"), and failing both, whether
+    /// there's a built-in battery, which only laptops have.
+    static func forMac(productName: String?, model: String?, hasInternalBattery: Bool) -> DeviceType {
+        for name in [productName, model].compactMap({ $0?.lowercased() }) {
+            if name.hasPrefix("macbook") { return .laptop }
+            if ["imac", "macmini", "mac mini", "macpro", "mac pro", "mac studio", "xserve"].contains(where: name.hasPrefix) {
+                return .desktop
+            }
+        }
+        return hasInternalBattery ? .laptop : .desktop
+    }
+}
+
+/// Where the Mac's model is read from.
+nonisolated enum MacModel {
+    /// The model identifier, such as "MacBookPro18,3" or "Mac14,3".
+    static func identifier() -> String? {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return nil }
+        return String(decoding: bytes.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+    }
+
+    /// The name Apple sells it under, such as "MacBook Pro (14-inch, 2021)".
+    /// Apple silicon Macs keep it in the device tree; Intel Macs don't.
+    static func productName() -> String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        guard entry != MACH_PORT_NULL else { return nil }
+        defer { IOObjectRelease(entry) }
+        guard let data = IORegistryEntryCreateCFProperty(entry, "product-name" as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Data else { return nil }
+        let name = String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+        return name.isEmpty ? nil : name
+    }
+}
+
 nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
     var id: String { deviceId }
     let deviceId: String
     var deviceName: String
-    var deviceType: DeviceType = .laptop
+    /// A peer's comes from its identity; left out, it's this Mac's own.
+    var deviceType: DeviceType = .thisMac
     var protocolVersion = NetworkPacket.protocolVersion
     var incomingCapabilities = DeviceInfo.defaultIncomingCapabilities
     var outgoingCapabilities = DeviceInfo.defaultOutgoingCapabilities

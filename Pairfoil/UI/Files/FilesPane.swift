@@ -88,6 +88,7 @@ private struct PhoneDriveSection: View {
                     .foregroundStyle(state == .mounted ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 28)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title(for: state))
                         .fontWeight(.semibold)
@@ -111,7 +112,9 @@ private struct PhoneDriveSection: View {
                         Button("Turn On") { files.isEnabled = true }
                             .glassButton()
                     case .mounting:
+                        // The title beside it says "Mounting…".
                         ProgressView().controlSize(.small)
+                            .accessibilityHidden(true)
                     case .notConnected:
                         EmptyView()
                     }
@@ -123,23 +126,23 @@ private struct PhoneDriveSection: View {
 
     private func title(for state: PhoneFilesController.DriveState) -> String {
         switch state {
-        case .mounted: "Mounted in Finder"
-        case .mounting: "Mounting…"
-        case .ejected: "Ejected"
-        case .failed: "Couldn't mount"
-        case .turnedOff: "Turned off"
-        case .notConnected: "Not connected"
+        case .mounted: String(localized: "Mounted in Finder")
+        case .mounting: String(localized: "Mounting…")
+        case .ejected: String(localized: "Ejected")
+        case .failed: String(localized: "Couldn't mount")
+        case .turnedOff: String(localized: "Turned off")
+        case .notConnected: String(localized: "Not connected")
         }
     }
 
     private func detail(for state: PhoneFilesController.DriveState) -> String {
         switch state {
-        case .mounted: "\(device.name)'s storage is a drive in Finder's sidebar. Ejecting stops it until you mount it again."
-        case .mounting: "Connecting to \(device.name)'s storage."
-        case .ejected: "The drive was ejected. Mount it again, or it comes back the next time \(device.name) connects."
+        case .mounted: String(localized: "\(device.name)'s storage is a drive in Finder's sidebar. Ejecting stops it until you mount it again.")
+        case .mounting: String(localized: "Connecting to \(device.name)'s storage.")
+        case .ejected: String(localized: "The drive was ejected. Mount it again, or it comes back the next time \(device.name) connects.")
         case .failed(let reason): reason
-        case .turnedOff: "Phones aren't mounted as drives. You can change this in Settings › Files."
-        case .notConnected: "The drive appears when \(device.name) connects."
+        case .turnedOff: String(localized: "Phones aren't mounted as drives. You can change this in Settings › Files.")
+        case .notConnected: String(localized: "The drive appears when \(device.name) connects.")
         }
     }
 }
@@ -174,7 +177,7 @@ struct TransferRow: View {
 
                 // Darker than the system's secondary grey, which washes out on glass
                 // and reads as an inactive window.
-                Text(detail)
+                detail
                     .font(.caption)
                     .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
@@ -185,6 +188,7 @@ struct TransferRow: View {
             trailing
         }
         .contentShape(.rect)
+        .accessibilityElement(children: .contain)
         .onTapGesture(count: 2) {
             if let url = item.localURL, item.status == .completed { NSWorkspace.shared.open(url) }
         }
@@ -196,21 +200,26 @@ struct TransferRow: View {
         }
     }
 
-    private var detail: String {
-        let direction = item.direction == .incoming ? "From \(item.deviceName)" : "To \(item.deviceName)"
+    @ViewBuilder
+    private var detail: some View {
+        let direction = item.direction == .incoming ? String(localized: "From \(item.deviceName)") : String(localized: "To \(item.deviceName)")
         let size = item.totalBytes.formatted(.byteCount(style: .file))
         switch item.status {
         case .transferring:
             // The phone doesn't always know a file's size.
-            guard item.totalBytes >= 0 else { return "\(direction) · Receiving" }
-            let done = item.transferredBytes.formatted(.byteCount(style: .file))
-            return "\(direction) · \(done) of \(size)"
+            if item.totalBytes >= 0 {
+                let done = item.transferredBytes.formatted(.byteCount(style: .file))
+                Text("\(direction) · \(done) of \(size)")
+            } else {
+                Text("\(direction) · Receiving")
+            }
         case .failed(let reason):
-            return "\(direction) · Failed: \(reason)"
+            Text("\(direction) · Failed: \(reason)")
         case .cancelled:
-            return "\(direction) · Cancelled"
+            Text("\(direction) · Cancelled")
         case .completed:
-            return "\(direction) · \(size) · \(item.timestamp.formatted(.relative(presentation: .named)))"
+            // When it finished, kept up to date as the list sits open.
+            RelativeTimeText(item.timestamp) { String(localized: "\(direction) · \(size) · \($0)") }
         }
     }
 
@@ -231,6 +240,7 @@ struct TransferRow: View {
                         .imageScale(.large)
                         .foregroundStyle(.secondary)
                         .help(item.direction == .incoming ? "Stop receiving" : "Stop sending")
+                        .accessibilityLabel(item.direction == .incoming ? "Stop receiving \(item.filename)" : "Stop sending \(item.filename)")
                 }
             }
         case .completed:
@@ -243,6 +253,7 @@ struct TransferRow: View {
                 .imageScale(.large)
                 .foregroundStyle(.secondary)
                 .help("Show in Finder")
+                .accessibilityLabel("Show \(item.filename) in Finder")
             } else {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)

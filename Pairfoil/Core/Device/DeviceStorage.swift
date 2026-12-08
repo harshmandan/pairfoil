@@ -41,6 +41,8 @@ nonisolated struct DeviceStorage: @unchecked Sendable {
 
     var contactsRoot: URL { applicationSupport.appendingPathComponent("Contacts", isDirectory: true) }
     var finderMetadataRoot: URL { applicationSupport.appendingPathComponent("Finder Metadata", isDirectory: true) }
+    /// Where phone drives are mounted.
+    var mountsRoot: URL { applicationSupport.appendingPathComponent("Mounts", isDirectory: true) }
     var attachmentsRoot: URL { caches.appendingPathComponent("PairfoilAttachments", isDirectory: true) }
     var notificationImagesRoot: URL { caches.appendingPathComponent("Pairfoil/NotificationImages", isDirectory: true) }
     var appGlyphsRoot: URL { caches.appendingPathComponent("Pairfoil/AppGlyphs", isDirectory: true) }

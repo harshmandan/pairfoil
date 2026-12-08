@@ -25,6 +25,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
     private var isRunning = false
     private var identity: DeviceInfo?
     private var browser: NWBrowser?
+    private var wantsBrowsing = false
     private var resolving: [String: NWConnection] = [:]
     private var registration: DNSServiceRef?
     private var pathMonitor: NWPathMonitor?
@@ -40,8 +41,27 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             self.identity = identity
             self.subnets = Self.localSubnets()
             self.startMonitoringPath()
-            self.startBrowsing()
             self.advertise(identity)
+        }
+    }
+
+    /// Browsing wakes this Mac for mDNS traffic on the network, so it runs
+    /// only while PairfoilService is looking for a phone. Advertising, which
+    /// is how phones find this Mac, isn't affected.
+    func setBrowsing(_ browse: Bool) {
+        queue.async {
+            guard self.isRunning, browse != self.wantsBrowsing else { return }
+            self.wantsBrowsing = browse
+            if browse {
+                self.startBrowsing()
+            } else {
+                self.browser?.cancel()
+                self.browser = nil
+                for connection in self.resolving.values { connection.cancel() }
+                self.resolving = [:]
+                DiscoveryActivityLog.shared.record(.browseStop)
+                PairfoilLog("[mDNS] Stopped browsing")
+            }
         }
     }
 
@@ -61,8 +81,8 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         browser.stateUpdateHandler = { [weak self] state in
             guard case .failed(let error) = state else { return }
             PairfoilLog("[mDNS] Browsing failed: \(error); retrying in 10 s")
-            self?.queue.asyncAfter(deadline: .now() + 10) {
-                guard let self, self.isRunning else { return }
+            self?.queue.asyncAfter(deadline: .now() + 10) { [weak self] in
+                guard let self, self.isRunning, self.wantsBrowsing else { return }
                 self.browser?.cancel()
                 self.startBrowsing()
             }
@@ -82,6 +102,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         }
         browser.start(queue: queue)
         self.browser = browser
+        DiscoveryActivityLog.shared.record(.browseStart)
         PairfoilLog("[mDNS] Browsing for \(Self.serviceType)")
     }
 
@@ -92,6 +113,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
         let connection = NWConnection(to: endpoint, using: parameters)
         resolving[deviceId] = connection
+        DiscoveryActivityLog.shared.record(.mdnsResolve)
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             switch state {

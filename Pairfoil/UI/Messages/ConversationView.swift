@@ -121,6 +121,7 @@ struct ConversationHeader: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Copy \(address)")
+                        .accessibilityLabel("Copy \(address)")
                     }
                 }
             }
@@ -143,13 +144,15 @@ struct MessageList: View {
     private enum Entry: Identifiable {
         case stamp(Date)
         /// `startsRun` is false for a message that follows one from the same
-        /// side. `sender` names who wrote an incoming message in a group.
-        case message(SMSMessage, startsRun: Bool, sender: String?)
+        /// side. `sender` names who wrote an incoming message in a group, over
+        /// the first of a run. `speaker` is who wrote an incoming message,
+        /// for VoiceOver, which has no run to see.
+        case message(SMSMessage, startsRun: Bool, sender: String?, speaker: String?)
 
         var id: String {
             switch self {
             case .stamp(let date): "stamp-\(date.timeIntervalSince1970)"
-            case .message(let message, _, _): "message-\(message.id)"
+            case .message(let message, _, _, _): "message-\(message.id)"
             }
         }
     }
@@ -160,6 +163,9 @@ struct MessageList: View {
     private var entries: [Entry] {
         var result: [Entry] = []
         var previous: SMSMessage?
+        let title = device.title(for: thread)
+        /// The group sender last named, who the run under them is from.
+        var runSender: String?
         // The plugin keeps each thread sorted oldest first.
         for message in thread.messages {
             let isNewDay = previous.map { !Calendar.current.isDate(message.date, inSameDayAs: $0.date) } ?? true
@@ -169,8 +175,13 @@ struct MessageList: View {
             // messages, and again at the start of each day.
             let sender = thread.showsSender(of: message, after: isNewDay ? nil : previous)
                 ? message.sender.map(device.name(for:)) : nil
+            if let sender { runSender = sender }
+            // A group message with no name over it is from the run's sender;
+            // anything else incoming is from the conversation's one person.
+            let speaker: String? = message.isOutgoing ? nil
+                : sender ?? (thread.isGroup && message.sender != nil ? runSender : nil) ?? title
             result.append(.message(message, startsRun: isNewStretch || previous?.isOutgoing != message.isOutgoing,
-                                   sender: sender))
+                                   sender: sender, speaker: speaker))
             previous = message
         }
         return result
@@ -191,8 +202,11 @@ struct MessageList: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 16)
                             .padding(.bottom, 6)
-                    case .message(let message, let startsRun, let sender):
-                        MessageBubble(message: message, device: device, senderName: sender)
+                            // A heading per stretch, so VoiceOver can jump
+                            // through the conversation by time.
+                            .accessibilityAddTraits(.isHeader)
+                    case .message(let message, let startsRun, let sender, let speaker):
+                        MessageBubble(message: message, device: device, senderName: sender, speaker: speaker)
                             .padding(.top, startsRun || sender != nil ? 8 : 2)
                     }
                 }
@@ -217,10 +231,23 @@ enum MessageDrafts {
     private static var texts: [String: String] = [:]
 
     static func key(device: DeviceViewModel, thread: SMSConversation?) -> String {
-        "\(device.id):\(thread.map { String($0.threadId) } ?? "new")"
+        key(deviceId: device.id, threadId: thread?.threadId)
+    }
+    /// A conversation's draft, or the new message's when `threadId` is nil.
+    static func key(deviceId: String, threadId: Int64?) -> String {
+        "\(deviceId):\(threadId.map(String.init) ?? "new")"
     }
     static func text(for key: String) -> String { texts[key] ?? "" }
     static func set(_ text: String, for key: String) { texts[key] = text.isEmpty ? nil : text }
+    /// The text to show after a composer moves from one draft to another:
+    /// the new one's own, or else what was typed, which then moves with it.
+    static func switching(_ typed: String, from oldKey: String, to newKey: String) -> String {
+        let saved = text(for: newKey)
+        guard oldKey != newKey, saved.isEmpty, !typed.isEmpty else { return saved }
+        set(typed, for: newKey)
+        set("", for: oldKey)
+        return typed
+    }
     /// Drops an unpaired device's half-typed messages.
     static func forget(deviceId: String) { texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") } }
 }
@@ -258,16 +285,21 @@ struct MessageComposer: View {
                     .buttonStyle(.borderless)
                     .font(.title)
                     .foregroundStyle(.tint)
-                    .disabled(!isEnabled || trimmedDraft.isEmpty)
+                    .disabled(!isEnabled || draft.isBlank)
                     .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.bottom, 3.5)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .onChange(of: thread?.threadId, initial: true) {
+        .onChange(of: thread?.threadId, initial: true) { oldThreadId, _ in
             sim = device.defaultSIM(for: thread)
-            draft = MessageDrafts.text(for: draftKey)
+            // The conversation changes under a composer only in a new
+            // message, when a recipient you already text is picked or
+            // removed. What was typed goes along, unless the conversation
+            // has a half-typed message of its own.
+            draft = MessageDrafts.switching(draft, from: MessageDrafts.key(deviceId: device.id, threadId: oldThreadId),
+                                            to: draftKey)
         }
         .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
         .onChange(of: device.sims) { if sim == nil { sim = device.defaultSIM(for: thread) } }
@@ -290,8 +322,14 @@ struct MessageBubble: View {
     let device: DeviceViewModel
     /// Shown above an incoming message in a group, so you know who wrote it.
     var senderName: String? = nil
+    /// Who wrote an incoming message, said by VoiceOver on every bubble.
+    var speaker: String? = nil
+
+    private var spokenSender: String? { message.isOutgoing ? nil : speaker ?? senderName }
 
     private var alignment: Alignment { message.isOutgoing ? .trailing : .leading }
+    /// Sent (or sending, or failed) texts fill with the accent colour.
+    private var isFilled: Bool { message.isOutgoing && !message.isDraft }
 
     var body: some View {
         VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
@@ -301,21 +339,49 @@ struct MessageBubble: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .padding(.leading, 12)
+                    // Said with the bubble instead.
+                    .accessibilityHidden(true)
             }
             // Pictures sit above the bubble on their own, as in Messages.
             ForEach(message.attachments) { attachment in
-                AttachmentView(attachment: attachment) { device.openAttachment(attachment) }
+                AttachmentView(attachment: attachment, sender: spokenSender) { device.openAttachment(attachment) }
             }
             if !message.body.isEmpty {
                 Text(message.body)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .foregroundStyle(message.isOutgoing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     .background(
-                        message.isOutgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
-                        in: .rect(cornerRadius: 17, style: .continuous)
+                        isFilled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                        in: .rect(cornerRadius: Metrics.Radius.bubble, style: .continuous)
                     )
+                    // A draft is outlined, not filled: nobody has seen it.
+                    .overlay {
+                        if message.isDraft {
+                            RoundedRectangle(cornerRadius: Metrics.Radius.bubble, style: .continuous)
+                                .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
+                    }
+                    // Who and what, then when: the side and the hover tag
+                    // that show these aren't seen by VoiceOver.
+                    .accessibilityLabel(MessageSpeech.label(body: message.body, from: spokenSender))
+                    .accessibilityValue(MessageSpeech.value(date: message.date, isFailed: message.isFailed,
+                                                            isDraft: message.isDraft))
+            }
+            // As in Messages: a text that didn't go out says so under it,
+            // rather than looking sent.
+            // The bubble's value says these when there is a bubble.
+            if message.isFailed {
+                Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(!message.body.isEmpty)
+            } else if message.isDraft {
+                Text("Draft")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(!message.body.isEmpty)
             }
         }
         .help(message.date.formatted(date: .abbreviated, time: .shortened))
@@ -330,6 +396,8 @@ struct MessageBubble: View {
 /// else the file's kind. A click opens it, fetching it from the phone first.
 struct AttachmentView: View {
     let attachment: SMSAttachment
+    /// Who sent it, for VoiceOver; nil when it was this Mac's user.
+    var sender: String? = nil
     let open: () -> Void
 
     /// The phone's preview, decoded once per attachment.
@@ -339,7 +407,7 @@ struct AttachmentView: View {
     }
 
     private var kind: String {
-        UTType(mimeType: attachment.mimeType)?.localizedDescription?.capitalized ?? "Attachment"
+        UTType(mimeType: attachment.mimeType)?.localizedDescription?.capitalized ?? String(localized: "Attachment")
     }
 
     var body: some View {
@@ -349,17 +417,46 @@ struct AttachmentView: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 200, height: 200)
-                    .clipShape(.rect(cornerRadius: 17, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Metrics.Radius.bubble, style: .continuous))
             } else {
                 Label(kind, systemImage: attachment.mimeType.hasPrefix("audio") ? "waveform" : "doc")
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 17, style: .continuous))
+                    .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: Metrics.Radius.bubble, style: .continuous))
             }
         }
         .buttonStyle(.plain)
         .help(attachment.localURL == nil ? "Get from phone and open" : "Open")
-        .accessibilityLabel(kind)
+        .accessibilityLabel(MessageSpeech.attachmentLabel(kind: kind, from: sender))
+        .accessibilityHint(attachment.localURL == nil ? "Gets it from the phone and opens it" : "Opens it")
+    }
+}
+
+/// How VoiceOver says a text: who sent it and what it says, then when.
+/// The screen shows who by the bubble's side and the name over a run, and
+/// when by a stamp over a stretch, neither of which a bubble alone carries.
+enum MessageSpeech {
+    /// "You: On my way" or "Alex: See you at 8". `sender` is nil for a
+    /// text this Mac's user sent.
+    static func label(body: String, from sender: String?) -> String {
+        let who = sender ?? String(localized: "You", comment: "VoiceOver: who sent a text, when it was the user")
+        return String(localized: "\(who): \(body)", comment: "VoiceOver: a text, as sender: message")
+    }
+
+    /// "Photo from Alex", or "Photo you sent".
+    static func attachmentLabel(kind: String, from sender: String?) -> String {
+        guard let sender else {
+            return String(localized: "\(kind) you sent", comment: "VoiceOver: an attachment the user sent, such as Photo")
+        }
+        return String(localized: "\(kind) from \(sender)", comment: "VoiceOver: an attachment and who sent it")
+    }
+
+    /// When it was sent, and whether it didn't go out.
+    static func value(date: Date, isFailed: Bool, isDraft: Bool) -> String {
+        let when = date.formatted(date: .abbreviated, time: .shortened)
+        if isFailed { return String(localized: "\(when), not delivered", comment: "VoiceOver: a text that failed to send") }
+        if isDraft { return String(localized: "\(when), draft", comment: "VoiceOver: a text not sent yet") }
+        return when
     }
 }
 
@@ -367,32 +464,45 @@ enum MessageDate {
     /// The stamp over a stretch of conversation: the day in bold, then the
     /// time, as in Messages ("Today 3:19 PM").
     static func stamp(_ date: Date) -> Text {
-        let calendar = Calendar.current
-        let day: String
-        if calendar.isDateInToday(date) {
-            day = "Today"
-        } else if calendar.isDateInYesterday(date) {
-            day = "Yesterday"
-        } else if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            day = date.formatted(.dateTime.weekday(.wide))
-        } else {
-            day = date.formatted(date: .abbreviated, time: .omitted)
+        let day: String = switch Self.day(of: date) {
+        case .today: String(localized: "Today")
+        case .yesterday: String(localized: "Yesterday")
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .abbreviated, time: .omitted)
         }
         return Text(day).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened))
     }
 
     /// Time for today, weekday within a week, short date otherwise (like Messages).
-    static func short(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
+    static func short(_ date: Date, now: Date = .now) -> String {
+        switch day(of: date, now: now) {
+        case .today: date.formatted(date: .omitted, time: .shortened)
+        case .yesterday: String(localized: "Yesterday")
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .numeric, time: .omitted)
         }
-        if calendar.isDateInYesterday(date) {
-            return "Yesterday"
+    }
+
+    enum Day: Equatable {
+        case today, yesterday
+        /// Two to six days ago, named by its weekday.
+        case thisWeek
+        /// A week or more ago, or in the future.
+        case earlier
+    }
+
+    /// Which day `date` falls on, counted in calendar days back from `now`.
+    /// Counting elapsed 24-hour periods instead put last Monday 10:00 at
+    /// 6 days before Monday 09:00, so it was labelled "Monday", which reads
+    /// as today.
+    static func day(of date: Date, now: Date = .now, calendar: Calendar = .current) -> Day {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                           to: calendar.startOfDay(for: now)).day ?? .min
+        return switch days {
+        case 0: .today
+        case 1: .yesterday
+        case 2...6: .thisWeek
+        default: .earlier
         }
-        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        return date.formatted(date: .numeric, time: .omitted)
     }
 }

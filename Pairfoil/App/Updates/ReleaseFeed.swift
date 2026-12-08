@@ -54,9 +54,9 @@ nonisolated enum ReleaseFeed {
 
         var errorDescription: String? {
             switch self {
-            case .badResponse(403), .badResponse(429): "GitHub is limiting requests from this network. Try again later."
-            case .badResponse(let status): "GitHub answered with status \(status)."
-            case .unreadable: "The release information couldn't be read."
+            case .badResponse(403), .badResponse(429): String(localized: "GitHub is limiting requests from this network. Try again later.")
+            case .badResponse(let status): String(localized: "GitHub answered with status \(status).")
+            case .unreadable: String(localized: "The release information couldn't be read.")
             }
         }
     }

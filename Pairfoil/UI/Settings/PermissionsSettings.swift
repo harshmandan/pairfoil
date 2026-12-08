@@ -14,6 +14,7 @@ struct PermissionsSettings: View {
         Form {
             Section {
                 MacPermissionRows()
+                PhoneDriveRow()
             } header: {
                 Text("This Mac")
             } footer: {
@@ -52,8 +53,9 @@ private struct PhoneFileAccessRow: View {
     var body: some View {
         let state = PhoneFilesController.shared.driveState(for: deviceId)
         let answer = PhoneFileAccess.shared.answers[deviceId]
+        // Turned on and off once for every phone, in Show phone in Finder above.
         PermissionRow(title: "Files", detail: detail(state, answer), systemImage: "folder", status: status(state, answer)) {
-            PhoneDriveToggle()
+            EmptyView()
         }
     }
 
@@ -70,7 +72,7 @@ private struct PhoneFileAccessRow: View {
         }
     }
 
-    private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> String {
+    private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> LocalizedStringKey {
         if state != .turnedOff {
             switch answer {
             case .refused(let message) where Self.isPermissionError(message):
@@ -88,7 +90,7 @@ private struct PhoneFileAccessRow: View {
         case .failed(let message):
             return "The phone drive couldn't start: \(message)"
         case .turnedOff:
-            return "Off. Turn on to show \(deviceName) in Finder as a drive."
+            return "Checked when Show phone in Finder is on and \(deviceName) is connected."
         case .notConnected, .ejected:
             return "Shows \(deviceName) in Finder as a drive. Checked when the phone connects."
         case .mounting:
@@ -98,7 +100,7 @@ private struct PhoneFileAccessRow: View {
         }
     }
 
-    private static func allFilesAccessHelp(_ deviceName: String) -> String {
+    private static func allFilesAccessHelp(_ deviceName: String) -> LocalizedStringKey {
         "KDE Connect on \(deviceName) isn't allowed to share its storage. On the phone, open Settings › Apps › Special app access › All files access, and turn on KDE Connect."
     }
 

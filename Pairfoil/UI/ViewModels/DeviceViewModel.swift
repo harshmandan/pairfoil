@@ -43,14 +43,52 @@ final class DeviceViewModel: Identifiable, Hashable {
     private(set) var albumArt: NSImage?
     @ObservationIgnored private var albumArtData: Data?
 
-    var transfers: [TransferItem] = []
-    var smsThreads: [SMSConversation]
+    /// Replaced on every progress tick of a transfer, about 20 times a
+    /// second. Only the views that draw transfers read it; the counts and the
+    /// running transfer below are kept apart and change far less often.
+    var transfers: [TransferItem] = [] {
+        didSet {
+            let active = transfers.filter { $0.status == .transferring }
+            if activeTransferCount != active.count { activeTransferCount = active.count }
+            if activeTransfer != active.first { activeTransfer = active.first }
+        }
+    }
+    /// Files on the move, for the sidebar's badge.
+    private(set) var activeTransferCount = 0
+    /// The first file on the move, for the menu bar's progress row.
+    private(set) var activeTransfer: TransferItem?
+    var smsThreads: [SMSConversation] {
+        didSet {
+            summaryInputsRevision &+= 1
+            if hasThreads == smsThreads.isEmpty { hasThreads = !smsThreads.isEmpty }
+        }
+    }
+    /// Whether there are any threads. Kept apart so the Messages page, which
+    /// only needs this, isn't redrawn by every change to the threads.
+    private(set) var hasThreads = false
     /// Unread texts across threads, counted once when threads change.
     var unreadMessageCount = 0
     /// How far each thread was read on this Mac, by thread ID.
-    var readWatermarks: [Int64: ThreadReadWatermark] = [:]
+    var readWatermarks: [Int64: ThreadReadWatermark] = [:] {
+        didSet { summaryInputsRevision &+= 1 }
+    }
     /// The phone's contacts, for names and photos instead of numbers.
-    var contacts = ContactBook()
+    var contacts = ContactBook() {
+        didSet { summaryInputsRevision &+= 1 }
+    }
+    /// What the thread list shows, built once when threads, contacts or what
+    /// was read change, rather than per row on every redraw and per thread on
+    /// every keystroke of a search.
+    var threadSummaries: [ThreadSummary] {
+        // Read so a view showing the summaries redraws when they change.
+        _ = smsThreads; _ = contacts; _ = readWatermarks
+        if let cached = summaryCache, cached.revision == summaryInputsRevision { return cached.summaries }
+        let summaries = smsThreads.map { ThreadSummary(thread: $0, device: self) }
+        summaryCache = (summaryInputsRevision, summaries)
+        return summaries
+    }
+    @ObservationIgnored private var summaryInputsRevision = 0
+    @ObservationIgnored private var summaryCache: (revision: Int, summaries: [ThreadSummary])?
     var commands: [RemoteCommand] = []
     var notifications: [PhoneNotification] = []
     /// The last few things the device sent to this Mac's clipboard, newest first.
@@ -63,9 +101,21 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// A conversation to show, as when a text's notification is clicked;
     /// the Messages pane selects it and clears it.
     var requestedThreadId: Int64?
+    /// The Messages page's selection and search, which outlive the page.
+    @ObservationIgnored let messages = MessagesState()
 
-    /// True between asking a nearby device to pair and it answering.
-    var isAwaitingPairing = false
+    /// True between asking a nearby device to pair and it answering, or
+    /// giving up after `pairingTimeout`.
+    var isAwaitingPairing = false {
+        didSet { if !isAwaitingPairing { pairingTimeoutTask?.cancel() } }
+    }
+    /// How long to wait for the phone to answer. KDE Connect gives up on a
+    /// request after 30 seconds too.
+    @ObservationIgnored var pairingTimeout: Duration = .seconds(30)
+    /// Ends the wait however pairing was started. It was a task on the
+    /// Nearby page, so pairing from the menu bar or the sidebar, or leaving
+    /// the page, left "Waiting…" up for good when the phone didn't answer.
+    @ObservationIgnored private var pairingTimeoutTask: Task<Void, Never>?
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
@@ -92,6 +142,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         self.deviceType = deviceType
         self.status = status
         self.smsThreads = smsThreads
+        self.hasThreads = !smsThreads.isEmpty
         self.unreadMessageCount = smsThreads.reduce(0) { $0 + $1.unreadCount }
     }
 
@@ -113,29 +164,9 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     var hasNowPlaying: Bool {
-        !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !(nowPlayingTitle ?? "").isBlank
     }
 
-    var activeTransferCount: Int {
-        transfers.filter { $0.status == .transferring }.count
-    }
-
-    /// One-line status used under the device name in lists.
-    var statusLine: String {
-        switch status {
-        case .connected:
-            var parts = ["Connected"]
-            if let batteryPercent { parts.append("\(batteryPercent)%") }
-            return parts.joined(separator: " · ")
-        case .available:
-            return isAwaitingPairing ? "Waiting for phone…" : "Ready to pair"
-        case .offline:
-            if let lastSeen {
-                return "Last seen \(lastSeen.formatted(.relative(presentation: .named)))"
-            }
-            return "Not nearby"
-        }
-    }
 
     // Actions
     func ping() { actions?.sendPing(to: id) }
@@ -145,7 +176,14 @@ final class DeviceViewModel: Identifiable, Hashable {
     func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
     func findMyPhone() { actions?.ringPhone(id) }
     func pair() {
+        pairingTimeoutTask?.cancel()
         isAwaitingPairing = true
+        let timeout = pairingTimeout
+        pairingTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.isAwaitingPairing = false
+        }
         actions?.pair(with: id)
     }
     func unpair() { actions?.unpair(deviceId: id) }
@@ -257,7 +295,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         }
         actions?.markThreadRead(threadId, on: id)
     }
-    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int(val * 100), deviceId: id) }
+    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int((val * 100).rounded()), deviceId: id) }
     func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }
     func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
     func nextMedia() { actions?.mediaAction("Next", deviceId: id) }

@@ -46,7 +46,7 @@ struct ActionTile: View {
             .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         }
         .glassButton()
-        .buttonBorderShape(.roundedRectangle(radius: 10))
+        .buttonBorderShape(.roundedRectangle(radius: Metrics.Radius.tile))
     }
 }
 
@@ -61,7 +61,7 @@ struct PopoverNotificationRow: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.title.isEmpty ? item.appName : item.title)
+                        Text(item.displayTitle)
                             .fontWeight(.medium)
                             .lineLimit(1)
                         Text(item.title.isEmpty ? "" : item.appName)
@@ -93,7 +93,7 @@ struct PopoverNotificationRow: View {
             }
         }
         // Indented to the row titles above, past their icons.
-        .padding(.leading, 36)
+        .padding(.leading, Metrics.popoverRowIndent)
         .padding(.trailing, 8)
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
@@ -109,9 +109,6 @@ struct PopoverMessageRow: View {
     @Binding var draft: String
     let open: () -> Void
     let send: () -> Void
-    @FocusState private var isFieldFocused: Bool
-
-    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -136,6 +133,7 @@ struct PopoverMessageRow: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Cancel reply")
+                        .accessibilityLabel("Cancel reply")
                 } else {
                     Text(date, format: .dateTime.hour().minute())
                         .font(.caption)
@@ -144,49 +142,61 @@ struct PopoverMessageRow: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .help("Reply")
+                        // Several rows each have one; the name says which.
+                        .accessibilityLabel("Reply to \(preview.title)")
                 }
             }
 
             if isReplying {
-                HStack(spacing: 6) {
-                    TextField("Text Message", text: $draft)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isFieldFocused)
-                        .onSubmit { if canSend { send() } }
-                    Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .font(.title3)
-                        .disabled(!canSend)
-                        .help("Send")
+                // The model sends its own copy of the draft, so the text
+                // passed back isn't needed.
+                InlineReplyField(placeholder: "Text Message", text: $draft, isCompact: true) { _ in
+                    send()
+                } onCancel: {
+                    isReplying = false
                 }
-                .controlSize(.small)
-                .onAppear { isFieldFocused = true }
             }
         }
         // Indented to the row titles above, past their icons.
-        .padding(.leading, 36)
+        .padding(.leading, Metrics.popoverRowIndent)
         .padding(.trailing, 8)
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
     }
 }
 
-/// A full-width row that highlights on hover, like an NSMenu item, with a
-/// detail or its key equivalent at the trailing edge.
+/// A full-width row that highlights on hover or keyboard focus, like an
+/// NSMenu item, with a detail or its key equivalent at the trailing edge.
 struct MenuRow: View {
-    let title: String
+    let title: LocalizedStringResource
     let systemImage: String
     /// A count or state shown at the trailing edge ("3", "2 unread").
-    var detail: String?
+    var detail: LocalizedStringResource?
     /// The key pressed with Command, if the row has an equivalent.
     var shortcut: Character?
     let action: () -> Void
     @State private var isHovering = false
+    /// The popover's focus, which the arrow keys move from row to row.
+    @Environment(\.popoverFocus) private var popoverFocus
+    /// Focus outside a popover, where nothing moves it but Tab.
+    @FocusState private var hasOwnFocus: Bool
 
     private var trailing: String? {
-        detail ?? shortcut.map { "⌘\(String($0).uppercased())" }
+        detail.map { String(localized: $0) } ?? shortcut.map { "⌘\(String($0).uppercased())" }
     }
+
+    /// The row's name in the popover's focus and its order of rows.
+    private var id: String { String(localized: title) }
+
+    private var isFocused: Bool {
+        popoverFocus.map { $0.wrappedValue == .row(id) } ?? hasOwnFocus
+    }
+
+    /// Focus is drawn as a menu draws it, the row highlighted: the hover
+    /// highlight alone left keyboard users with no sign of where they were.
+    private var isHighlighted: Bool { isHovering || isFocused }
+
+    private static let highlightedText = Color(nsColor: .selectedMenuItemTextColor)
 
     var body: some View {
         Button(action: action) {
@@ -203,18 +213,73 @@ struct MenuRow: View {
                 if let trailing {
                     Text(trailing)
                         .monospacedDigit()
-                        .foregroundStyle(isHovering ? AnyShapeStyle(.white.opacity(0.8)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(isHighlighted ? AnyShapeStyle(Self.highlightedText.opacity(0.8)) : AnyShapeStyle(.secondary))
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .foregroundStyle(isHovering ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(isHovering ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6, style: .continuous))
+            .foregroundStyle(isHighlighted ? AnyShapeStyle(Self.highlightedText) : AnyShapeStyle(.primary))
+            .background(isHighlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: Metrics.Radius.menuItem, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        // The whole row takes focus, as a menu item does, so the arrow
+        // keys can move to it.
+        .focusable()
+        .modifier(MenuRowFocus(popoverFocus: popoverFocus, ownFocus: $hasOwnFocus, title: id))
+        .focusEffectDisabled()
+        // Return chooses the focused row, as in a menu. Space is left to
+        // the button, which takes it when Keyboard Navigation is on.
+        .onKeyPress(.return) {
+            action()
+            return .handled
+        }
         .onHover { isHovering = $0 }
+        // In order down the popover, for the arrow keys to follow.
+        .preference(key: MenuRowOrder.self, value: [id])
+        // The title and its detail, not the "⌘Q" drawn for the eye:
+        // VoiceOver read the glyphs, and announces the shortcut itself.
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(detail.map { Text($0) } ?? Text(verbatim: ""))
         .modifier(OptionalShortcut(key: shortcut))
+    }
+}
+
+/// Where keyboard focus is in the popover: on the popover itself, which
+/// shows nothing, or on a menu row, named by its title.
+enum PopoverFocus: Hashable {
+    case popover
+    case row(String)
+}
+
+extension EnvironmentValues {
+    /// Set by the popover, so its menu rows share one focus that the arrow
+    /// keys can move.
+    @Entry var popoverFocus: FocusState<PopoverFocus?>.Binding? = nil
+}
+
+/// The titles of the menu rows on show, top to bottom. Preferences are
+/// gathered in the order the views are laid out, so the arrow keys follow
+/// whichever rows the popover has at the moment.
+struct MenuRowOrder: PreferenceKey {
+    static var defaultValue: [String] { [] }
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value += nextValue()
+    }
+}
+
+private struct MenuRowFocus: ViewModifier {
+    let popoverFocus: FocusState<PopoverFocus?>.Binding?
+    let ownFocus: FocusState<Bool>.Binding
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let popoverFocus {
+            content.focused(popoverFocus, equals: .row(title))
+        } else {
+            content.focused(ownFocus)
+        }
     }
 }
 

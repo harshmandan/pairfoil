@@ -8,6 +8,9 @@ import SwiftUI
 struct NotificationsPane: View {
     let device: DeviceViewModel
     @State private var isConfirmingDismissAll = false
+    /// The notification whose reply field is open. One at a time, so
+    /// there's never a question of which field Return and Escape are for.
+    @State private var replyingTo: PhoneNotification.ID?
     /// Rows have no insets of their own: the inset list style already keeps
     /// each row in from the sides, so a row is exactly its card, and a swipe
     /// uncovers Dismiss right at the card's edge. (`contentMargins` would
@@ -45,6 +48,9 @@ struct NotificationsPane: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                     }
+                    // "WhatsApp, 3", a heading to jump between apps by.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 4)
                     .padding(.top, 20)
                     .padding(.bottom, 6)
@@ -52,7 +58,8 @@ struct NotificationsPane: View {
                     .listRowSeparator(.hidden)
 
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { index, notification in
-                        NotificationRow(notification: notification, device: device)
+                        NotificationRow(notification: notification, device: device,
+                                        isReplying: Binding($replyingTo, is: notification.id))
                             .listRowInsets(Self.rowInsets)
                             .listRowSeparator(.hidden)
                             // The card is part of the row, not the row's
@@ -114,79 +121,27 @@ struct NotificationsPane: View {
 private struct NotificationRow: View {
     let notification: PhoneNotification
     let device: DeviceViewModel
+    /// Whether this row's reply field is the open one. The pane keeps which
+    /// one that is, so only one is ever open.
+    @Binding var isReplying: Bool
 
-    @State private var isReplying = false
     @State private var reply = ""
-    @State private var isExpanded = false
-    @FocusState private var isReplyFocused: Bool
-
-    /// A long message is cut to a few lines until asked for, so one
-    /// notification can't push the rest of the page out of sight.
-    private var isLong: Bool {
-        notification.text.count > 280 || notification.text.filter(\.isNewline).count > 3
-    }
-
-    /// A picture of who it's from. The app's own glyph is on the group, not here.
-    private var photo: NSImage? {
-        guard !notification.imageIsGlyph, let data = notification.imageData else { return nil }
-        return NotificationAppIcon.image(data)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 8) {
-                if let photo {
-                    Image(nsImage: photo)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 28, height: 28)
-                        .clipShape(.circle)
-                        .accessibilityHidden(true)
-                } else if notification.isFromSystem, notification.imageIsGlyph {
-                    // Android's own icon for this notification: battery, Wi-Fi.
-                    NotificationAppIcon(appName: notification.appName, glyph: notification.imageData, size: 28)
-                }
-                Text(notification.title.isEmpty ? notification.appName : notification.title)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                Spacer()
-                Text(notification.date, format: .relative(presentation: .named))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if notification.isRedacted {
-                RedactedText()
-            } else if !notification.conversation.isEmpty {
-                ConversationText(notification: notification)
-                    .lineLimit(isLong && !isExpanded ? 4 : nil)
-            } else if !notification.text.isEmpty {
-                // The message is the content, so it isn't greyed out.
-                Text(notification.text)
-                    .textSelection(.enabled)
-                    .lineLimit(isLong && !isExpanded ? 4 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            // Long text is never empty, so this follows either kind of message.
-            if isLong, !notification.isRedacted {
-                Button(isExpanded ? "Show Less" : "Show More") { isExpanded.toggle() }
-                    .buttonStyle(.link)
-                    .font(.callout)
-            }
+            // The app's own glyph and name are on the group, not here.
+            NotificationHeaderLine(notification: notification, leading: .sender)
+            NotificationContent(notification: notification, lineLimit: 4, isExpandable: true)
 
             if isReplying {
-                HStack(spacing: 8) {
-                    TextField("Reply to \(notification.title.isEmpty ? notification.appName : notification.title)", text: $reply)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isReplyFocused)
-                        .onSubmit(sendReply)
-                    Button("Cancel") { isReplying = false }
-                        .keyboardShortcut(.cancelAction)
-                    Button("Send", action: sendReply)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                InlineReplyField(placeholder: "Reply to \(notification.displayTitle)", text: $reply) { text in
+                    device.reply(to: notification, text: text)
+                    reply = ""
+                    isReplying = false
+                } onCancel: {
+                    isReplying = false
                 }
                 .padding(.top, 6)
-                .onAppear { isReplyFocused = true }
             } else {
                 NotificationQuickActions(notification: notification, device: device) { isReplying = true }
                     .padding(.top, 6)
@@ -196,7 +151,8 @@ private struct NotificationRow: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
-        .animation(.default, value: isExpanded)
+        // One group per notification, its buttons inside it.
+        .accessibilityElement(children: .contain)
         .contextMenu {
             if let code = notification.code {
                 Button("Copy Code \(code)") { NotificationPlugin.copyToPasteboard(code) }
@@ -212,14 +168,6 @@ private struct NotificationRow: View {
                 NSPasteboard.general.setString(notification.text, forType: .string)
             }
         }
-    }
-
-    private func sendReply() {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        device.reply(to: notification, text: text)
-        reply = ""
-        isReplying = false
     }
 }
 

@@ -104,7 +104,7 @@ private struct DropOverlay: View {
 /// Says what's missing and why, with the one button that turns it on.
 struct PermissionBanner: View {
     let systemImage: String
-    let message: String
+    let message: LocalizedStringKey
     let action: () -> Void
 
     var body: some View {
@@ -137,20 +137,23 @@ struct NearbyDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Nearby on your network")
                     .foregroundStyle(.secondary)
             }
 
             if device.isAwaitingPairing {
                 VStack(spacing: 10) {
+                    // The line under it says what's being waited for.
                     ProgressView()
+                        .accessibilityHidden(true)
                     Text("Accept the request on \(device.name) to finish pairing.")
                         .foregroundStyle(.secondary)
                     if let key = device.pairingVerificationKey {
                         VerificationKeyView(key: key, deviceName: device.name)
                             .padding(12)
                             .frame(maxWidth: .infinity)
-                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                     }
                 }
                 .frame(minHeight: 64)
@@ -173,12 +176,6 @@ struct NearbyDeviceView: View {
         }
         .frame(maxWidth: 380)
         .padding(32)
-        .task(id: device.isAwaitingPairing) {
-            // The phone may ignore the request; don't spin forever.
-            guard device.isAwaitingPairing else { return }
-            try? await Task.sleep(for: .seconds(30))
-            device.isAwaitingPairing = false
-        }
     }
 }
 
@@ -198,7 +195,8 @@ struct OfflineDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
-                Text(device.statusLine)
+                    .accessibilityAddTraits(.isHeader)
+                DeviceStatusLine(device: device)
                     .foregroundStyle(.secondary)
             }
 
@@ -253,6 +251,7 @@ struct OnboardingView: View {
                     .accessibilityHidden(true)
                 Text("Connect Your Android Phone")
                     .font(.largeTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Pairfoil works with the free KDE Connect app.")
                     .font(.title3)
                     .foregroundStyle(.secondary)
@@ -266,7 +265,7 @@ struct OnboardingView: View {
                     }
                 })
                 step(2, "Join the same Wi-Fi network as this Mac", detail: { EmptyView() })
-                step(3, "In KDE Connect, tap “\(DeviceIdentity.shared.deviceName)” and request pairing", detail: { EmptyView() })
+                step(3, "In KDE Connect, tap “\(DeviceIdentity.current?.deviceName ?? String(localized: "this Mac"))” and request pairing", detail: { EmptyView() })
             }
             .frame(width: 400, alignment: .leading)
 
@@ -275,14 +274,7 @@ struct OnboardingView: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     MacPermissionRows()
-                    PermissionRow(
-                        title: "Phone drive",
-                        detail: "Show your phone in Finder as a drive once it's paired. KDE Connect on the phone asks for file access.",
-                        systemImage: "folder",
-                        status: .unknown
-                    ) {
-                        PhoneDriveToggle()
-                    }
+                    PhoneDriveRow()
                 }
                 .padding(6)
             } label: {
@@ -293,6 +285,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
+                        .accessibilityHidden(true)
                     Text("Looking for devices…")
                         .foregroundStyle(.secondary)
                 }
@@ -302,14 +295,17 @@ struct OnboardingView: View {
         }
     }
 
-    private func step(_ number: Int, _ title: String, @ViewBuilder detail: () -> some View) -> some View {
+    private func step(_ number: Int, _ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: "\(number).circle.fill")
                 .font(.title3)
                 .foregroundStyle(.tint)
-                .accessibilityLabel("Step \(number)")
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
+                // "Step 1, Install KDE Connect…" in one stop; the store
+                // links under it stay links.
                 Text(title)
+                    .accessibilityLabel(Text("Step \(number), \(Text(title))"))
                 detail()
             }
         }
@@ -330,6 +326,7 @@ struct PairRequestSheet: View {
             VStack(spacing: 6) {
                 Text("Pair with \(request.deviceName)?")
                     .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Only accept if you just started pairing on \(request.deviceName).")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -339,7 +336,7 @@ struct PairRequestSheet: View {
                 VerificationKeyView(key: key, deviceName: request.deviceName)
                     .padding(12)
                     .frame(maxWidth: .infinity)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
             }
 
             HStack(spacing: 12) {
@@ -385,6 +382,7 @@ struct ConnectByIPSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connect by Address")
                     .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
                 Text("Use your phone's Wi-Fi IP address (Settings › About phone › Status), or its Tailscale address or name to connect from anywhere.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -410,6 +408,7 @@ struct ConnectByIPSheet: View {
             HStack {
                 if isResolving {
                     ProgressView().controlSize(.small)
+                        .accessibilityLabel("Connecting")
                 }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }

@@ -115,6 +115,34 @@ which sends a packet.
 - A few plugins (`MacMediaPlugin`, `MacVolumePlugin`, `SftpPlugin`) are
   `nonisolated` classes because they keep state on a private queue. Their
   protocol methods are still called from the main actor.
+- Value types that are made or read off the main thread (parsed packets,
+  SMS messages and conversations, Tailscale status, phone-drive files) are
+  `nonisolated` and `Sendable`.
+- System callbacks don't always come on the main thread. UserNotifications
+  calls its delegate and completion handlers on its own queue, so those
+  closures are marked `@Sendable` and hop to the main actor themselves, and
+  `NotificationPlugin` uses the async `didReceive` so Swift runs it on the
+  main actor. A closure written in main-actor code and handed to an API that
+  isn't annotated for concurrency is taken to be main-actor code; in Swift 6
+  mode it traps if the API calls it elsewhere.
+- The app, share extension and both test targets build in Swift 6 mode, so
+  a data race is a compile error and a closure that runs off the actor it was
+  written for traps at run time. Use `nonisolated(unsafe)` only with a comment
+  saying what makes it safe (a lock, a single queue, a happens-before edge).
+
+## Text and translation
+
+- Words the user sees are localisable. A literal passed to `Text`, `Button`,
+  `Label` and other SwiftUI views already is; a component that takes words
+  takes a `LocalizedStringKey` (or `LocalizedStringResource` where it also
+  needs the words as a `String`). Words built in code, and those handed to
+  AppKit or UserNotifications, use `String(localized:)`.
+- Names, messages and anything else that comes from the phone are shown
+  as they are, and log messages stay in English.
+- The compiler extracts the strings (`SWIFT_EMIT_LOC_STRINGS`) and Xcode
+  adds them to `Pairfoil/Resources/Localizable.xcstrings` (and the Share
+  extension's own catalog) when it builds. The catalog is English only for
+  now.
 
 ## Adding a plugin
 

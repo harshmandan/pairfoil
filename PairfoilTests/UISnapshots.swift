@@ -16,7 +16,8 @@ import ScreenCaptureKit
 
 @MainActor
 @Suite struct UISnapshots {
-    static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_SNAPSHOT_DIR"]
+    // nonisolated: the @Test trait reads it outside the suite's main actor.
+    nonisolated static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_SNAPSHOT_DIR"]
 
     @Test(.enabled(if: outputDirectory != nil))
     func renderScreens() async throws {
@@ -120,27 +121,18 @@ import ScreenCaptureKit
            !only.split(separator: ",").contains(where: { url.lastPathComponent.hasPrefix($0) }) {
             return
         }
-        // PAIRFOIL_SNAPSHOT_QUIET=1 keeps the window behind everything and
-        // leaves focus where it is, at the cost of an inactive look.
-        let quiet = environment["PAIRFOIL_SNAPSHOT_QUIET"] != nil
         let style: NSWindow.StyleMask = titled
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             : [.borderless]
-        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size), styleMask: style, backing: .buffered, defer: false)
+        let window = SnapshotWindow(contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size), styleMask: style, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.backgroundColor = .windowBackgroundColor
         window.contentViewController = NSHostingController(rootView: view.frame(width: size.width, height: size.height))
         window.setContentSize(size)
-        // Active, as people see the window they're using: accent-coloured
-        // selection and a toolbar that isn't dimmed.
-        if quiet {
-            window.orderBack(nil)
-        } else {
-            NSApp.setActivationPolicy(.regular)
-            NSApp.activate(ignoringOtherApps: true)
-            window.makeKeyAndOrderFront(nil)
-        }
+        // Behind everything and without taking focus; SnapshotWindow still
+        // draws as the active window.
+        SnapshotDrawing.present(window)
         defer { window.close() }
 
         try await Task.sleep(for: .milliseconds(900))

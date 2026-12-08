@@ -16,7 +16,7 @@ final class PingPlugin: PairfoilPlugin {
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
 
         let content = UNMutableNotificationContent()
-        content.title = "Ping from \(deviceName)"
+        content.title = String(localized: "Ping from \(deviceName)")
         content.body = message
         content.sound = .default
         // Names its phone, so unpairing it can take the banner down.
@@ -28,7 +28,9 @@ final class PingPlugin: PairfoilPlugin {
             trigger: nil
         )
 
-        UNUserNotificationCenter.current().add(request) { error in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
             if let error = error {
                 PairfoilLog("[PingPlugin] Error delivering ping notification: \(error)")
             }

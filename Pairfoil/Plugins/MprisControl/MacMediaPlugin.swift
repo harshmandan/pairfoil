@@ -125,7 +125,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
         let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volumePercent(of:)) ?? 0
         return NetworkPacket(type: PacketType.mpris, body: [
             "player": Self.playerName,
-            "title": state?.title ?? "Media on this Mac",
+            "title": state?.title ?? String(localized: "Media on this Mac"),
             "artist": state?.artist ?? "",
             "album": state?.album ?? "",
             "isPlaying": state?.isPlaying ?? SystemAudio.isPlaying(),
@@ -170,7 +170,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
             onProgress: { _ in },
             onComplete: { [weak self] _ in
                 try? FileManager.default.removeItem(at: file)
-                self?.queue.async { self?.uploaders[id] = nil }
+                self?.queue.async { [weak self] in self?.uploaders[id] = nil }
             }
         )
     }

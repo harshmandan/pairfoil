@@ -8,6 +8,10 @@
 //    TEST_RUNNER_PAIRFOIL_MARKETING_DIR=/path xcodebuild test ... \
 //      -only-testing:PairfoilTests/MarketingCaptures
 //
+//
+//  Captures stay behind other windows and never take focus, so the window
+//  draws in its inactive style. For release graphics with the active look,
+//  add TEST_RUNNER_PAIRFOIL_SNAPSHOT_FRONT=1 (it brings Pairfoil to the front).
 
 import Testing
 import SwiftUI
@@ -16,7 +20,8 @@ import AppKit
 
 @MainActor
 @Suite struct MarketingCaptures {
-    static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_MARKETING_DIR"]
+    // nonisolated: the @Test trait reads it outside the suite's main actor.
+    nonisolated static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_MARKETING_DIR"]
 
     @Test(.enabled(if: outputDirectory != nil))
     func captureScreens() async throws {
@@ -39,19 +44,17 @@ import AppKit
         }
     }
 
-    /// Hosts the view in an on-screen, key window (so selection and prominent
-    /// buttons draw in their active colours) and caches the window at 2x.
+    /// Hosts the view in a window that draws as key (so selection and prominent
+    /// buttons draw in their active colours), kept behind other windows, and
+    /// caches it at 2x.
     private func capture<V: View>(_ view: V, size: CGSize?, dark: Bool, titled: Bool = true, scale: CGFloat = 2, to url: URL) async throws {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-
         let hosting = NSHostingController(rootView: AnyView(
             size.map { AnyView(view.frame(width: $0.width, height: $0.height)) } ?? AnyView(view)
         ))
         let style: NSWindow.StyleMask = titled
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             : [.borderless]
-        let window = NSWindow(contentViewController: hosting)
+        let window = SnapshotWindow(contentViewController: hosting)
         window.styleMask = style
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -59,8 +62,7 @@ import AppKit
         window.title = "Pairfoil"
         if let size { window.setContentSize(size) }
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
+        SnapshotDrawing.present(window)
         defer { window.close() }
 
         try await Task.sleep(for: .milliseconds(1500))

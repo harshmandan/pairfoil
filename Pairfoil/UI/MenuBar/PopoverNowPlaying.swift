@@ -1,5 +1,5 @@
 //
-//  MenuBarView+NowPlaying.swift
+//  PopoverNowPlaying.swift
 //  Pairfoil
 //
 //  What the phone is playing, with play, pause and next.
@@ -7,8 +7,10 @@
 
 import SwiftUI
 
-extension MenuBarView {
-    func nowPlayingCard(_ device: DeviceViewModel) -> some View {
+struct PopoverNowPlaying: View {
+    let device: DeviceViewModel
+
+    var body: some View {
         PopoverCard {
             HStack(spacing: 10) {
                 Group {
@@ -34,6 +36,8 @@ extension MenuBarView {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
+                // "Song, Artist" in one stop, as the two lines read.
+                .accessibilityElement(children: .combine)
 
                 Spacer(minLength: 4)
 

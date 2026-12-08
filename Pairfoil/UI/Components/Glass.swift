@@ -25,7 +25,7 @@ extension View {
 
     /// A card in the content layer. Liquid Glass belongs to controls and
     /// navigation, so content gets a quiet fill instead, like a grouped form.
-    func contentCard(radius: CGFloat = 16) -> some View {
+    func contentCard(radius: CGFloat = Metrics.Radius.card) -> some View {
         background(Color(nsColor: .quaternarySystemFill), in: .rect(cornerRadius: radius, style: .continuous))
     }
 
@@ -77,7 +77,7 @@ extension View {
 
 /// A round glass button with a symbol, and optionally a caption under it.
 struct GlassCircleButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
     var size: CGFloat = 44
     var isProminent = false
@@ -90,6 +90,8 @@ struct GlassCircleButton: View {
                 .font(.caption)
                 .lineLimit(1)
                 .fixedSize()
+                // The button already says it: VoiceOver read the name twice.
+                .accessibilityHidden(true)
         }
         .help(title)
     }
@@ -135,8 +137,8 @@ struct GroupCardBackground: View {
 
     var body: some View {
         UnevenRoundedRectangle(
-            topLeadingRadius: isFirst ? 16 : 0, bottomLeadingRadius: isLast ? 16 : 0,
-            bottomTrailingRadius: isLast ? 16 : 0, topTrailingRadius: isFirst ? 16 : 0,
+            topLeadingRadius: isFirst ? Metrics.Radius.card : 0, bottomLeadingRadius: isLast ? Metrics.Radius.card : 0,
+            bottomTrailingRadius: isLast ? Metrics.Radius.card : 0, topTrailingRadius: isFirst ? Metrics.Radius.card : 0,
             style: .continuous
         )
         .fill(Color(nsColor: .quaternarySystemFill))
@@ -221,10 +223,10 @@ struct StatusPill: View {
 
 /// A section heading over a card.
 struct PanelHeader<Trailing: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+    init(_ title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
         self.title = title
         self.trailing = trailing()
     }
@@ -233,6 +235,7 @@ struct PanelHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }
@@ -263,11 +266,11 @@ struct GlassPage<Content: View>: View {
 
 /// A titled card, with an optional note under it.
 struct GlassSection<Content: View>: View {
-    let title: String
-    var footer: String?
+    let title: LocalizedStringKey
+    var footer: LocalizedStringKey?
     @ViewBuilder var content: Content
 
-    init(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, footer: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.footer = footer
         self.content = content()
@@ -295,6 +298,24 @@ extension View {
         padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What a glass section says while it has nothing to list, in the place
+/// its first row would be.
+struct EmptyStateRow: View {
+    let text: LocalizedStringKey
+    let systemImage: String
+
+    init(_ text: LocalizedStringKey, systemImage: String) {
+        self.text = text
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .foregroundStyle(.secondary)
+            .glassRow()
     }
 }
 

@@ -32,7 +32,7 @@ enum SIMNames {
     }
 
     static func label(for sim: PhoneSIM, deviceId: String, in json: String) -> String {
-        decode(json)["\(deviceId)/\(sim.id)"] ?? "SIM \(sim.number)"
+        decode(json)["\(deviceId)/\(sim.id)"] ?? String(localized: "SIM \(sim.number)")
     }
 
     static func name(for sim: PhoneSIM, deviceId: String, in json: String) -> String {

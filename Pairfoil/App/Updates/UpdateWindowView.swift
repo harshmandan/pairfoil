@@ -18,6 +18,7 @@ struct UpdateWindowView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(subtitle)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -29,23 +30,24 @@ struct UpdateWindowView: View {
         }
         .padding(20)
         .frame(width: 480)
+        .keepsDockPresence()
     }
 
     private var title: String {
         switch controller.state {
-        case .available(let release), .installing(let release, _): "Pairfoil \(release.version) is available"
-        case .upToDate: "Pairfoil is up to date"
-        case .failed: "Update failed"
-        case .checking, .idle: "Checking for updates…"
+        case .available(let release), .installing(let release, _): String(localized: "Pairfoil \(release.version) is available")
+        case .upToDate: String(localized: "Pairfoil is up to date")
+        case .failed: String(localized: "Update failed")
+        case .checking, .idle: String(localized: "Checking for updates…")
         }
     }
 
     private var subtitle: String {
         switch controller.state {
-        case .available, .installing: "You have version \(controller.currentVersion)."
-        case .upToDate: "Version \(controller.currentVersion) is the newest version."
+        case .available, .installing: String(localized: "You have version \(controller.currentVersion).")
+        case .upToDate: String(localized: "Version \(controller.currentVersion) is the newest version.")
         case .failed(let message): message
-        case .checking, .idle: "Looking for a newer version on GitHub."
+        case .checking, .idle: String(localized: "Looking for a newer version on GitHub.")
         }
     }
 
@@ -88,8 +90,10 @@ struct UpdateWindowView: View {
             }
 
         case .checking, .idle:
+            // The title over it says it's checking.
             ProgressView()
                 .progressViewStyle(.linear)
+                .accessibilityHidden(true)
 
         case .upToDate:
             HStack {
@@ -125,9 +129,11 @@ struct ReleaseNotesView: View {
                         Text(inline(text))
                             .font(.headline)
                             .padding(.top, 6)
+                            .accessibilityAddTraits(.isHeader)
                     case .bullet(let text):
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("•").foregroundStyle(.secondary)
+                            Text(verbatim: "•").foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
                             Text(inline(text))
                         }
                     case .paragraph(let text):

@@ -63,7 +63,7 @@ private struct PhoneFilesSection: View {
                 // Saved when the address is finished (Return, or leaving the
                 // field), not per keystroke: each save reconnects ADB, and a
                 // half-typed address only fails.
-                TextField("Wireless debugging address", text: $address, prompt: Text("192.168.1.20:37123"))
+                TextField("Wireless debugging address", text: $address, prompt: Text(verbatim: "192.168.1.20:37123"))
                     .focused($isEditingAddress)
                     .onSubmit(saveAddress)
                     .onChange(of: isEditingAddress) { if !isEditingAddress { saveAddress() } }

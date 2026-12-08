@@ -1,5 +1,5 @@
 //
-//  MenuBarView+Pairing.swift
+//  PopoverPairing.swift
 //  Pairfoil
 //
 //  A pairing request, nearby phones to pair with, and what the popover
@@ -8,8 +8,11 @@
 
 import SwiftUI
 
-extension MenuBarView {
-    func pairRequestCard(_ request: PairRequestViewModel) -> some View {
+struct PopoverPairRequest: View {
+    let request: PairRequestViewModel
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
@@ -19,6 +22,7 @@ extension MenuBarView {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Pairing Request")
                             .font(.subheadline.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
                         Text("\(request.deviceName) wants to pair")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -45,12 +49,19 @@ extension MenuBarView {
             }
         }
     }
+}
 
-    var emptyCard: some View {
+/// No phone connected: none paired yet, or the paired ones are away.
+struct PopoverEmpty: View {
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             HStack(spacing: 10) {
+                // The text beside it says it's looking.
                 ProgressView()
                     .controlSize(.small)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(appModel.offlineDevices.isEmpty ? "No Devices" : "Not Connected")
                         .font(.subheadline.weight(.medium))
@@ -65,13 +76,19 @@ extension MenuBarView {
             }
         }
     }
+}
 
-    var nearbyCard: some View {
+/// Phones nearby that aren't paired, each with a Pair button.
+struct PopoverNearby: View {
+    let appModel: PairfoilAppModel
+
+    var body: some View {
         PopoverCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nearby")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
                 ForEach(appModel.availableDevices) { device in
                     HStack(spacing: 10) {
                         DeviceSymbol(type: device.deviceType, isActive: false)
@@ -81,9 +98,11 @@ extension MenuBarView {
                         Spacer()
                         if device.isAwaitingPairing {
                             ProgressView().controlSize(.small)
+                                .accessibilityLabel("Waiting for \(device.name)")
                         } else {
                             Button("Pair") { device.pair() }
                                 .controlSize(.small)
+                                .accessibilityLabel("Pair with \(device.name)")
                         }
                     }
                     if device.isAwaitingPairing, let key = device.pairingVerificationKey {

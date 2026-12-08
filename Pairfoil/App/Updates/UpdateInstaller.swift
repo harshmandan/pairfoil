@@ -23,14 +23,14 @@ nonisolated enum UpdateFailure: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .download(let reason): "The download failed: \(reason)"
-        case .checksumMismatch: "The download was damaged. Try again."
-        case .extractFailed, .noAppInArchive: "The download didn't contain a usable copy of Pairfoil."
-        case .wrongApp: "The download isn't Pairfoil."
-        case .versionMismatch(let expected, let found): "Expected Pairfoil \(expected) but the download is \(found)."
-        case .untrustedSignature: "The download isn't signed by Pairfoil's developer, so it wasn't installed."
-        case .notWritable: "Pairfoil can't replace itself in its current folder. Download the update and install it by hand."
-        case .replaceFailed(let reason): "Pairfoil couldn't be replaced: \(reason)"
+        case .download(let reason): String(localized: "The download failed: \(reason)")
+        case .checksumMismatch: String(localized: "The download was damaged. Try again.")
+        case .extractFailed, .noAppInArchive: String(localized: "The download didn't contain a usable copy of Pairfoil.")
+        case .wrongApp: String(localized: "The download isn't Pairfoil.")
+        case .versionMismatch(let expected, let found): String(localized: "Expected Pairfoil \(expected) but the download is \(found).")
+        case .untrustedSignature: String(localized: "The download isn't signed by Pairfoil's developer, so it wasn't installed.")
+        case .notWritable: String(localized: "Pairfoil can't replace itself in its current folder. Download the update and install it by hand.")
+        case .replaceFailed(let reason): String(localized: "Pairfoil couldn't be replaced: \(reason)")
         }
     }
 }
@@ -44,9 +44,9 @@ nonisolated struct UpdateInstaller: Sendable {
         var message: String {
             switch self {
             case .downloading(let received, let expected):
-                "Downloading… \(received.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))"
-            case .verifying: "Verifying…"
-            case .installing: "Installing…"
+                String(localized: "Downloading… \(received.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))")
+            case .verifying: String(localized: "Verifying…")
+            case .installing: String(localized: "Installing…")
             }
         }
 

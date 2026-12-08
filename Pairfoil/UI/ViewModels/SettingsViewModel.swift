@@ -15,11 +15,11 @@ import ServiceManagement
 final class SettingsViewModel {
     static let shared = SettingsViewModel()
 
-    var deviceName: String = DeviceIdentity.shared.deviceName
-    var deviceId: String = DeviceIdentity.shared.deviceId
-    var certificateFingerprint: String = DeviceIdentity.shared.certificateFingerprint
+    var deviceName: String = DeviceIdentity.current?.deviceName ?? ""
+    var deviceId: String = DeviceIdentity.current?.deviceId ?? ""
+    var certificateFingerprint: String = DeviceIdentity.current?.certificateFingerprint ?? ""
     var pairedDevices: [PairedDevice] = []
-    var launchAtLogin: Bool = false
+    var launchAtLogin: LaunchAtLoginState = .off
     var tailscaleStatus: TailscaleStatus = .notInstalled
     var isTailscaleDiscoveryEnabled: Bool = TailscaleDiscovery.isEnabled {
         didSet {
@@ -29,6 +29,11 @@ final class SettingsViewModel {
         }
     }
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    /// How a paired device is doing right now, by ID, when the app knows;
+    /// nil for one that isn't around.
+    @ObservationIgnored var liveStatus: (String) -> [DeviceStatusItem]? = { _ in nil }
+    /// Where the paired devices are read from; tests give their own.
+    @ObservationIgnored private var trustStore = TrustStore.shared
 
     private var isMockMode: Bool = false
 
@@ -36,6 +41,8 @@ final class SettingsViewModel {
         self.isMockMode = isMock
         if !isMock {
             refresh()
+            follow(TrustStore.shared)
+            liveStatus = { id in PairfoilAppModel.shared.pairedDevices.first { $0.id == id }?.statusItems }
             PairfoilService.shared.$tailscaleStatus
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.tailscaleStatus = $0 }
@@ -45,20 +52,35 @@ final class SettingsViewModel {
 
     func refresh() {
         guard !isMockMode else { return }
-        self.deviceName = DeviceIdentity.shared.deviceName
-        self.deviceId = DeviceIdentity.shared.deviceId
-        self.certificateFingerprint = DeviceIdentity.shared.certificateFingerprint
+        self.deviceName = DeviceIdentity.current?.deviceName ?? ""
+        self.deviceId = DeviceIdentity.current?.deviceId ?? ""
+        self.certificateFingerprint = DeviceIdentity.current?.certificateFingerprint ?? ""
         reloadPairedDevices()
         self.checkLaunchAtLoginStatus()
     }
 
-    func saveDeviceName(_ newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        self.deviceName = trimmed
-        DeviceIdentity.shared.deviceName = trimmed
-        UserDefaults.standard.set(trimmed, forKey: "pairfoil_device_name")
+    /// The name as the phone will show it: KDE Connect drops these
+    /// characters and keeps 32, so the Mac keeps what the phone would.
+    /// Nil when nothing is left.
+    nonisolated static func cleanedDeviceName(_ name: String) -> String? {
+        let cleaned = DeviceInfo.cleanName(name).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Saves and advertises a new name for this Mac, cleaned as the phone
+    /// would clean it. Returns the name in use afterwards: the old one when
+    /// nothing was left of the new.
+    @discardableResult
+    func saveDeviceName(_ newName: String) -> String {
+        guard let cleaned = Self.cleanedDeviceName(newName), cleaned != deviceName else { return deviceName }
+        self.deviceName = cleaned
+        guard !isMockMode else { return cleaned }
+        UserDefaults.standard.set(cleaned, forKey: DeviceIdentity.deviceNameKey)
+        // Without an identity nothing is running to advertise the new name.
+        guard let identity = DeviceIdentity.current else { return cleaned }
+        identity.deviceName = cleaned
         PairfoilService.shared.refreshAdvertisement()
+        return cleaned
     }
 
     func unpair(deviceId: String) {
@@ -71,37 +93,78 @@ final class SettingsViewModel {
             get: { device[keyPath: setting] },
             set: { value in
                 guard !self.isMockMode else { return }
-                TrustStore.shared.updateSetting(deviceId: device.deviceId, setting, to: value)
+                self.trustStore.updateSetting(deviceId: device.deviceId, setting, to: value)
+                // At once, so the switch moves with the click; the store's
+                // own announcement comes a turn later.
                 self.reloadPairedDevices()
             }
         )
     }
 
+    /// The device's status line, as the sidebar and menu bar show it.
+    func statusItems(for device: PairedDevice) -> [DeviceStatusItem] {
+        liveStatus(device.deviceId) ?? DeviceStatusItem.away(lastSeen: device.lastSeenDate)
+    }
+
     /// Port the TCP listener actually bound, which peers dial back on.
-    var listeningPort: Int { DeviceIdentity.shared.advertisedTCPPort }
+    var listeningPort: Int { DeviceIdentity.current?.advertisedTCPPort ?? 0 }
+
+    /// Keeps the list in step with the trust store. It was read only when
+    /// Settings opened, so a phone paired, or unpaired from the phone, while
+    /// Settings was open didn't appear or go, and its switches wrote to a
+    /// pairing that was gone.
+    func follow(_ store: TrustStore) {
+        trustStore = store
+        reloadPairedDevices()
+        // The store announces on the main thread once a change has landed.
+        store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.reloadPairedDevices() }
+            .store(in: &cancellables)
+    }
 
     private func reloadPairedDevices() {
-        self.pairedDevices = TrustStore.shared.pairedDevices.values
+        self.pairedDevices = trustStore.pairedDevices.values
             .sorted { $0.deviceName.localizedStandardCompare($1.deviceName) == .orderedAscending }
     }
 
-    private func checkLaunchAtLoginStatus() {
-        let service = SMAppService.mainApp
-        self.launchAtLogin = (service.status == .enabled)
+    /// Reads the real status again. Called when Settings opens and whenever
+    /// Pairfoil becomes active, since the switch in System Settings › General
+    /// › Login Items changes it without telling us.
+    func checkLaunchAtLoginStatus() {
+        guard !isMockMode else { return }
+        launchAtLogin = LaunchAtLoginState(SMAppService.mainApp.status)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        guard !isMockMode else { return }
+        if enabled, launchAtLogin == .needsApproval {
+            // Registering again can't turn it back on: only the user can, in
+            // System Settings.
+            openLoginItemsSettings()
+            return
+        }
         let service = SMAppService.mainApp
         do {
             if enabled, service.status != .enabled {
                 try service.register()
-            } else if !enabled, service.status == .enabled {
+            } else if !enabled, service.status == .enabled || service.status == .requiresApproval {
                 try service.unregister()
             }
         } catch {
             PairfoilLog("[SettingsViewModel] Failed to toggle launch at login: \(error)")
         }
         checkLaunchAtLoginStatus()
+        // register() can succeed and still leave the item waiting, when the
+        // user turned Pairfoil off in Login Items; send them where they can
+        // turn it on.
+        if enabled, launchAtLogin == .needsApproval {
+            openLoginItemsSettings()
+        }
+    }
+
+    func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     // MARK: - Mocks for Previews
@@ -121,11 +184,33 @@ final class SettingsViewModel {
                 pairedDate: Date().addingTimeInterval(-86400 * 5)
             )
         ]
-        vm.launchAtLogin = true
+        vm.launchAtLogin = .on
         vm.tailscaleStatus = .running(selfIP: "100.101.42.7", phones: [
             TailscalePeer(name: "Pixel 9 Pro", ip: "100.88.17.53")
         ])
         return vm
     }
     #endif
+}
+
+/// What the Open at Login switch shows, from SMAppService's status.
+nonisolated enum LaunchAtLoginState: Equatable {
+    case on
+    case off
+    /// Registered, but turned off in System Settings › General › Login Items.
+    /// Only the user can turn it back on there.
+    case needsApproval
+
+    init(_ status: SMAppService.Status) {
+        switch status {
+        case .enabled: self = .on
+        case .requiresApproval: self = .needsApproval
+        // .notFound: the system has no record of the app, as for a copy run
+        // from a build folder. Off is the truth for the switch.
+        case .notRegistered, .notFound: self = .off
+        @unknown default: self = .off
+        }
+    }
+
+    var isOn: Bool { self == .on }
 }

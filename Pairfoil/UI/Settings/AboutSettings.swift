@@ -20,6 +20,7 @@ struct AboutSettings: View {
                         .accessibilityHidden(true)
                     Text("Pairfoil")
                         .font(.title2.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
                     Text(PairfoilCredits.version)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -35,16 +36,14 @@ struct AboutSettings: View {
                     Button("Check Now") { updates.checkForUpdates() }
                 } label: {
                     Text("Software update")
-                    Text(lastCheckedText)
+                    lastChecked
                 }
             }
 
             Section {
-                LabeledContent("Based on") {
-                    Link("Tether by \(PairfoilCredits.author)", destination: PairfoilCredits.originalURL)
-                }
                 LabeledContent("Source code") {
-                    Link("github.com/harshmandan/pairfoil", destination: PairfoilCredits.sourceURL)
+                    // An address, not words: nothing to translate.
+                    Link(destination: PairfoilCredits.sourceURL) { Text(verbatim: "github.com/harshmandan/pairfoil") }
                 }
                 LabeledContent("Found a bug?") {
                     Link("Report an issue", destination: PairfoilCredits.issuesURL)
@@ -61,11 +60,15 @@ struct AboutSettings: View {
         .formStyle(.grouped)
     }
 
-    private var lastCheckedText: String {
+    @ViewBuilder
+    private var lastChecked: some View {
         if let release = updates.availableRelease {
-            return "Pairfoil \(release.version) is available."
+            Text("Pairfoil \(release.version.description) is available.")
+        } else if let date = updates.lastChecked {
+            // Settings can stay open for hours; "now" mustn't stay "now".
+            RelativeTimeText(date) { String(localized: "Last checked \($0).") }
+        } else {
+            Text("Not checked yet.")
         }
-        guard let date = updates.lastChecked else { return "Not checked yet." }
-        return "Last checked \(date.formatted(.relative(presentation: .named)))."
     }
 }

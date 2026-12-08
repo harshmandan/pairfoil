@@ -45,15 +45,20 @@ nonisolated enum MacBattery {
         return MacBatteryStatus(charge: total / count, isCharging: onPower, batteryCount: count)
     }
 
-    private static var source: CFRunLoopSource?
-    private static var onChange: (() -> Void)?
+    // Main-actor state: only `observe` sets them, and the run-loop source
+    // fires on the main run loop.
+    @MainActor private static var source: CFRunLoopSource?
+    @MainActor private static var onChange: (() -> Void)?
 
     /// Calls `handler` on the main run loop whenever a power source changes.
     @MainActor
     static func observe(_ handler: @escaping () -> Void) {
         guard source == nil else { return }
         onChange = handler
-        source = IOPSNotificationCreateRunLoopSource({ _ in MacBattery.onChange?() }, nil)?.takeRetainedValue()
+        source = IOPSNotificationCreateRunLoopSource({ _ in
+            // Added to the main run loop below, so this runs on the main thread.
+            MainActor.assumeIsolated { MacBattery.onChange?() }
+        }, nil)?.takeRetainedValue()
         if let source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
     }
 }

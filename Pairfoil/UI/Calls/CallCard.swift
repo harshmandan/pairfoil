@@ -15,8 +15,18 @@
 import AppKit
 import SwiftUI
 
+/// What TelephonyPlugin tells the card, so tests can stand in for it
+/// without opening a panel.
 @MainActor
-final class CallCard {
+protocol CallCardShowing: AnyObject {
+    func ringing(deviceId: String, caller: CallCard.Caller)
+    func talking(deviceId: String, caller: CallCard.Caller)
+    func ended(deviceId: String)
+    func missed(deviceId: String)
+}
+
+@MainActor
+final class CallCard: CallCardShowing {
     static let shared = CallCard()
 
     /// Settings › General › "Show calls in a floating card". On by default.
@@ -32,7 +42,9 @@ final class CallCard {
         var isContact: Bool
         /// Shown under a contact's name.
         var number: String?
-        var photo: NSImage?
+        /// The photo as the phone sent it, decoded at the size it's drawn:
+        /// a contact photo can be far larger than the 76-point avatar.
+        var photo: Data?
         var deviceName: String
     }
 
@@ -50,16 +62,24 @@ final class CallCard {
 
     private var panel: CallCardPanel?
     private var hosting: NSHostingView<CallCardView>?
+    /// Where the user dragged the card, as its top-right corner. The card
+    /// stays there when it changes size, rather than jumping back to the
+    /// corner of the screen when the call is answered.
+    private var userAnchor: NSPoint?
+    private var observers: [NSObjectProtocol] = []
 
     // MARK: - Events from the phone
 
     func ringing(deviceId: String, caller: Caller) {
         closeTask?.cancel()
         if self.deviceId != deviceId { isDismissed = false }
+        var isNewRing = self.deviceId != deviceId
+        if case .ringing = phase {} else { isNewRing = true }
         self.deviceId = deviceId
         self.caller = caller
         phase = .ringing(silenced: false)
         update()
+        if isNewRing, !isDismissed { announce(caller) }
     }
 
     /// Answered, or an outgoing call under way.
@@ -116,6 +136,18 @@ final class CallCard {
         hidePanel()
     }
 
+    /// The card is a panel that never takes focus, so VoiceOver wouldn't
+    /// otherwise notice it: the call is said out loud as it starts ringing.
+    /// Once, not again when the phone repeats the ring with more details.
+    private func announce(_ caller: Caller) {
+        let text = String(localized: "Incoming call from \(caller.name) on \(caller.deviceName)",
+                          comment: "VoiceOver announcement when the call card appears")
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [
+            .announcement: text,
+            .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+
     private func update() {
         guard let caller, let phase, !isDismissed else {
             PairfoilLog("[CallCard] Not shown: \(isDismissed ? "dismissed for this call" : "no call")")
@@ -152,6 +184,8 @@ final class CallCard {
         panel.contentView = hosting
         self.panel = panel
         self.hosting = hosting
+        userAnchor = nil
+        observe(panel)
 
         // Slides in from the right edge, like a notification.
         place(panel, size: hosting.fittingSize, animated: false)
@@ -176,6 +210,9 @@ final class CallCard {
         PairfoilLog("[CallCard] Hiding")
         self.panel = nil
         hosting = nil
+        userAnchor = nil
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         if Self.reduceMotion {
             panel.orderOut(nil)
             return
@@ -184,21 +221,79 @@ final class CallCard {
             context.duration = 0.2
             panel.animator().alphaValue = 0
         } completionHandler: {
-            panel.orderOut(nil)
+            // AppKit runs the completion handler on the main thread, but the
+            // SDK declares it as a plain @Sendable closure.
+            MainActor.assumeIsolated {
+                panel.orderOut(nil)
+            }
         }
     }
 
-    /// Top right of the screen in use, under the menu bar, where banners appear.
+    /// Notices the user dragging the card, and screens being added, removed
+    /// or rearranged under it.
+    private func observe(_ panel: NSPanel) {
+        let center = NotificationCenter.default
+        observers = [
+            // The card moves itself too, when it changes size; only a move
+            // made with the mouse button down is the user's.
+            center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard NSEvent.pressedMouseButtons & 1 != 0, let self, let frame = self.panel?.frame else { return }
+                    self.userAnchor = NSPoint(x: frame.maxX, y: frame.maxY)
+                }
+            },
+            center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let panel = self.panel, let hosting = self.hosting else { return }
+                    // A spot on a screen that's gone would leave the card
+                    // out of sight.
+                    if let anchor = self.userAnchor,
+                       !NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(anchor) }) {
+                        self.userAnchor = nil
+                    }
+                    self.place(panel, size: hosting.fittingSize, animated: false)
+                }
+            },
+        ]
+    }
+
+    /// Top right of the screen the user is looking at, under the menu bar,
+    /// where banners appear, or wherever the user dragged the card.
     private func place(_ panel: NSPanel, size: NSSize, animated: Bool) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let visible = screen.visibleFrame
-        let margin: CGFloat = 14
-        let frame = NSRect(
-            x: visible.maxX - size.width - margin,
-            y: visible.maxY - size.height - margin,
-            width: size.width, height: size.height
-        )
-        panel.setFrame(frame, display: true, animate: animated && !Self.reduceMotion)
+        let frame: NSRect
+        if let anchor = userAnchor {
+            frame = NSRect(x: anchor.x - size.width, y: anchor.y - size.height, width: size.width, height: size.height)
+        } else {
+            guard let screen = Self.screen(for: panel) else { return }
+            let visible = screen.visibleFrame
+            let margin: CGFloat = 14
+            frame = NSRect(
+                x: visible.maxX - size.width - margin,
+                y: visible.maxY - size.height - margin,
+                width: size.width, height: size.height
+            )
+        }
+        guard animated, !Self.reduceMotion else {
+            panel.setFrame(frame, display: true)
+            return
+        }
+        // Through the animator, which runs alongside everything else.
+        // setFrame(_:display:animate:) blocks the main thread until it's done.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().setFrame(frame, display: true)
+        }
+    }
+
+    /// The screen the card stays on once shown; before that, the one with
+    /// the pointer, which is where the user is looking. NSScreen.main is the
+    /// key window's, often another display, or the menu bar's while
+    /// Pairfoil has no window open.
+    private static func screen(for panel: NSPanel) -> NSScreen? {
+        if panel.isVisible, let screen = panel.screen { return screen }
+        let pointer = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
     }
 
     private static var reduceMotion: Bool {
@@ -321,54 +416,38 @@ struct CallCardView: View {
     }
 }
 
-/// The caller's photo, or their initials, with soft rings while it rings.
+/// The caller as Messages shows a contact, with soft rings while it rings.
 private struct CallerAvatar: View {
     let caller: CallCard.Caller
     let size: CGFloat
     let pulses: Bool
+
+    var body: some View {
+        // Initials only for a contact: otherwise the name is a number or
+        // "Unknown number".
+        InitialsAvatar(name: caller.name, size: size, photo: caller.photo, isUnnamed: !caller.isContact)
+            .modifier(PulseRing(isActive: pulses))
+    }
+}
+
+/// Rings that grow out from a circle and fade, again and again, as a
+/// ringing phone's do. None with Reduce Motion.
+private struct PulseRing: ViewModifier {
+    let isActive: Bool
     @State private var isPulsing = false
     @Environment(\.reducesMotion) private var reduceMotion
 
-    var body: some View {
-        face
-            .frame(width: size, height: size)
-            .clipShape(.circle)
-            .background {
-                if pulses && !reduceMotion {
-                    Circle()
-                        .stroke(.green.opacity(0.5), lineWidth: 2)
-                        .scaleEffect(isPulsing ? 1.35 : 1)
-                        .opacity(isPulsing ? 0 : 1)
-                        .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false), value: isPulsing)
-                        .onAppear { isPulsing = true }
-                }
+    func body(content: Content) -> some View {
+        content.background {
+            if isActive && !reduceMotion {
+                Circle()
+                    .stroke(.green.opacity(0.5), lineWidth: 2)
+                    .scaleEffect(isPulsing ? 1.35 : 1)
+                    .opacity(isPulsing ? 0 : 1)
+                    .animation(.easeOut(duration: 1.4).repeatForever(autoreverses: false), value: isPulsing)
+                    .onAppear { isPulsing = true }
+                    .accessibilityHidden(true)
             }
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var face: some View {
-        if let photo = caller.photo {
-            Image(nsImage: photo)
-                .resizable()
-                .scaledToFill()
-        } else {
-            ZStack {
-                LinearGradient(colors: [Color(white: 0.62), Color(white: 0.45)], startPoint: .top, endPoint: .bottom)
-                if let initials {
-                    Text(initials)
-                        .font(.system(size: size * 0.38, weight: .medium, design: .rounded))
-                } else {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: size * 0.45))
-                }
-            }
-            .foregroundStyle(.white)
         }
-    }
-
-    /// Up to two initials from a contact's name.
-    private var initials: String? {
-        caller.isContact ? InitialsAvatar.initials(of: caller.name) : nil
     }
 }

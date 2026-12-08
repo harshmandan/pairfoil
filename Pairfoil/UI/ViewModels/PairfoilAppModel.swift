@@ -33,10 +33,36 @@ final class PairfoilAppModel {
     var availableDevices: [DeviceViewModel] = []
     var offlineDevices: [DeviceViewModel] = []
     var incomingPairRequest: PairRequestViewModel?
-    var selectedDeviceId: String?
+    /// Where the main window points: a device, or one of its sections. The
+    /// sidebar is bound to it, and everything that opens a section (the
+    /// popover, a notification's click, Show All) sets it through `show`.
+    /// It was five copies kept in step by the window, which could lose a
+    /// section depending on which copy changed first, and forgot the
+    /// section whenever the window closed.
+    ///
+    /// It's kept between launches, so the window opens where it was left.
+    var route: SidebarItem? {
+        didSet {
+            guard route != oldValue, !isFallingBack else { return }
+            // Somewhere chosen, by the user or for them: where to open next
+            // time, and the end of waiting to go back anywhere else.
+            heldRoute = nil
+            saveRoute()
+        }
+    }
+    /// Where the window should go once its device is back: the route saved
+    /// at the last launch, or the section a device was on when it
+    /// disconnected. Meanwhile the window shows the device itself.
+    @ObservationIgnored private var heldRoute: SidebarItem?
+    /// True while the route is moved for the user, not by them, so the move
+    /// isn't saved as their choice.
+    @ObservationIgnored private var isFallingBack = false
+    /// Where the route is kept between launches. None for demo data.
+    @ObservationIgnored var routeStore: UserDefaults?
+    nonisolated static let routeKey = "pairfoil_main_route"
     var isShowingConnectByIP = false
-    /// Set by the menu bar popover; the main window shows it and clears it.
-    var sectionRequest: SectionRequest?
+    /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
+    var identityProblem: String?
     /// Opens or brings forward the main window, from outside a view (a
     /// notification click). Set by the app, which holds `openWindow`.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
@@ -57,6 +83,21 @@ final class PairfoilAppModel {
         connectedDevices + availableDevices + offlineDevices
     }
 
+    /// The device the window points at. Choosing another shows its overview.
+    var selectedDeviceId: String? {
+        get { route?.deviceId }
+        set {
+            guard newValue != route?.deviceId else { return }
+            route = newValue.map(SidebarItem.device)
+        }
+    }
+
+    /// Points the main window at a section of a device.
+    func show(_ section: DeviceSection, of deviceId: String) {
+        let target = SidebarItem(deviceId: deviceId, section: section)
+        if route != target { route = target }
+    }
+
     var selectedDevice: DeviceViewModel? {
         guard let id = selectedDeviceId else { return nil }
         return allDevices.first { $0.id == id }
@@ -69,14 +110,17 @@ final class PairfoilAppModel {
     }
 
     /// Notifications and unread texts on connected phones: the Dock badge
-    /// and the menu bar icon both show it.
-    var waitingCount: Int {
-        connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
-    }
+    /// and the menu bar icon both show it. Stored, and set only when it
+    /// changes: as a computed sum, every view reading it observed every
+    /// phone's whole notification list, so the app's scenes and the main
+    /// window were rebuilt by any notification changing.
+    private(set) var waitingCount = 0
 
     init(isMock: Bool = false) {
         self.isMockMode = isMock
         if !isMock {
+            routeStore = .standard
+            restoreSavedRoute()
             setupLiveSubscriptions()
             rebuildDeviceLists()
         }
@@ -221,8 +265,59 @@ final class PairfoilAppModel {
             connected: connectedIds
         )
 
+        settleRoute(connectedIds: connectedIds)
+    }
+
+    // MARK: - Route
+
+    /// Takes up the route saved at the last launch. It's applied once the
+    /// device lists say whether its device is still around.
+    func restoreSavedRoute() {
+        heldRoute = routeStore?.string(forKey: Self.routeKey).flatMap(SidebarItem.init(storedValue:))
+    }
+
+    /// Keeps the route on a device that exists, after the device lists
+    /// change.
+    func settleRoute(connectedIds: Set<String>) {
+        // A device that drops loses its section rows; the window falls back
+        // to the device itself, and returns to the section when the device
+        // reconnects, unless the user has gone elsewhere meanwhile.
+        if let route, route.section != .overview, !connectedIds.contains(route.deviceId) {
+            heldRoute = route
+            fallBack(to: .device(route.deviceId))
+        }
+        if let held = heldRoute {
+            if connectedIds.contains(held.deviceId) || (held.section == .overview && allDevices.contains { $0.id == held.deviceId }) {
+                fallBack(to: held)
+                heldRoute = nil
+            } else if allDevices.contains(where: { $0.id == held.deviceId }) {
+                fallBack(to: .device(held.deviceId))
+            } else {
+                // Unpaired, or a nearby device that's no longer around:
+                // nothing to wait for.
+                heldRoute = nil
+            }
+        }
         if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
             selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
+        }
+    }
+
+    /// Moves the route without saving it, so the saved route stays the
+    /// user's last choice.
+    private func fallBack(to target: SidebarItem) {
+        guard route != target else { return }
+        isFallingBack = true
+        route = target
+        isFallingBack = false
+    }
+
+    private func saveRoute() {
+        guard let routeStore else { return }
+        if let route {
+            routeStore.set(route.storedValue, forKey: Self.routeKey)
+        } else {
+            routeStore.removeObject(forKey: Self.routeKey)
         }
     }
 
@@ -283,6 +378,15 @@ final class PairfoilAppModel {
             }
             update(dev, \.canSetVolume, hasPlayer)
         }
+        recountWaiting()
+    }
+
+    /// Sets `waitingCount`, and the Dock badge with it, when the count moved.
+    func recountWaiting() {
+        let count = connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
+        guard count != waitingCount else { return }
+        waitingCount = count
+        DockPresence.setBadge(count)
     }
 
     private func update<Value: Equatable>(_ device: DeviceViewModel, _ keyPath: ReferenceWritableKeyPath<DeviceViewModel, Value>, _ value: Value) {
@@ -306,9 +410,8 @@ final class PairfoilAppModel {
     /// when `threadId` is given, as when a text's notification is clicked.
     func openMessages(deviceId: String?, threadId: Int64? = nil) {
         if let deviceId, let device = connectedDevices.first(where: { $0.id == deviceId }) {
-            selectedDeviceId = deviceId
             if let threadId { device.requestedThreadId = threadId }
-            sectionRequest = SectionRequest(deviceId: deviceId, section: .messages)
+            show(.messages, of: deviceId)
         }
         guard let openMainWindowAction else { return }
         openMainWindowAction()
@@ -378,6 +481,7 @@ extension PairfoilAppModel {
         model.availableDevices = [.mockAvailablePhone()]
         model.offlineDevices = [.mockOfflinePhone()]
         model.selectedDeviceId = "mock_phone"
+        model.recountWaiting()
         return model
     }
 

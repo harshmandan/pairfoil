@@ -7,7 +7,8 @@
 
 import Foundation
 
-struct SMSConversation: Identifiable, Sendable, Equatable {
+// nonisolated like SMSMessage: a plain value, built and read on any thread.
+nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
     var id: Int64 { threadId }
     let threadId: Int64
     var addresses: [String] = []
@@ -21,7 +22,7 @@ struct SMSConversation: Identifiable, Sendable, Equatable {
         if !addresses.isEmpty {
             return addresses.joined(separator: ", ")
         }
-        return "Conversation \(threadId)"
+        return String(localized: "Conversation \(threadId)")
     }
 
     /// More than one other person takes part. The phone can list one

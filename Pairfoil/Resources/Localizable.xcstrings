@@ -1,0 +1,1565 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "%@ Using KDE Connect instead." : {
+      "comment" : "After why ADB failed for the phone drive"
+    },
+    "%@ Wasn't Connected" : {
+
+    },
+    "%@ asked to find this Mac." : {
+
+    },
+    "%@ can run these from Run Command in KDE Connect. They run as your user account, so only add ones you trust." : {
+
+    },
+    "%@ from %@" : {
+      "comment" : "VoiceOver: an attachment and who sent it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ from %2$@"
+          }
+        }
+      }
+    },
+    "%@ rings until someone taps it" : {
+
+    },
+    "%@ shares its storage, and shows in Finder as a drive." : {
+
+    },
+    "%@ wants to pair" : {
+
+    },
+    "%@ wants to pair with this Mac." : {
+
+    },
+    "%@ you sent" : {
+      "comment" : "VoiceOver: an attachment the user sent, such as Photo"
+    },
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "%@ · %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ of %3$@"
+          }
+        }
+      }
+    },
+    "%@ · %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "%@ · Cancelled" : {
+
+    },
+    "%@ · Failed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · Failed: %2$@"
+          }
+        }
+      }
+    },
+    "%@ · Receiving" : {
+
+    },
+    "%@'s storage is a drive in Finder's sidebar. Ejecting stops it until you mount it again." : {
+
+    },
+    "%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "%@, %lld percent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@, %2$lld percent"
+          }
+        }
+      }
+    },
+    "%@, details" : {
+
+    },
+    "%@, draft" : {
+      "comment" : "VoiceOver: a text not sent yet"
+    },
+    "%@, not delivered" : {
+      "comment" : "VoiceOver: a text that failed to send"
+    },
+    "%@: %@" : {
+      "comment" : "VoiceOver: a text, as sender: message",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@: %2$@"
+          }
+        }
+      }
+    },
+    "%@…" : {
+
+    },
+    "%lld files" : {
+
+    },
+    "%lld folders" : {
+
+    },
+    "%lld links" : {
+
+    },
+    "%lld texts" : {
+
+    },
+    "%lld unread" : {
+      "comment" : "VoiceOver: unread texts in a conversation"
+    },
+    "%lld unread messages" : {
+
+    },
+    "%lld waiting" : {
+
+    },
+    "%lld waiting on your phone" : {
+
+    },
+    ". Folders were skipped." : {
+
+    },
+    "1 unread message" : {
+
+    },
+    "192.168.1.45 or phone.tailnet.ts.net" : {
+
+    },
+    "ADB (wireless debugging)" : {
+
+    },
+    "ADB gives Pairfoil full access to the phone, and needs adb on this Mac (brew install android-platform-tools)." : {
+
+    },
+    "About" : {
+
+    },
+    "About Pairfoil" : {
+
+    },
+    "Accept" : {
+
+    },
+    "Accept the request on %@ to finish pairing." : {
+
+    },
+    "Access files using" : {
+
+    },
+    "Accessibility" : {
+
+    },
+    "Add Command…" : {
+
+    },
+    "Add a command %@ can run on this Mac" : {
+
+    },
+    "Address" : {
+
+    },
+    "Allow" : {
+
+    },
+    "Allowed" : {
+
+    },
+    "Allow…" : {
+
+    },
+    "Android 15 hides notifications it thinks are sensitive, like sign-in codes, from apps such as KDE Connect. It can be allowed from a computer with adb:" : {
+
+    },
+    "Android hid this notification's text" : {
+
+    },
+    "Attachment" : {
+
+    },
+    "Call in progress" : {
+
+    },
+    "Can't Connect" : {
+
+    },
+    "Cancel" : {
+
+    },
+    "Cancel reply" : {
+
+    },
+    "Cellular" : {
+
+    },
+    "Certificate" : {
+
+    },
+    "Check Now" : {
+
+    },
+    "Check for Updates…" : {
+
+    },
+    "Check for updates automatically" : {
+
+    },
+    "Check that %@ shows the same key." : {
+
+    },
+    "Checked when Show phone in Finder is on and %@ is connected." : {
+
+    },
+    "Checking for updates…" : {
+
+    },
+    "Checking…" : {
+
+    },
+    "Choose Files…" : {
+
+    },
+    "Choose a device in the sidebar." : {
+
+    },
+    "Choose a storage location on the phone first." : {
+
+    },
+    "Choose device" : {
+
+    },
+    "Choose files to send to %@" : {
+
+    },
+    "Choose which SIM sends this message" : {
+
+    },
+    "Clear" : {
+
+    },
+    "Click to see what's new and install it." : {
+
+    },
+    "Clipboard from %@" : {
+
+    },
+    "Close" : {
+
+    },
+    "Code %@" : {
+
+    },
+    "Code %@ copied" : {
+
+    },
+    "Command" : {
+
+    },
+    "Commands" : {
+
+    },
+    "Connect" : {
+
+    },
+    "Connect Your Android Phone" : {
+
+    },
+    "Connect by Address" : {
+
+    },
+    "Connect by Address…" : {
+
+    },
+    "Connect to a device by its address" : {
+
+    },
+    "Connected as %@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Connected as %1$@ · %2$@"
+          }
+        }
+      }
+    },
+    "Connected as %@, no phones online" : {
+
+    },
+    "Connecting" : {
+
+    },
+    "Connecting to %@'s storage." : {
+
+    },
+    "Connects to your phone from anywhere when both devices are on your Tailscale network. Pairfoil only contacts Android and iOS devices signed in to your own Tailscale account." : {
+
+    },
+    "Conversation %lld" : {
+
+    },
+    "Copied" : {
+
+    },
+    "Copy" : {
+
+    },
+    "Copy %@" : {
+
+    },
+    "Copy Code" : {
+
+    },
+    "Copy Code %@" : {
+
+    },
+    "Copy Text" : {
+
+    },
+    "Copy code %@" : {
+
+    },
+    "Copy the code %@" : {
+
+    },
+    "Copy to this Mac's clipboard" : {
+
+    },
+    "Copy verification codes automatically" : {
+
+    },
+    "Could not read file for transfer: %@" : {
+
+    },
+    "Could not write received data to %@." : {
+
+    },
+    "Couldn't Copy %@ to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Couldn't Copy %1$@ to %2$@"
+          }
+        }
+      }
+    },
+    "Couldn't check for updates. %@" : {
+
+    },
+    "Couldn't connect: %@" : {
+
+    },
+    "Couldn't find “%@”. Check the address, and that Tailscale is connected if you're using it." : {
+
+    },
+    "Couldn't mount" : {
+
+    },
+    "Couldn't mount the phone: %@" : {
+
+    },
+    "Couldn't reach the phone over wireless debugging. %@" : {
+
+    },
+    "Couldn't send %@" : {
+
+    },
+    "Couldn't start the file session: %@" : {
+
+    },
+    "Decline" : {
+
+    },
+    "Delete" : {
+
+    },
+    "Delete “%@”?" : {
+
+    },
+    "Delete…" : {
+
+    },
+    "Device" : {
+
+    },
+    "Device ID" : {
+
+    },
+    "Device disconnected" : {
+
+    },
+    "Devices" : {
+
+    },
+    "Dismiss" : {
+
+    },
+    "Dismiss All" : {
+
+    },
+    "Dismiss all notifications on %@?" : {
+
+    },
+    "Dismiss every notification on %@" : {
+
+    },
+    "Dismiss on Phone" : {
+
+    },
+    "Don't Quit" : {
+
+    },
+    "Download from GitHub…" : {
+
+    },
+    "Downloading… %@ of %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Downloading… %1$@ of %2$@"
+          }
+        }
+      }
+    },
+    "Download…" : {
+
+    },
+    "Draft" : {
+
+    },
+    "Drop files anywhere in this window to send them to %@." : {
+
+    },
+    "Drop to send to %@" : {
+
+    },
+    "Edit Command" : {
+
+    },
+    "Edit…" : {
+
+    },
+    "Eject" : {
+
+    },
+    "Ejected" : {
+
+    },
+    "Enter the address and port from Wireless debugging." : {
+
+    },
+    "Expected Pairfoil %@ but the download is %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Expected Pairfoil %1$@ but the download is %2$@."
+          }
+        }
+      }
+    },
+    "F-Droid" : {
+
+    },
+    "Failed: %@" : {
+
+    },
+    "File Received" : {
+
+    },
+    "Files" : {
+
+    },
+    "Files from %@ are saved in Downloads." : {
+
+    },
+    "Files from %@ are saved to your Downloads folder." : {
+
+    },
+    "Find Phone" : {
+
+    },
+    "Find devices over Tailscale" : {
+
+    },
+    "Find your phone and connect to it on Wi-Fi. Pairfoil can't work without it." : {
+
+    },
+    "Finishing %lld Copies to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Finishing %1$lld Copies to %2$@"
+          }
+        }
+      }
+    },
+    "Finishing a Copy to %@" : {
+
+    },
+    "Folders and packages can't be sent. Send the files inside instead." : {
+
+    },
+    "Folders can't be sent" : {
+
+    },
+    "Found a bug?" : {
+
+    },
+    "From %@" : {
+
+    },
+    "General" : {
+
+    },
+    "Get from phone and open" : {
+
+    },
+    "Gets it from the phone and opens it" : {
+
+    },
+    "Getting conversations from %@." : {
+
+    },
+    "GitHub answered with status %lld." : {
+
+    },
+    "GitHub is limiting requests from this network. Try again later." : {
+
+    },
+    "Google Play" : {
+
+    },
+    "Hidden by Android" : {
+
+    },
+    "Hide who texted and what they said" : {
+
+    },
+    "Identity" : {
+
+    },
+    "In KDE Connect, tap “%@” and request pairing" : {
+
+    },
+    "Incoming call" : {
+
+    },
+    "Incoming call from %@ on %@" : {
+      "comment" : "VoiceOver announcement when the call card appears",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Incoming call from %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Incoming call on %@" : {
+
+    },
+    "Incoming calls appear in a card at the top right that stays until the phone stops ringing, then becomes a small pill while you're on the call." : {
+
+    },
+    "Install KDE Connect on your phone" : {
+
+    },
+    "Install and Relaunch" : {
+
+    },
+    "Installing…" : {
+
+    },
+    "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again." : {
+
+    },
+    "Join the same Wi-Fi network as this Mac" : {
+
+    },
+    "KDE Connect (SFTP)" : {
+
+    },
+    "KDE Connect on %@ didn't start its file server. On the phone, open KDE Connect, choose this Mac, and turn on Filesystem expose in Plugin settings." : {
+
+    },
+    "KDE Connect on %@ isn't allowed to share its storage. On the phone, open Settings › Apps › Special app access › All files access, and turn on KDE Connect." : {
+
+    },
+    "KDE Connect on %@ won't share its storage: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "KDE Connect on %1$@ won't share its storage: %2$@"
+          }
+        }
+      }
+    },
+    "Laser pointer" : {
+
+    },
+    "Last checked %@." : {
+
+    },
+    "Last seen %@" : {
+
+    },
+    "Later" : {
+
+    },
+    "Let WhatsApp for Mac show its own alerts" : {
+
+    },
+    "Let your phone move the pointer, type and click as a remote trackpad and presenter. Optional." : {
+
+    },
+    "Link Received from %@" : {
+
+    },
+    "Listening on" : {
+
+    },
+    "Lists every shortcut from the Shortcuts app in Run Command, so %@ can run them on this Mac." : {
+
+    },
+    "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window." : {
+
+    },
+    "Load Earlier Messages" : {
+
+    },
+    "Local Network" : {
+
+    },
+    "Local Network access is off for Pairfoil, so it can't find or reach your phone on Wi-Fi." : {
+
+    },
+    "Lock this Mac when your phone leaves" : {
+
+    },
+    "Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it." : {
+
+    },
+    "Look Again" : {
+
+    },
+    "Look for Devices" : {
+
+    },
+    "Looking for %@…" : {
+
+    },
+    "Looking for a newer version on GitHub." : {
+
+    },
+    "Looking for devices…" : {
+
+    },
+    "Media on this Mac" : {
+
+    },
+    "Media volume on %@" : {
+
+    },
+    "Message" : {
+
+    },
+    "Message from %@" : {
+
+    },
+    "Messages" : {
+
+    },
+    "Missed call" : {
+
+    },
+    "More for %@" : {
+
+    },
+    "Mount" : {
+
+    },
+    "Mount phones as drives" : {
+
+    },
+    "Mounted in Finder" : {
+
+    },
+    "Mounting…" : {
+
+    },
+    "Mounts your phone as a drive while it's connected. macOS may ask whether Pairfoil can access files on a network volume; that's the drive." : {
+
+    },
+    "Mute Ringer" : {
+
+    },
+    "My Devices" : {
+
+    },
+    "Name" : {
+
+    },
+    "Name it after its carrier, for example. Leave it empty to go back to its number." : {
+
+    },
+    "Name or phone number" : {
+
+    },
+    "Nearby" : {
+
+    },
+    "Nearby on your network" : {
+
+    },
+    "New Command" : {
+
+    },
+    "New Message" : {
+
+    },
+    "Next" : {
+
+    },
+    "No Conversation Selected" : {
+
+    },
+    "No Conversations" : {
+
+    },
+    "No Device Selected" : {
+
+    },
+    "No Devices" : {
+
+    },
+    "No Notifications" : {
+
+    },
+    "No commands yet." : {
+
+    },
+    "No free port in range %u-%u for payload transfer." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "No free port in range %1$u-%2$u for payload transfer."
+          }
+        }
+      }
+    },
+    "No paired devices. Pair from KDE Connect on your phone, or from the Pairfoil window." : {
+
+    },
+    "No phone connected" : {
+
+    },
+    "None" : {
+
+    },
+    "Not Connected" : {
+
+    },
+    "Not Delivered" : {
+
+    },
+    "Not asked yet" : {
+
+    },
+    "Not checked yet." : {
+
+    },
+    "Not connected" : {
+
+    },
+    "Not installed" : {
+
+    },
+    "Not nearby" : {
+
+    },
+    "Nothing came back from %@. Make sure KDE Connect has SMS permission on the phone." : {
+
+    },
+    "Nothing copied on this Mac" : {
+
+    },
+    "Nothing yet. Android only lets KDE Connect send what you copy when you ask it to: add the Send clipboard tile to Quick Settings on %@ and tap it after copying." : {
+
+    },
+    "Notifications" : {
+
+    },
+    "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac." : {
+
+    },
+    "Notifications on %@ show up here and in Notification Center. Turn on notification sync in KDE Connect on your phone if they don't." : {
+
+    },
+    "Now Playing" : {
+
+    },
+    "OK" : {
+
+    },
+    "Off" : {
+
+    },
+    "On %@" : {
+
+    },
+    "On this Mac" : {
+
+    },
+    "Only accept if you just started pairing on %@." : {
+
+    },
+    "Open" : {
+
+    },
+    "Open Downloads" : {
+
+    },
+    "Open KDE Connect on %@ and make sure it's on the same Wi-Fi as this Mac, or that both are connected to Tailscale. It reconnects automatically." : {
+
+    },
+    "Open KDE Connect on your phone to pair." : {
+
+    },
+    "Open KDE Connect on your phone, then share again." : {
+
+    },
+    "Open Login Items…" : {
+
+    },
+    "Open Pairfoil" : {
+
+    },
+    "Open Settings…" : {
+
+    },
+    "Open at Login" : {
+
+    },
+    "Opens it" : {
+
+    },
+    "Overview" : {
+
+    },
+    "Pair" : {
+
+    },
+    "Pair with %@" : {
+
+    },
+    "Pair with %@?" : {
+
+    },
+    "Paired" : {
+
+    },
+    "Pairfoil" : {
+
+    },
+    "Pairfoil %@ is available" : {
+
+    },
+    "Pairfoil %@ is available." : {
+
+    },
+    "Pairfoil can't replace itself in its current folder. Download the update and install it by hand." : {
+
+    },
+    "Pairfoil couldn't be replaced: %@" : {
+
+    },
+    "Pairfoil couldn't create its certificate. Check that the folder ~/Library/Application Support/Pairfoil can be written to, then open Pairfoil again." : {
+
+    },
+    "Pairfoil couldn't read its certificate's passphrase from your login keychain. Unlock the keychain or allow Pairfoil to use it, then open Pairfoil again." : {
+
+    },
+    "Pairfoil is free software under the GPL-2.0 license. It works with KDE Connect, but is an independent project and isn't affiliated with KDE." : {
+
+    },
+    "Pairfoil is up to date" : {
+
+    },
+    "Pairfoil needs Accessibility access to move the pointer and type for your phone." : {
+
+    },
+    "Pairfoil quits by itself as soon as they're done. If you quit now, the phone keeps what it had before these copies." : {
+
+    },
+    "Pairfoil sends files, not folders. Select the files inside instead." : {
+
+    },
+    "Pairfoil talks to your devices directly, over your local network or Tailscale. Nothing is sent to a server." : {
+
+    },
+    "Pairfoil works with the free KDE Connect app." : {
+
+    },
+    "Pairing Request" : {
+
+    },
+    "Pairing lets this Mac and %@ share notifications, messages, files and the clipboard. Data stays on your local network and is encrypted." : {
+
+    },
+    "Pause" : {
+
+    },
+    "Pause media during calls" : {
+
+    },
+    "Pauses what's playing on this Mac while your phone rings or you're on a call, and resumes it afterwards." : {
+
+    },
+    "Payload transfer cancelled." : {
+
+    },
+    "Peer closed the payload stream early: expected %lld bytes, received %lld." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Peer closed the payload stream early: expected %1$lld bytes, received %2$lld."
+          }
+        }
+      }
+    },
+    "Permissions" : {
+
+    },
+    "Phone Drive" : {
+
+    },
+    "Phone connected" : {
+
+    },
+    "Phone not showing up? Connect by Address…" : {
+
+    },
+    "Phones aren't mounted as drives. You can change this in Settings › Files." : {
+
+    },
+    "Ping" : {
+
+    },
+    "Ping %@" : {
+
+    },
+    "Ping from %@" : {
+
+    },
+    "Play" : {
+
+    },
+    "Player" : {
+
+    },
+    "Port %lld" : {
+
+    },
+    "Presenter" : {
+
+    },
+    "Previous" : {
+
+    },
+    "Quit Now" : {
+
+    },
+    "Quit Pairfoil" : {
+
+    },
+    "Ready to pair" : {
+
+    },
+    "Reduce motion" : {
+
+    },
+    "Reject" : {
+
+    },
+    "Remove %@" : {
+
+    },
+    "Rename %@" : {
+
+    },
+    "Rename SIM" : {
+
+    },
+    "Reply" : {
+
+    },
+    "Reply Not Sent" : {
+
+    },
+    "Reply to %@" : {
+
+    },
+    "Report an issue" : {
+
+    },
+    "Ring %@" : {
+
+    },
+    "Ring %@ at full volume" : {
+
+    },
+    "Ringing this Mac" : {
+
+    },
+    "Ringing…" : {
+
+    },
+    "Run" : {
+
+    },
+    "Run %@" : {
+
+    },
+    "Runs with /bin/sh" : {
+
+    },
+    "SIM %lld" : {
+
+    },
+    "SSH protocol error: %@" : {
+
+    },
+    "Save" : {
+
+    },
+    "Search" : {
+
+    },
+    "Send" : {
+
+    },
+    "Send Clipboard" : {
+
+    },
+    "Send Clipboard to %@" : {
+
+    },
+    "Send Files" : {
+
+    },
+    "Send Files to %@…" : {
+
+    },
+    "Send From" : {
+
+    },
+    "Send a ping to %@" : {
+
+    },
+    "Send copies to %@ automatically" : {
+
+    },
+    "Send from %@" : {
+
+    },
+    "Send this Mac's clipboard to %@" : {
+
+    },
+    "Send to %@" : {
+
+    },
+    "Send “%@” to %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Send “%1$@” to %2$@"
+          }
+        }
+      }
+    },
+    "Sending to %@" : {
+
+    },
+    "Sent" : {
+
+    },
+    "Sent by %@" : {
+
+    },
+    "Settings…" : {
+
+    },
+    "Shortcuts" : {
+
+    },
+    "Show %@ in Finder" : {
+
+    },
+    "Show All" : {
+
+    },
+    "Show Less" : {
+
+    },
+    "Show More" : {
+
+    },
+    "Show Test Pointer" : {
+
+    },
+    "Show as a drive in Finder" : {
+
+    },
+    "Show calls in a floating card" : {
+
+    },
+    "Show details" : {
+
+    },
+    "Show in Finder" : {
+
+    },
+    "Show my Shortcuts on the phone" : {
+
+    },
+    "Show phone in Finder" : {
+
+    },
+    "Show phone notifications" : {
+
+    },
+    "Show phone notifications and let you reply from banners." : {
+
+    },
+    "Show the phone's music in Now Playing" : {
+
+    },
+    "Show unread texts in the menu bar" : {
+
+    },
+    "Shown on your phone in KDE Connect." : {
+
+    },
+    "Shows %@ in Finder as a drive. Checked when the phone connects." : {
+
+    },
+    "Silence" : {
+
+    },
+    "Silenced" : {
+
+    },
+    "Skip This Version" : {
+
+    },
+    "Sleep Display" : {
+
+    },
+    "Socket error during payload transfer (errno %d)." : {
+
+    },
+    "Software Update" : {
+
+    },
+    "Software update" : {
+
+    },
+    "Source code" : {
+
+    },
+    "Start playing something on %@ to change its volume" : {
+
+    },
+    "Status" : {
+
+    },
+    "Step %lld, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Step %1$lld, %2$@"
+          }
+        }
+      }
+    },
+    "Stop" : {
+
+    },
+    "Stop receiving" : {
+
+    },
+    "Stop receiving %@" : {
+
+    },
+    "Stop sending" : {
+
+    },
+    "Stop sending %@" : {
+
+    },
+    "Sync Messages" : {
+
+    },
+    "Syncing Messages…" : {
+
+    },
+    "TLS handshake for payload transfer failed (status %d)." : {
+
+    },
+    "Tailscale" : {
+
+    },
+    "Text Message" : {
+
+    },
+    "Text Received from %@" : {
+
+    },
+    "The connection closed." : {
+
+    },
+    "The connection timed out." : {
+
+    },
+    "The device you chose is no longer connected. Share again to pick another." : {
+
+    },
+    "The download didn't contain a usable copy of Pairfoil." : {
+
+    },
+    "The download failed: %@" : {
+
+    },
+    "The download isn't Pairfoil." : {
+
+    },
+    "The download isn't signed by Pairfoil's developer, so it wasn't installed." : {
+
+    },
+    "The download was damaged. Try again." : {
+
+    },
+    "The drive appears when %@ connects." : {
+
+    },
+    "The drive was ejected. Mount it again, or it comes back the next time %@ connects." : {
+
+    },
+    "The file connection closed: %@" : {
+
+    },
+    "The file doesn't exist on the phone." : {
+
+    },
+    "The menu bar shows only how many texts are waiting in each conversation." : {
+
+    },
+    "The payload peer presented a different certificate than the paired device." : {
+
+    },
+    "The phone couldn't complete the file operation." : {
+
+    },
+    "The phone didn't start its file server. Check that KDE Connect's Filesystem expose plugin is on." : {
+
+    },
+    "The phone doesn't allow access to this file." : {
+
+    },
+    "The phone drive couldn't start: %@" : {
+
+    },
+    "The phone isn't connected." : {
+
+    },
+    "The phone isn't connected. Reply again once it's back." : {
+
+    },
+    "The phone isn't connected. Reply in %@ once it's back." : {
+
+    },
+    "The phone kept its earlier version, if it had one. %@" : {
+
+    },
+    "The phone saved %lld of %lld bytes, so its copy of the file is incomplete." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "The phone saved %1$lld of %2$lld bytes, so its copy of the file is incomplete."
+          }
+        }
+      }
+    },
+    "The phone sent a malformed file response." : {
+
+    },
+    "The phone's file server failed to prove its identity." : {
+
+    },
+    "The phone's file server identified itself with a different key than before." : {
+
+    },
+    "The phone's file server refused the login." : {
+
+    },
+    "The phone's file server uses %@, which Pairfoil doesn't support." : {
+
+    },
+    "The release information couldn't be read." : {
+
+    },
+    "They're dismissed on the phone as well." : {
+
+    },
+    "This Mac" : {
+
+    },
+    "Timed out waiting for the peer to connect for the payload transfer." : {
+
+    },
+    "To %@" : {
+
+    },
+    "To see names, open KDE Connect on %@, go to this Mac's plugin settings, and turn on Contacts Synchronizer." : {
+
+    },
+    "To:" : {
+
+    },
+    "Today" : {
+
+    },
+    "Transfers" : {
+
+    },
+    "Try Again" : {
+
+    },
+    "Turn On" : {
+
+    },
+    "Turn On…" : {
+
+    },
+    "Turned off" : {
+
+    },
+    "Turned off in System Settings › General › Login Items. Turn Pairfoil on there to open it at login." : {
+
+    },
+    "Turns off Pairfoil's animations, such as the drop highlight and list changes." : {
+
+    },
+    "Type a reply..." : {
+
+    },
+    "Unknown number" : {
+
+    },
+    "Unpair" : {
+
+    },
+    "Unpair %@?" : {
+
+    },
+    "Unpair %@…" : {
+
+    },
+    "Unpair Device?" : {
+
+    },
+    "Unpair…" : {
+
+    },
+    "Update failed" : {
+
+    },
+    "Update to Pairfoil %@…" : {
+
+    },
+    "Use the IP address and port shown in Developer options › Wireless debugging on the phone. The port changes when wireless debugging restarts; until you update it, Pairfoil uses KDE Connect instead." : {
+
+    },
+    "Use your phone as a trackpad" : {
+
+    },
+    "Use your phone's Wi-Fi IP address (Settings › About phone › Status), or its Tailscale address or name to connect from anywhere." : {
+
+    },
+    "Verification key" : {
+
+    },
+    "Verification key %@. Check that %@ shows the same key." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Verification key %1$@. Check that %2$@ shows the same key."
+          }
+        }
+      }
+    },
+    "Verification key: %@\nCheck that %@ shows the same key." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Verification key: %1$@\nCheck that %2$@ shows the same key."
+          }
+        }
+      }
+    },
+    "Verifying…" : {
+
+    },
+    "Version %@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Version %1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "Version %@ is the newest version." : {
+
+    },
+    "Volume" : {
+
+    },
+    "Waiting for %@" : {
+
+    },
+    "Waiting for phone…" : {
+
+    },
+    "Waiting…" : {
+
+    },
+    "What %@ sent to this Mac's clipboard" : {
+
+    },
+    "What Pairfoil uses on this Mac" : {
+
+    },
+    "What's playing on your phone appears in Control Center and the menu bar's Now Playing, and your Mac's media keys control it." : {
+
+    },
+    "When a notification from your phone contains a sign-in code, Pairfoil puts it on the clipboard." : {
+
+    },
+    "When off, use Send Clipboard to send what you copied. What the phone sends always arrives." : {
+
+    },
+    "While WhatsApp is open on this Mac, Pairfoil doesn't show a second banner for the same message. WhatsApp messages still appear in Pairfoil's list." : {
+
+    },
+    "While a paired phone is connected, it appears in Finder as a drive named after it. Files are read from the phone as you open them, so videos play right away." : {
+
+    },
+    "Why?" : {
+
+    },
+    "Wi-Fi" : {
+
+    },
+    "Wireless debugging address" : {
+
+    },
+    "Yesterday" : {
+
+    },
+    "You" : {
+      "comment" : "VoiceOver: who sent a text, when it was the user"
+    },
+    "You have version %@." : {
+
+    },
+    "You'll need to pair again from %@ to reconnect." : {
+
+    },
+    "Your phone" : {
+
+    },
+    "^[%lld notification](inflect: true)" : {
+
+    },
+    "^[%lld transfer](inflect: true) in progress" : {
+
+    },
+    "a link" : {
+
+    },
+    "adb isn't installed." : {
+
+    },
+    "adb isn't installed. Install it with: brew install android-platform-tools" : {
+
+    },
+    "adb shell appops set org.kde.kdeconnect_tp RECEIVE_SENSITIVE_NOTIFICATIONS allow" : {
+
+    },
+    "last message: %@" : {
+      "comment" : "VoiceOver: the newest text in a conversation"
+    },
+    "some text" : {
+
+    },
+    "this Mac" : {
+
+    },
+    "your phone" : {
+
+    }
+  },
+  "version" : "1.0"
+}

@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import SwiftUI
 
 /// Pairfoil lives in the menu bar, but a window with no Dock icon and no
 /// menu bar is hard to get back to, and leaves nowhere for Settings. While
@@ -65,5 +66,38 @@ enum DockPresence {
         if redraw { NSApp.dockTile.badgeLabel = nil }
         NSApp.dockTile.badgeLabel = badgeCount > 0 ? String(badgeCount) : nil
         NSApp.dockTile.display()
+    }
+}
+
+extension View {
+    /// For a window SwiftUI doesn't manage, such as Software Update: a Dock
+    /// icon while it's open, as the main window and Settings have. Without
+    /// it, the window opened from the menu bar had no Dock icon to find it
+    /// by, and closing it after the main window left the icon behind.
+    func keepsDockPresence() -> some View {
+        modifier(DockPresenceModifier())
+    }
+}
+
+private struct DockPresenceModifier: ViewModifier {
+    @State private var window = WindowReference()
+    @State private var isOpen = false
+
+    func body(content: Content) -> some View {
+        content
+            .readingWindow(into: window)
+            // Each showing brings the window forward as key. Appearing and
+            // disappearing can't be relied on for a window that closing
+            // only hides.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                guard window.isSender(of: note), !isOpen else { return }
+                isOpen = true
+                DockPresence.windowOpened()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                guard window.isSender(of: note), isOpen else { return }
+                isOpen = false
+                DockPresence.windowClosed()
+            }
     }
 }

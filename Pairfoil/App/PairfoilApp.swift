@@ -7,13 +7,14 @@ import SwiftUI
 
 @main
 struct PairfoilApp: App {
+    @NSApplicationDelegateAdaptor(PairfoilAppDelegate.self) private var appDelegate
     @State private var appModel: PairfoilAppModel
     @Environment(\.openWindow) private var openWindow
 
     init() {
-        // AppKit adds Enter Full Screen to a View menu on its own, which
-        // would keep a View menu Pairfoil doesn't otherwise have. The window's
-        // green button and Window › Full Screen Tile still do it.
+        // AppKit adds Enter Full Screen to the View menu on its own, which
+        // is otherwise just the sidebar toggle. The window's green button
+        // and Window › Full Screen Tile still do it.
         UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
         #if DEBUG
         // `-PairfoilDemoData` fills the UI with sample devices for screenshots and
@@ -45,8 +46,14 @@ struct PairfoilApp: App {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         QuitOnTerminateSignal.install()
-        // Eagerly initialize identity on main thread
-        _ = DeviceIdentity.shared
+        // Load the identity now, on the main thread, before anything connects.
+        // Without one nothing can connect, so say why and start only the
+        // updater, which may bring the fix.
+        if case .failure(let error) = DeviceIdentity.loaded {
+            PairfoilAppModel.shared.identityProblem = error.userMessage
+            UpdateController.shared.start()
+            return
+        }
         PairfoilService.shared.start()
         ShareInbox.shared.start()
         // Look for a newer release once a day
@@ -75,19 +82,20 @@ struct PairfoilApp: App {
     }
 
     var body: some Scene {
+        // In the body because only the app can capture `openWindow`. It's
+        // guarded, and the body reads nothing that changes often.
         let _ = installWindowOpener()
 
         MenuBarExtra {
             MenuBarView(appModel: appModel)
                 .pairfoilMotionPreference()
         } label: {
-            Image(nsImage: MenuBarIcon.image(count: appModel.waitingCount,
-                                             isConnected: !appModel.connectedDevices.isEmpty))
+            MenuBarLabel(appModel: appModel)
         }
         .menuBarExtraStyle(.window)
 
         Window("Pairfoil", id: "main") {
-            MainWindowView(appModel: appModel, initialSection: Self.demoSection ?? .overview)
+            MainWindowView(appModel: appModel, initialSection: Self.demoSection)
                 .pairfoilMotionPreference()
         }
         .defaultSize(width: 1040, height: 700)

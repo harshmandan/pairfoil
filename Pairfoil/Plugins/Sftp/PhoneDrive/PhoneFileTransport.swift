@@ -19,11 +19,20 @@ protocol PhoneFileTransport: Actor {
     func download(_ path: String, to fileDescriptor: Int32) async throws
     /// Up to `length` bytes at `offset`; fewer only at the end of the file.
     func read(_ path: String, offset: Int64, length: Int) async throws -> Data
-    func upload(from fileDescriptor: Int32, size: Int64, folder: String, name: String, modified: Date?) async throws -> RemoteFile
+    /// Starts writing a file into `folder` under a temporary name; see PhoneFileWriter.
+    func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile
     func delete(_ path: String, isDirectory: Bool) async throws
     func move(_ path: String, toFolder folder: String, name: String) async throws -> RemoteFile
+    /// The size and free space of the storage holding `path`, in bytes; nil
+    /// if the phone doesn't say.
+    func space(_ path: String) async throws -> PhoneSpace?
     func close() async
+}
+
+nonisolated struct PhoneSpace: Sendable, Equatable {
+    var total: UInt64
+    var free: UInt64
 }
 
 nonisolated enum PhoneFileError: LocalizedError {
@@ -34,10 +43,45 @@ nonisolated enum PhoneFileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConnected(let reason): reason
-        case .rootIsVirtual: "Choose a storage location on the phone first."
+        case .rootIsVirtual: String(localized: "Choose a storage location on the phone first.")
         case .uploadIncomplete(let expected, let actual):
-            "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete."
+            String(localized: "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete.")
         }
+    }
+}
+
+/// A file being written to the phone. The bytes go to a hidden temporary
+/// file next to the real one, which is renamed over the real one only once
+/// it's complete and checked. A copy that fails or is cut off leaves the
+/// phone's earlier version as it was, never a partial file under its name.
+protocol PhoneFileWriter: Actor {
+    /// Whether `write` sends bytes to the phone as they come. When it
+    /// doesn't (ADB can't write at an offset), `finish` sends the whole
+    /// file from the descriptor instead.
+    nonisolated var writesAsItGoes: Bool { get }
+    /// Writes `data` at `offset` of the temporary file. May return before
+    /// the phone has acknowledged it; a failure then surfaces from a later
+    /// `write` or from `finish`.
+    func write(_ data: Data, at offset: Int64) async throws
+    /// Makes the temporary file `size` bytes (sending it from
+    /// `fileDescriptor` if writes don't go as they come), dates it, checks
+    /// its size, and renames it over `name` in `folder`.
+    func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
+                modified: Date?) async throws -> RemoteFile
+    /// Gives up: removes the temporary file.
+    func abort() async
+}
+
+nonisolated enum PhoneUpload {
+    /// The hidden name a file is written under until it's complete. Fixed
+    /// for each target, so a retry, or the next copy after a crash, writes
+    /// over a leftover instead of adding another.
+    static func temporaryName(for name: String) -> String {
+        String(format: ".pairfoil-%016llx.part", PhoneNFSServer.stableHash(name))
+    }
+
+    static func isTemporaryName(_ name: String) -> Bool {
+        name.hasPrefix(".pairfoil-") && name.hasSuffix(".part")
     }
 }
 
@@ -246,20 +290,28 @@ actor SFTPTransport: PhoneFileTransport {
         await closeIfIdle(file)
     }
 
-    func upload(from fileDescriptor: Int32, size: Int64, folder: String, name: String, modified: Date?) async throws -> RemoteFile {
-        let path = joinPath(try await resolve(folder), name)
-        await invalidate(path)
-        try await perform(repeatable: false) { try await $0.upload(from: fileDescriptor, size: size, to: path, modified: modified) }
-        // Every WRITE was acknowledged, but check the result anyway: KDE's own
-        // desktop client mounts with `sshfs -s` because of reports of chunks
-        // arriving out of order and corrupting files, and we keep 64 writes in
-        // flight. A wrong size at least catches a lost or misplaced chunk.
-        let file = try await info(path)
-        guard file.size == size else {
-            PairfoilLog("[Files] SFTP upload of \(path) left \(file.size) of \(size) bytes on the phone")
-            throw PhoneFileError.uploadIncomplete(expected: size, actual: file.size)
+    func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
+        let temporary = joinPath(try await resolve(folder), PhoneUpload.temporaryName(for: name))
+        // Repeatable: opening empties the file, so a second try starts clean.
+        return try await perform(repeatable: true) { client in
+            SFTPFileWriter(transport: self, client: client, path: temporary,
+                           handle: try await client.openForWriting(temporary))
         }
-        return file
+    }
+
+    /// Moves a finished upload's temporary file over `destination`.
+    fileprivate func replace(_ destination: String, with temporary: String, on client: SFTPClient) async throws {
+        await invalidate(destination)
+        if await client.canReplaceOnRename {
+            try await client.posixRename(temporary, to: destination)
+            return
+        }
+        // Plain SFTP rename won't replace a file, so remove it first. For a
+        // moment the phone has neither, but never a partial file.
+        do {
+            try await client.removeFile(destination)
+        } catch SFTPError.noSuchFile {}
+        try await client.rename(temporary, to: destination)
     }
 
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {
@@ -285,6 +337,13 @@ actor SFTPTransport: PhoneFileTransport {
         return try await info(destination)
     }
 
+    func space(_ path: String) async throws -> PhoneSpace? {
+        let folder = try await resolve(path)
+        return try await perform(repeatable: true) { client in
+            try await client.space(folder).map { PhoneSpace(total: $0.total, free: $0.free) }
+        }
+    }
+
     func close() async {
         let closing = client
         client = nil
@@ -308,5 +367,72 @@ nonisolated enum SFTPRetryPolicy {
     /// it twice does no harm.
     static func shouldRetry(after error: Error, started: Bool, repeatable: Bool, cancelled: Bool) -> Bool {
         !cancelled && isSessionFailure(error) && (repeatable || !started)
+    }
+}
+
+/// An upload over SFTP: writes go straight to the temporary file at their
+/// offsets, with many in flight, as KDE desktop's sshfs does.
+actor SFTPFileWriter: PhoneFileWriter {
+    private let transport: SFTPTransport
+    private let client: SFTPClient
+    private let path: String
+    private let handle: Data
+    private var inFlight: [Task<Void, Error>] = []
+    private var isClosed = false
+    /// The same depth the client keeps for whole-file transfers.
+    private static let maxInFlight = 64
+
+    nonisolated var writesAsItGoes: Bool { true }
+
+    init(transport: SFTPTransport, client: SFTPClient, path: String, handle: Data) {
+        self.transport = transport
+        self.client = client
+        self.path = path
+        self.handle = handle
+    }
+
+    func write(_ data: Data, at offset: Int64) async throws {
+        let piece = SFTPClient.writeChunkSize
+        for start in stride(from: 0, to: data.count, by: piece) {
+            while inFlight.count >= Self.maxInFlight { try await inFlight.removeFirst().value }
+            let bytes = data.subdata(in: start..<min(start + piece, data.count))
+            let client = client, handle = handle
+            inFlight.append(Task { try await client.writeChunk(handle, bytes, at: offset + Int64(start)) })
+        }
+    }
+
+    func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
+                modified: Date?) async throws -> RemoteFile {
+        while !inFlight.isEmpty { try await inFlight.removeFirst().value }
+        isClosed = true
+        await client.closeFile(handle)
+        // Before the rename: a phone that refuses is fine.
+        if let modified { try? await client.setModified(path, modified) }
+        // Every WRITE was acknowledged, but check the result anyway: KDE's own
+        // desktop client mounts with `sshfs -s` because of reports of chunks
+        // arriving out of order and corrupting files, and we keep 64 writes in
+        // flight. A wrong size at least catches a lost or misplaced chunk.
+        let written = try await client.stat(path)
+        guard written.size == size else {
+            PairfoilLog("[Files] SFTP upload of \(name) left \(written.size) of \(size) bytes on the phone")
+            try? await client.removeFile(path)
+            throw PhoneFileError.uploadIncomplete(expected: size, actual: written.size)
+        }
+        let destination = joinPath(folder, name)
+        try await transport.replace(destination, with: path, on: client)
+        var file = written
+        file.path = destination
+        file.name = name
+        return file
+    }
+
+    func abort() async {
+        for task in inFlight { task.cancel() }
+        inFlight.removeAll()
+        if !isClosed {
+            isClosed = true
+            await client.closeFile(handle)
+        }
+        try? await client.removeFile(path)
     }
 }

@@ -17,9 +17,7 @@ struct CommandsPane: View {
         GlassPage {
             GlassSection("On this Mac", footer: "\(device.name) can run these from Run Command in KDE Connect. They run as your user account, so only add ones you trust.") {
                 if device.commands.isEmpty {
-                    Label("No commands yet.", systemImage: "terminal")
-                        .foregroundStyle(.secondary)
-                        .glassRow()
+                    EmptyStateRow("No commands yet.", systemImage: "terminal")
                 } else {
                     ForEach(Array(device.commands.enumerated()), id: \.element.id) { index, command in
                         if index > 0 { Divider().padding(.leading, 16) }
@@ -82,6 +80,8 @@ struct CommandsPane: View {
 
             Button("Run") { device.executeCommand(id: command.id) }
                 .glassButton()
+                // Every row has one; the name says which runs.
+                .accessibilityLabel("Run \(command.name)")
             Menu {
                 Button("Edit…") { editing = command }
                 Button("Delete…", role: .destructive) { commandToDelete = command }
@@ -110,8 +110,8 @@ private struct CommandEditor: View {
 
     private var isNew: Bool { command.name.isEmpty && command.command.isEmpty }
     private var canSave: Bool {
-        !command.name.trimmingCharacters(in: .whitespaces).isEmpty
-            && !command.command.trimmingCharacters(in: .whitespaces).isEmpty
+        !command.name.isBlank
+            && !command.command.isBlank
     }
 
     init(command: RemoteCommand, onSave: @escaping (RemoteCommand) -> Void) {
@@ -123,7 +123,7 @@ private struct CommandEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 TextField("Name", text: $command.name, prompt: Text("Sleep Display"))
-                TextField("Command", text: $command.command, prompt: Text("pmset displaysleepnow"), axis: .vertical)
+                TextField("Command", text: $command.command, prompt: Text(verbatim: "pmset displaysleepnow"), axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .lineLimit(3...8)
             }

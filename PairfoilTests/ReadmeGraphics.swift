@@ -10,6 +10,10 @@
 //    TEST_RUNNER_PAIRFOIL_README_DIR=/path xcodebuild test ... \
 //      -only-testing:PairfoilTests/ReadmeGraphics
 //
+//
+//  Captures stay behind other windows and never take focus, so the window
+//  draws in its inactive style. For release graphics with the active look,
+//  add TEST_RUNNER_PAIRFOIL_SNAPSHOT_FRONT=1 (it brings Pairfoil to the front).
 
 import Testing
 import SwiftUI
@@ -19,7 +23,8 @@ import ScreenCaptureKit
 
 @MainActor
 @Suite struct ReadmeGraphics {
-    static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_README_DIR"]
+    // nonisolated: the @Test trait reads it outside the suite's main actor.
+    nonisolated static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_README_DIR"]
 
     @Test(.enabled(if: outputDirectory != nil))
     func renderGraphics() async throws {
@@ -48,12 +53,6 @@ import ScreenCaptureKit
     /// Draws a real window off-screen. It reports itself key, so selections
     /// and prominent buttons draw in their active colours, without Pairfoil
     /// ever coming to the front.
-    private final class StandInKeyWindow: NSWindow {
-        override var isKeyWindow: Bool { true }
-        override var isMainWindow: Bool { true }
-        override var canBecomeKey: Bool { true }
-    }
-
     private func capture<V: View>(_ view: V, size: CGSize?, titled: Bool = true) async throws -> NSImage {
         // No focus rings: a key window focuses its first control, which a
         // person looking at the window wouldn't see.
@@ -61,7 +60,7 @@ import ScreenCaptureKit
             (size.map { AnyView(view.frame(width: $0.width, height: $0.height)) } ?? AnyView(view))
                 .focusEffectDisabled()
         ))
-        let window = StandInKeyWindow(contentViewController: hosting)
+        let window = SnapshotWindow(contentViewController: hosting)
         window.styleMask = titled ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.borderless]
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .aqua)
@@ -72,11 +71,9 @@ import ScreenCaptureKit
         window.title = "Pairfoil"
         if let size { window.setContentSize(size) }
         window.setFrameOrigin(NSPoint(x: 80, y: 80))
-        // Focused, so the window draws as the one in use: active sidebar,
-        // accent-coloured selection and an undimmed toolbar.
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        // SnapshotWindow draws as the one in use (active sidebar, accent
+        // selection, undimmed toolbar) while staying behind other windows.
+        SnapshotDrawing.present(window)
         defer { window.close() }
 
         try await Task.sleep(for: .milliseconds(1200))

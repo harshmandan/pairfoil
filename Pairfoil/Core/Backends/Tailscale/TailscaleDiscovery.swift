@@ -14,14 +14,15 @@
 
 import Foundation
 
-enum TailscaleStatus: Sendable, Equatable {
+// nonisolated like TailscaleDiscovery, which makes these off the main thread.
+nonisolated enum TailscaleStatus: Sendable, Equatable {
     case notInstalled
     /// Installed, but logged out, stopped or not responding.
     case notRunning
     case running(selfIP: String, phones: [TailscalePeer])
 }
 
-struct TailscalePeer: Sendable, Equatable, Identifiable {
+nonisolated struct TailscalePeer: Sendable, Equatable, Identifiable {
     let name: String
     let ip: String
     var id: String { ip }
@@ -120,7 +121,9 @@ nonisolated enum TailscaleDiscovery {
         }
 
         // Read concurrently so a large status can't fill the pipe and stall the CLI.
-        var data = Data()
+        // Safe unsynchronised: only the reader block writes it, and it is
+        // read after `reader.sync {}` has waited for that block to finish.
+        nonisolated(unsafe) var data = Data()
         let reader = DispatchQueue(label: "com.harshmandan.pairfoil.tailscale.read")
         reader.async { data = output.fileHandleForReading.readDataToEndOfFile() }
 

@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import UserNotifications
 
 enum PhoneFilesMethod: String, CaseIterable, Identifiable {
     case sftp
@@ -16,8 +17,8 @@ enum PhoneFilesMethod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .sftp: "KDE Connect (SFTP)"
-        case .adb: "ADB (wireless debugging)"
+        case .sftp: String(localized: "KDE Connect (SFTP)")
+        case .adb: String(localized: "ADB (wireless debugging)")
         }
     }
 }
@@ -29,7 +30,10 @@ final class PhoneFilesController {
 
     private static let enabledKey = "pairfoil_files_enabled"
 
-    /// Mounts connected phones as drives.
+    /// Mounts connected phones as drives. Off until the user turns it on:
+    /// once a drive is mounted, macOS may ask whether Pairfoil can access
+    /// files on a network volume, and that question should follow the
+    /// user's own choice, not appear as Pairfoil starts.
     var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
@@ -45,6 +49,8 @@ final class PhoneFilesController {
     private(set) var mountedDevices = Set<String>()
     /// Phones being mounted right now.
     private(set) var mountingDevices = Set<String>()
+    /// How many files are on their way to each phone's drive.
+    private(set) var uploadingCount: [String: Int] = [:]
     /// Phones whose drive was ejected (in Finder or in Pairfoil). They stay
     /// unmounted until mounted again by hand or the phone reconnects.
     private(set) var ejectedDevices = Set<String>()
@@ -87,7 +93,25 @@ final class PhoneFilesController {
     private var started = false
 
     private init() {
-        isEnabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+        let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
+        isEnabled = Self.isEnabledAtLaunch(saved: saved, mountedBefore: saved == nil && Self.hasMountedBefore(in: .standard))
+    }
+
+    /// Whether the drive is on at launch. The setting is saved only when
+    /// it's changed, and it used to be on by default, so a missing setting
+    /// means either a new install (off now) or someone who never changed
+    /// the old default (still on, if a drive was ever mounted).
+    nonisolated static func isEnabledAtLaunch(saved: Bool?, mountedBefore: Bool) -> Bool {
+        saved ?? mountedBefore
+    }
+
+    /// Whether this Mac has had a phone drive. PhoneMount makes the Mounts
+    /// folder before its first mount and never removes it; the drive's
+    /// server makes Finder Metadata the first time Finder saves anything
+    /// there. Neither exists until a drive has been mounted.
+    nonisolated static func hasMountedBefore(in storage: DeviceStorage) -> Bool {
+        [storage.mountsRoot, storage.finderMetadataRoot]
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func start() {
@@ -100,7 +124,8 @@ final class PhoneFilesController {
             }
         }
         // Notice a drive ejected in Finder (or by anything else), so Pairfoil
-        // stops its server and shows it as ejected instead of mounted.
+        // stops its server and shows it as ejected instead of mounted. The
+        // check reads the mount table, not the drive.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { PhoneFilesController.shared.checkForEjectedDrives() }
         }
@@ -125,6 +150,7 @@ final class PhoneFilesController {
             PairfoilLog("[Files] \(mount.name) was ejected")
             mounts.removeValue(forKey: deviceId)
             mountedDevices.remove(deviceId)
+            uploadingCount[deviceId] = nil
             ejectedDevices.insert(deviceId)
             Task {
                 await mount.stopAfterEject()
@@ -180,7 +206,7 @@ final class PhoneFilesController {
         guard method(for: deviceId) == .adb else { return nil }
         let address = adbAddress(for: deviceId)
         guard address.contains(":") else {
-            adbProblem[deviceId] = "Enter the address and port from Wireless debugging."
+            adbProblem[deviceId] = String(localized: "Enter the address and port from Wireless debugging.")
             return nil
         }
         guard isADBInstalled else {
@@ -232,6 +258,7 @@ final class PhoneFilesController {
         adbProblem[deviceId] = nil
         mountError[deviceId] = nil
         mountedDevices.remove(deviceId)
+        uploadingCount[deviceId] = nil
         let mount = mounts.removeValue(forKey: deviceId)
         let router = routers.removeValue(forKey: deviceId)
         Task {
@@ -281,6 +308,9 @@ final class PhoneFilesController {
         defer { mountingDevices.remove(deviceId) }
 
         let mount = PhoneMount(deviceId: deviceId, name: name, router: router(for: deviceId))
+        await mount.observeUploads { event in
+            Task { @MainActor in PhoneFilesController.shared.uploadEvent(event, deviceId: deviceId, drive: name) }
+        }
         do {
             try await mount.mount()
             // Unpaired while it was mounting: it isn't wanted any more.
@@ -300,20 +330,71 @@ final class PhoneFilesController {
     private func unmount(_ deviceId: String) async {
         guard let mount = mounts.removeValue(forKey: deviceId) else { return }
         mountedDevices.remove(deviceId)
+        uploadingCount[deviceId] = nil
         await mount.unmount()
         if let router = routers[deviceId] { await router.close() }
     }
 
-    /// Opens the phone's drive in Finder. Through `open` on another thread:
-    /// Pairfoil's main thread must never wait on the drive, because answering
-    /// the drive can need the main thread (e.g. to fetch SFTP login details).
+    private func uploadEvent(_ event: PhoneNFSServer.UploadEvent, deviceId: String, drive: String) {
+        switch event {
+        case .count(let count):
+            uploadingCount[deviceId] = count > 0 ? count : nil
+        case .failed(let name, let reason):
+            // Finder may have finished with the file already, so this is
+            // the only place the failure shows.
+            let content = UNMutableNotificationContent()
+            content.title = String(localized: "Couldn't Copy \(name) to \(drive)")
+            content.body = String(localized: "The phone kept its earlier version, if it had one. \(reason)")
+            content.userInfo = ["deviceId": deviceId]
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    /// Asked when Pairfoil is about to quit. Quitting mid-upload would leave
+    /// the phone without the file (its earlier version stays, but the new one
+    /// is lost), so while files are still going it asks first, and quits by
+    /// itself once they're done.
+    func shouldTerminate() -> NSApplication.TerminateReply {
+        let busy = mounts.filter { (uploadingCount[$0.key] ?? 0) > 0 }
+        guard !busy.isEmpty else { return .terminateNow }
+        let files = busy.keys.reduce(0) { $0 + (uploadingCount[$1] ?? 0) }
+        let drives = busy.values.map(\.name).sorted().formatted(.list(type: .and))
+
+        let finishing = Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                for mount in busy.values { group.addTask { await mount.finishUploads() } }
+            }
+            // Ends the alert below, if it's still up.
+            if !Task.isCancelled { NSApp.abortModal() }
+        }
+        let alert = NSAlert()
+        alert.messageText = files == 1 ? String(localized: "Finishing a Copy to \(drives)") : String(localized: "Finishing \(files) Copies to \(drives)")
+        alert.informativeText = String(localized: "Pairfoil quits by itself as soon as they're done. If you quit now, the phone keeps what it had before these copies.")
+        alert.addButton(withTitle: String(localized: "Don't Quit"))
+        alert.addButton(withTitle: String(localized: "Quit Now"))
+        let response = alert.runModal()
+        switch response {
+        case .abort:
+            return .terminateNow
+        case .alertSecondButtonReturn:
+            finishing.cancel()
+            return .terminateNow
+        default:
+            // Carries on as before; the uploads finish without waiting for
+            // Finder to go quiet, which does no harm.
+            finishing.cancel()
+            return .terminateCancel
+        }
+    }
+
+    /// Opens the phone's drive in Finder, so that Finder, not Pairfoil,
+    /// reads it (see FinderOpener). On another thread: Pairfoil's main
+    /// thread must never wait on the drive, because answering the drive can
+    /// need the main thread (e.g. to fetch SFTP login details).
     func showInFinder(_ deviceId: String) {
         guard let path = mounts[deviceId]?.mountPoint.path else { return }
         DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = [path]
-            try? process.run()
+            FinderOpener.open(path)
         }
     }
 }
@@ -332,25 +413,42 @@ actor PhoneFilesRouter {
         self.adb = adb
     }
 
-    func setADB(_ transport: ADBTransport?) { adb = transport }
+    func setADB(_ transport: ADBTransport?) async {
+        let old = adb
+        adb = transport
+        // Settings cleared the problem when it reconfigured.
+        reported = nil
+        // Stops its reads still copying and deletes their files.
+        await old?.close()
+    }
 
-    func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
+    func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T {
         if let adb {
             do {
                 let result = try await operation(adb)
-                await report(nil)
+                report(nil)
                 return result
             } catch let error as ADBError {
                 if case .failed = error { throw error }
-                await report(error.localizedDescription + " Using KDE Connect instead.")
+                report(String(localized: "\(error.localizedDescription) Using KDE Connect instead.",
+                              comment: "After why ADB failed for the phone drive"))
             }
         }
         return try await operation(sftp)
     }
 
-    private func report(_ problem: String?) async {
+    /// What Settings was last told, so only a change goes to the main actor.
+    private var reported: String??
+
+    /// Tells Settings about ADB trouble, without waiting. Waiting for the
+    /// main actor after every operation put each 128 KB read behind whatever
+    /// the main thread was doing, and while it was busy unmounting at quit,
+    /// reads stalled until the NFS timeout.
+    private func report(_ problem: String?) {
+        guard reported != .some(problem) else { return }
+        reported = .some(problem)
         let deviceId = deviceId
-        await MainActor.run { PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
+        Task { @MainActor in PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
     }
 
     func close() async {

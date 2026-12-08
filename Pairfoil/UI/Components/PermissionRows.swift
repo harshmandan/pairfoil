@@ -18,6 +18,22 @@ struct PhoneDriveToggle: View {
     }
 }
 
+/// The phone drive, offered like a permission: nothing is mounted until it's
+/// turned on here, in Settings › Files, or in onboarding, so any question
+/// macOS asks about network volumes comes right after the user's own click.
+struct PhoneDriveRow: View {
+    var body: some View {
+        PermissionRow(
+            title: "Show phone in Finder",
+            detail: "Mounts your phone as a drive while it's connected. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
+            systemImage: "externaldrive",
+            status: PhoneFilesController.shared.isEnabled ? .allowed : .unknown
+        ) {
+            PhoneDriveToggle()
+        }
+    }
+}
+
 /// Local Network, Notifications and Accessibility: each with what it's for,
 /// whether it's on, and the one button that turns it on.
 struct MacPermissionRows: View {
@@ -62,8 +78,8 @@ struct MacPermissionRows: View {
 }
 
 struct PermissionRow<Action: View>: View {
-    let title: String
-    let detail: String
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
     let systemImage: String
     let status: Permissions.Status
     @ViewBuilder var action: Action
@@ -85,11 +101,15 @@ struct PermissionRow<Action: View>: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // The words are one element, "Notifications, Off, Show phone
+            // notifications…"; the action stays its own, so a switch keeps
+            // its state and can be flipped where it is.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             action
         }
         .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder

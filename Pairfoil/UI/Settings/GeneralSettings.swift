@@ -5,11 +5,15 @@
 //  Settings › General, with its Tailscale section.
 //
 
+import AppKit
 import SwiftUI
 
 struct GeneralSettings: View {
     @Bindable var viewModel: SettingsViewModel
-    @State private var name = ""
+    /// The name as typed; saved when the field loses focus, on Return, and
+    /// when the tab or Settings closes, as a Mac settings field is.
+    @State private var name: String
+    @FocusState private var isNameFocused: Bool
     @AppStorage(MotionPreference.key) private var reduceMotion = false
     @AppStorage(OneTimeCode.autoCopyKey) private var copyCodes = false
     @AppStorage(NativeNotificationFilter.deferToWhatsAppKey) private var deferToWhatsApp = true
@@ -20,24 +24,29 @@ struct GeneralSettings: View {
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
 
+    init(viewModel: SettingsViewModel) {
+        self.viewModel = viewModel
+        // Seeded once: seeding on appear wrote over an edit in progress
+        // whenever the row was made again.
+        _name = State(initialValue: viewModel.deviceName)
+    }
+
     var body: some View {
         Form {
             Section {
                 TextField("Name", text: $name)
-                    .onSubmit { viewModel.saveDeviceName(name) }
-                    .onAppear { name = viewModel.deviceName }
+                    .focused($isNameFocused)
+                    .onSubmit(saveName)
+                    .onChange(of: isNameFocused) { if !isNameFocused { saveName() } }
             } header: {
                 Text("This Mac")
             } footer: {
-                Text("Shown on your phone in KDE Connect. Press Return to save.")
+                Text("Shown on your phone in KDE Connect.")
                     .foregroundStyle(.secondary)
             }
 
             Section {
-                Toggle("Open at Login", isOn: Binding(
-                    get: { viewModel.launchAtLogin },
-                    set: { viewModel.setLaunchAtLogin($0) }
-                ))
+                LaunchAtLoginRow(viewModel: viewModel)
                 Toggle(isOn: $reduceMotion) {
                     Text("Reduce motion")
                     Text("Turns off Pairfoil's animations, such as the drop highlight and list changes.")
@@ -92,10 +101,56 @@ struct GeneralSettings: View {
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                 }
-                LabeledContent("Listening on", value: "Port \(viewModel.listeningPort)")
+                LabeledContent("Listening on", value: String(localized: "Port \(viewModel.listeningPort)"))
             }
         }
         .formStyle(.grouped)
+        // Switching tab or closing Settings doesn't take focus from the
+        // field first, so the name is saved here too.
+        .onDisappear(perform: saveName)
+        // Coming back from System Settings makes Pairfoil active again; the
+        // Login Items switch may have changed meanwhile.
+        .onAppear { viewModel.checkLaunchAtLoginStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.checkLaunchAtLoginStatus()
+        }
+    }
+}
+
+// MARK: - Name
+
+extension GeneralSettings {
+    /// Shows the name as saved, cleaned or put back when nothing was left.
+    private func saveName() {
+        let saved = viewModel.saveDeviceName(name)
+        if name != saved { name = saved }
+    }
+}
+
+// MARK: - Open at Login
+
+/// The switch shows what macOS will really do at login. When the user has
+/// turned Pairfoil off in System Settings › General › Login Items, only they
+/// can turn it back on there, so the row says so and offers the way.
+private struct LaunchAtLoginRow: View {
+    @Bindable var viewModel: SettingsViewModel
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { viewModel.launchAtLogin.isOn },
+            set: { viewModel.setLaunchAtLogin($0) }
+        )) {
+            Text("Open at Login")
+            if viewModel.launchAtLogin == .needsApproval {
+                Text("Turned off in System Settings › General › Login Items. Turn Pairfoil on there to open it at login.")
+            }
+        }
+        if viewModel.launchAtLogin == .needsApproval {
+            HStack {
+                Spacer()
+                Button("Open Login Items…") { viewModel.openLoginItemsSettings() }
+            }
+        }
     }
 }
 
@@ -128,12 +183,12 @@ private struct TailscaleSection: View {
     private var statusText: String {
         switch viewModel.tailscaleStatus {
         case .notInstalled:
-            return "Not installed"
+            return String(localized: "Not installed")
         case .notRunning:
-            return "Not connected"
+            return String(localized: "Not connected")
         case .running(let selfIP, let phones):
-            if phones.isEmpty { return "Connected as \(selfIP), no phones online" }
-            return "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))"
+            if phones.isEmpty { return String(localized: "Connected as \(selfIP), no phones online") }
+            return String(localized: "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))")
         }
     }
 }

@@ -96,7 +96,7 @@ final class UpdateController {
             release = try await ReleaseFeed.latest()
         } catch {
             PairfoilLog("[Updater] Check failed: \(error.localizedDescription)")
-            if userInitiated { state = .failed("Couldn't check for updates. \(error.localizedDescription)") }
+            if userInitiated { state = .failed(String(localized: "Couldn't check for updates. \(error.localizedDescription)")) }
             return
         }
 
@@ -126,8 +126,8 @@ final class UpdateController {
         announcedVersion = release.version
 
         let content = UNMutableNotificationContent()
-        content.title = "Pairfoil \(release.version) is available"
-        content.body = "Click to see what's new and install it."
+        content.title = String(localized: "Pairfoil \(release.version) is available")
+        content.body = String(localized: "Click to see what's new and install it.")
         content.categoryIdentifier = Self.notificationCategory
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "pairfoil-update-\(release.version)", content: content, trigger: nil)
@@ -193,7 +193,7 @@ final class UpdateController {
         if window == nil {
             let hosting = NSHostingController(rootView: UpdateWindowView(controller: self).pairfoilMotionPreference())
             let window = NSWindow(contentViewController: hosting)
-            window.title = "Software Update"
+            window.title = String(localized: "Software Update")
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()

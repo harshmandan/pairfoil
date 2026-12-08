@@ -18,11 +18,17 @@ struct MenuBarView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isDropTargeted = false
     /// What Send Clipboard would send, read when the popover opens.
-    @State var clipboardPreview: String?
-    @AppStorage(MenuBarMessages.settingKey) var showsUnreadMessages = false
-    @AppStorage(MenuBarMessages.hidePreviewsKey) var hidesMessagePreviews = false
-    /// The conversation whose reply field is open, if any.
-    @State var replyingThreadId: Int64?
+    @State private var clipboardPreview: String?
+    /// The popover's own window, to tell its showing from another window's.
+    @State private var popoverWindow = WindowReference()
+    /// The pasteboard's change count when it was last read. Not observed:
+    /// it only decides whether to read again.
+    @State private var clipboardRead = ClipboardRead()
+    /// Keyboard focus: on the popover itself when it opens, so no row is
+    /// highlighted until an arrow key is pressed, as in a menu.
+    @FocusState private var focus: PopoverFocus?
+    /// The menu rows on show, top to bottom.
+    @State private var rowOrder: [String] = []
 
     init(appModel: PairfoilAppModel) {
         self.appModel = appModel
@@ -34,29 +40,41 @@ struct MenuBarView: View {
         // menu's separator: the rows either side have padding of their own.
         VStack(alignment: .leading, spacing: 4) {
           VStack(alignment: .leading, spacing: 12) {
+            // Each section is a view of its own that reads only what it
+            // shows, so a transfer's progress or a new notification redraws
+            // that section and not the whole popover, which is kept, and so
+            // kept redrawing, while it's closed.
             if let request = appModel.incomingPairRequest {
-                pairRequestCard(request)
+                PopoverPairRequest(request: request, appModel: appModel)
                     .staggeredEntrance(0)
             }
 
             if let device = appModel.primaryDevice {
-                deviceCard(device)
+                PopoverDeviceHeader(device: device, appModel: appModel)
                     .staggeredEntrance(1)
-                actions(device)
+                PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
                     .staggeredEntrance(1)
-                activity(device)
-                    .staggeredEntrance(2)
+                VStack(alignment: .leading, spacing: 2) {
+                    PopoverNotifications(device: device) { open($0, on: device) }
+                    PopoverUnreadMessages(device: device, appModel: appModel,
+                                          open: { open($0, on: device) }, closePopover: closePopover)
+                    PopoverTransferRow(device: device) { open($0, on: device) }
+                }
+                .staggeredEntrance(2)
                 if device.hasNowPlaying {
-                    nowPlayingCard(device)
+                    PopoverNowPlaying(device: device)
                         .staggeredEntrance(2)
                 }
+            } else if let problem = appModel.identityProblem {
+                PopoverIdentityProblem(message: problem)
+                    .staggeredEntrance(1)
             } else {
-                emptyCard
+                PopoverEmpty(appModel: appModel)
                     .staggeredEntrance(1)
             }
 
             if !appModel.availableDevices.isEmpty {
-                nearbyCard
+                PopoverNearby(appModel: appModel)
                     .staggeredEntrance(3)
             }
           }
@@ -65,7 +83,7 @@ struct MenuBarView: View {
 
             VStack(spacing: 0) {
                 if let release = UpdateController.shared.availableRelease {
-                    MenuRow(title: "Update to Pairfoil \(release.version)…", systemImage: "arrow.down.circle") {
+                    MenuRow(title: "Update to Pairfoil \(release.version.description)…", systemImage: "arrow.down.circle") {
                         closePopover()
                         UpdateController.shared.showWindow()
                     }
@@ -80,7 +98,25 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: Metrics.popoverWidth)
+        // An empty view behind the popover takes focus each time it opens
+        // (see didBecomeKey below), so that no row is highlighted then and
+        // the arrow keys have somewhere to start from. Not through
+        // defaultFocus: that kept focus pinned here, and the arrows
+        // couldn't move it.
+        .background {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focus, equals: .popover)
+                .accessibilityHidden(true)
+        }
+        .environment(\.popoverFocus, $focus)
+        .onPreferenceChange(MenuRowOrder.self) { order in
+            MainActor.assumeIsolated { rowOrder = order }
+        }
+        .onKeyPress(.downArrow) { moveFocus(by: 1) }
+        .onKeyPress(.upArrow) { moveFocus(by: -1) }
         .dropDestination(for: URL.self) { urls, _ in
             guard let device = appModel.primaryDevice else { return false }
             let files = urls.filter(\.isFileURL)
@@ -102,42 +138,50 @@ struct MenuBarView: View {
                     .allowsHitTesting(false)
             }
         }
-        // Just the routine announcement: a thorough one makes a connected phone reconnect.
-        .onAppear {
-            appModel.refreshDiscovery(thorough: false)
-            readClipboard()
-        }
+        // No announcement from here: the service makes one whenever one of
+        // Pairfoil's windows becomes key, the popover's included, so each
+        // opening counts as the user looking. This one ran only on the
+        // first opening, and doubled the service's.
+        .onAppear(perform: readClipboard)
+        .readingWindow(into: popoverWindow)
         // The popover is kept between openings, so onAppear runs only once;
-        // the clipboard is read again each time it's shown.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+        // the clipboard is read again each time it's shown. Only when the
+        // popover is: it was read whenever any window became key, the main
+        // window, Settings and open panels included.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard popoverWindow.isSender(of: note) else { return }
             readClipboard()
+            // The popover is kept between openings, and would open with
+            // the row last chosen still highlighted.
+            focus = .popover
         }
     }
 
+    /// Moves the highlight to the next or previous menu row, from the top
+    /// or bottom if none is highlighted, wrapping around as a menu does.
+    /// Arrow keys meant for a reply field, or anything else that has
+    /// focus, are left alone.
+    private func moveFocus(by step: Int) -> KeyPress.Result {
+        guard let focus, !rowOrder.isEmpty else { return .ignored }
+        var current: Int?
+        if case .row(let title) = focus { current = rowOrder.firstIndex(of: title) }
+        let next = current.map { ($0 + step + rowOrder.count) % rowOrder.count } ?? (step > 0 ? 0 : rowOrder.count - 1)
+        self.focus = .row(rowOrder[next])
+        return .handled
+    }
+
+    /// Reads what's copied, unless nothing was copied since the last read:
+    /// the change count says so without reading the pasteboard's contents.
     private func readClipboard() {
-        let preview = NSPasteboard.general.string(forType: .string).map { $0.firstLine(limit: 120) }
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != clipboardRead.changeCount else { return }
+        clipboardRead.changeCount = pasteboard.changeCount
+        let preview = pasteboard.string(forType: .string).map { $0.firstLine(limit: 120) }
         if preview != clipboardPreview { clipboardPreview = preview }
     }
 
-    /// Send Clipboard says what it would send, so there's no guessing which
-    /// way it goes.
-    func help(for action: DeviceAction, on device: DeviceViewModel) -> String {
-        guard action == .sendClipboard else { return action.help(for: device) }
-        return clipboardPreview.flatMap { $0.isEmpty ? nil : "Send “\($0)” to \(device.name)" } ?? "Nothing copied on this Mac"
-    }
-
-    func replyingThreadBinding(_ threadId: Int64) -> Binding<Bool> {
-        Binding(get: { replyingThreadId == threadId },
-                set: { replyingThreadId = $0 ? threadId : (replyingThreadId == threadId ? nil : replyingThreadId) })
-    }
-
-    func draftBinding(device: DeviceViewModel, threadId: Int64) -> Binding<String> {
-        Binding(get: { appModel.quickReplyDraft(deviceId: device.id, threadId: threadId) },
-                set: { appModel.setQuickReplyDraft($0, deviceId: device.id, threadId: threadId) })
-    }
-
-    func open(_ section: DeviceSection, on device: DeviceViewModel) {
-        appModel.sectionRequest = SectionRequest(deviceId: device.id, section: section)
+    private func open(_ section: DeviceSection, on device: DeviceViewModel) {
+        appModel.show(section, of: device.id)
         openMainWindow()
     }
 
@@ -147,16 +191,21 @@ struct MenuBarView: View {
         NSApp.activate()
     }
 
-    /// A menu closes when you choose from it. The popover is the key window
-    /// at the moment of the click, so it's closed directly if the dismiss
-    /// action leaves it up.
+    /// A menu closes when you choose from it. The dismiss action doesn't
+    /// always close a MenuBarExtra, so the popover's own window is closed if
+    /// it's still up. Not the key window: by then that can be another one,
+    /// such as the main window the click just opened.
     func closePopover() {
-        let popover = NSApp.keyWindow
+        let popover = popoverWindow.window
         dismiss()
         DispatchQueue.main.async {
             if popover?.isVisible == true { popover?.close() }
         }
     }
+}
+
+private final class ClipboardRead {
+    var changeCount: Int?
 }
 
 #if DEBUG

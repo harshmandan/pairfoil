@@ -67,7 +67,23 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let mdnsDiscovery = MDNSDiscovery()
     var pairedDevicesObserver: AnyCancellable?
     var wakeObserver: AnyCancellable?
+    /// Sleep, display sleep and windows becoming key.
+    var activityObservers: Set<AnyCancellable> = []
     var wakeTask: Task<Void, Never>?
+    /// The routine announcements while a paired device is away.
+    var discoverySchedule = DiscoverySchedule()
+    var announceTask: Task<Void, Never>?
+    var networkChangeTask: Task<Void, Never>?
+    /// Between willSleep and didWake. A dark wake (Power Nap) runs code but
+    /// posts no didWake, so this stays set through it.
+    var isSystemAsleep = false
+    /// The displays are off: nobody is using the Mac.
+    var areDisplaysAsleep = false
+    var lastUserLook = Date.distantPast
+    /// The mDNS browse and the Tailscale poll are running.
+    var isSearching = false
+    /// Ends the user's looking window.
+    var lookingExpiryTask: Task<Void, Never>?
     var redialTasks: [String: Task<Void, Never>] = [:]
     var pathMonitor: NWPathMonitor?
     var reachOutTasks: [String: Task<Void, Never>] = [:]
@@ -81,6 +97,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     nonisolated let connectionLock = NSLock()
     /// The live connection to each device, readable from any thread. Discovery
     /// also reads which devices are connected and at what address from it.
+    /// nonisolated(unsafe) is safe: every access holds `connectionLock`.
     nonisolated(unsafe) var activeConnections: [String: DeviceConnection] = [:]
     /// Connections whose plugins have been started, so each starts exactly once.
     var activatedConnections = Set<ObjectIdentifier>()
@@ -133,26 +150,25 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         guard !isRunning else { return }
         isRunning = true
         PhoneNowPlaying.shared.start()
-        // Nothing is downloading yet, so anything here was cut off when
-        // Pairfoil last quit or crashed mid-transfer.
-        try? FileManager.default.removeItem(at: PayloadDownloader.incomingDirectory)
+        // Nothing is downloading yet, so what an earlier run left was cut off
+        // when it quit or crashed mid-transfer. Another Pairfoil running now
+        // (a test host, a UI test's copy) keeps its own folder.
+        PayloadDownloader.removeLeftovers()
         let attachmentsRoot = storage.attachmentsRoot
         DispatchQueue.global(qos: .utility).async { SMSPlugin.removeUnsortedAttachments(in: attachmentsRoot) }
 
         tcpListener.start()
         udpDiscovery.start()
         mdnsDiscovery.start(advertising: DeviceIdentity.shared.toDeviceInfo(tcpPort: Int(tcpListener.activePort)))
-        udpDiscovery.setPairedDeviceIds(Set(trustStore.pairedDevices.keys))
-        // Sent on the main thread once a change has landed.
+        // Sent on the main thread before the change lands, hence the hop.
         pairedDevicesObserver = trustStore.objectWillChange.sink { [weak self] _ in
-            guard let self else { return }
-            self.udpDiscovery.setPairedDeviceIds(Set(self.trustStore.pairedDevices.keys))
+            DispatchQueue.main.async { self?.updateDiscoveryActivity() }
         }
-        startTailscaleDiscovery()
-        wakeObserver = NSWorkspace.shared.notificationCenter
-            .publisher(for: NSWorkspace.didWakeNotification)
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.announceAfterWake() }
+        observeActivity()
+        updateDiscoveryActivity()
+        // Tailscale is polled only while looking for a device; read it once
+        // anyway, for Settings to show.
+        if !isSearching { refreshTailscale() }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -161,6 +177,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
                 self?.tcpListener.restartIfNeeded()
                 self?.udpDiscovery.restartIfNeeded()
                 self?.redialPairedDevices()
+                self?.networkDidChange()
             }
         }
         monitor.start(queue: .main)
@@ -197,12 +214,15 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// on Android answers any announcement by opening a new connection and
     /// dropping its current one.
     func refreshDiscovery(thorough: Bool = true) {
+        let wasSearching = isSearching
+        userIsLooking()
         if thorough {
             udpDiscovery.broadcastPresence()
         } else {
             udpDiscovery.broadcastPresence(routine: true)
         }
-        refreshTailscale()
+        // Starting the search polls Tailscale by itself.
+        if wasSearching { refreshTailscale() }
     }
 
     /// Adds a peer by IPv4 address or host name (including Tailscale MagicDNS

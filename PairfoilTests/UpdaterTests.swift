@@ -31,29 +31,6 @@ struct AppVersionTests {
 }
 
 struct ReleaseFeedTests {
-    private func release(tag: String = "v1.6", assets: [String], prerelease: Bool = false) -> GitHubRelease {
-        GitHubRelease(
-            tag_name: tag,
-            body: "### New\n- A thing\n\n<!-- pairfoil:install -->\n### Install\n- brew",
-            html_url: URL(string: "https://github.com/harshmandan/pairfoil/releases/tag/\(tag)")!,
-            draft: false,
-            prerelease: prerelease,
-            assets: assets.map {
-                .init(name: $0, size: 100, browser_download_url: URL(string: "https://example.com/\($0)")!,
-                      digest: "sha256:ABCDEF")
-            }
-        )
-    }
-
-    @Test func picksTheZipForThisArchitecture() throws {
-        let found = try #require(ReleaseFeed.available(from: release(assets: [
-            "Pairfoil-1.6-AppleSilicon.dmg", "Pairfoil-1.6-AppleSilicon.zip", "Pairfoil-1.6-Intel.zip",
-        ])))
-        #expect(found.archiveURL.lastPathComponent == "Pairfoil-1.6-\(ReleaseFeed.architectureLabel).zip")
-        #expect(found.archiveSHA256 == "abcdef")
-        #expect(found.notes == "### New\n- A thing")
-    }
-
     @Test func readsTheRepositoryManifest() throws {
         let json = Data("""
             {"version": "1.7", "tag": "v1.7", "notes": "### New\\n- A thing",
@@ -67,33 +44,9 @@ struct ReleaseFeedTests {
         #expect(found.archiveSHA256 == (ReleaseFeed.architectureLabel == "Intel" ? "def" : "abc"))
     }
 
-    @Test func offersNothingWithoutAZip() {
-        #expect(ReleaseFeed.available(from: release(assets: ["Pairfoil-1.6-AppleSilicon.dmg", "Pairfoil-1.6-Intel.dmg"])) == nil)
-        #expect(ReleaseFeed.available(from: release(assets: ["Pairfoil-1.6-AppleSilicon.zip", "Pairfoil-1.6-Intel.zip"], prerelease: true)) == nil)
-        #expect(ReleaseFeed.available(from: release(tag: "nightly", assets: ["Pairfoil-nightly-AppleSilicon.zip"])) == nil)
-    }
-
-    @Test func dropsInstallSectionsFromOlderNotes() {
-        let body = """
-            ## What's New in Pairfoil 1.5
-
-            ### ⬇️ Pick your download
-            - **Apple Silicon:** `Pairfoil-1.5-AppleSilicon.dmg`
-
-            ### 📤 Pairfoil in the Share menu
-            - Share from Finder.
-
-            ---
-
-            ### 📦 Installation & Gatekeeper Note
-            Run xattr.
-            """
-        #expect(ReleaseFeed.changelog(from: body) == """
-            ## What's New in Pairfoil 1.5
-
-            ### 📤 Pairfoil in the Share menu
-            - Share from Finder.
-            """)
+    @Test func offersNothingWithoutAZipForThisMac() throws {
+        let json = Data(#"{"version": "1.7", "tag": "v1.7", "notes": "", "archives": {}}"#.utf8)
+        #expect(ReleaseFeed.available(from: try JSONDecoder().decode(UpdateManifest.self, from: json)) == nil)
     }
 }
 

@@ -100,8 +100,7 @@ if [[ "${1:-}" == "--publish" ]]; then
   body="$BUILD/body.md"
   {
     cat "$notes"
-    # The app shows the notes above this marker and drops the rest.
-    print -- "\n<!-- pairfoil:install -->\n\n---\n"
+    print -- "\n---\n"
     print -- "### ⬇️ Install\n"
     print -- "**Download the disk image for your Mac:**"
     print -- "- Apple Silicon (M1 and later): \`Pairfoil-$VERSION-AppleSilicon.dmg\`"

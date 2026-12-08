@@ -76,20 +76,20 @@ struct SMSMergeTests {
     }
 
     @Test func keepsRealRepeats() {
-        var list = SMSPlugin.merging(message("ok", id: 1, at: 100), into: [])
-        list = SMSPlugin.merging(message("ok", id: 2, at: 101), into: list)
+        var list = SMSPlugin.merging([message("ok", id: 1, at: 100)], into: [])
+        list = SMSPlugin.merging([message("ok", id: 2, at: 101)], into: list)
         #expect(list.count == 2)
     }
 
     @Test func replacesTheSameMessage() {
-        var list = SMSPlugin.merging(message("ok", id: 1, at: 100), into: [])
-        list = SMSPlugin.merging(message("ok", id: 1, at: 100), into: list)
+        var list = SMSPlugin.merging([message("ok", id: 1, at: 100)], into: [])
+        list = SMSPlugin.merging([message("ok", id: 1, at: 100)], into: list)
         #expect(list.count == 1)
     }
 
     @Test func replacesTheCopyAddedWhileSending() {
         var list = [message("on my way", id: nil, at: 100, type: 2)]
-        list = SMSPlugin.merging(message("on my way", id: 7, at: 103, type: 2), into: list)
+        list = SMSPlugin.merging([message("on my way", id: 7, at: 103, type: 2)], into: list)
         #expect(list.count == 1)
         #expect(list.first?.phoneId == 7)
     }

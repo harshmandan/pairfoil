@@ -1,0 +1,27 @@
+//
+//  FindMyPhonePlugin.swift
+//  Pairfoil
+//
+
+import Foundation
+
+/// Rings the phone, and rings this Mac when the phone asks ("Ring" in KDE
+/// Connect's device menu on the phone). The request has no body either way.
+final class FindMyPhonePlugin: PairfoilPlugin {
+
+    let supportedPacketTypes: [String] = [PacketType.findmyphoneRequest]
+
+    init() {}
+
+    func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
+        let name = connection.peerDeviceInfo?.deviceName ?? "Your phone"
+        MacRinger.shared.toggle(from: name)
+    }
+
+    /// Asks the peer to ring at full volume until dismissed.
+    func ring(deviceId: String, connection: DeviceConnection) {
+        let packet = NetworkPacket(type: PacketType.findmyphoneRequest, body: [:])
+        connection.send(packet: packet)
+        PairfoilLog("[FindMyPhonePlugin] Sent ring request to \(deviceId)")
+    }
+}

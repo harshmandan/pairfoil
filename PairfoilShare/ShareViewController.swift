@@ -82,11 +82,11 @@ final class ShareViewController: NSViewController {
     /// Prefers a file on disk, then a web link, then raw data, then text.
     private static func entry(for provider: NSItemProvider) async -> ShareHandoff.Entry? {
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-           let url = await loadURL(provider, type: .fileURL), url.isFileURL {
+           let url = await loadURL(provider), url.isFileURL {
             return .file(path: url.path)
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-           let url = await loadURL(provider, type: .url), !url.isFileURL {
+           let url = await loadURL(provider), !url.isFileURL {
             return .url(url.absoluteString)
         }
         for type in [UTType.image, .movie, .data] where provider.hasItemConformingToTypeIdentifier(type.identifier) {
@@ -104,7 +104,7 @@ final class ShareViewController: NSViewController {
         return nil
     }
 
-    private static func loadURL(_ provider: NSItemProvider, type: UTType) async -> URL? {
+    private static func loadURL(_ provider: NSItemProvider) async -> URL? {
         await withCheckedContinuation { continuation in
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 continuation.resume(returning: url)

@@ -16,29 +16,25 @@
 </p>
 
 <p align="center">
-  Based on <a href="https://github.com/subhashhhhhh/Tether"><strong>Tether</strong></a> by <a href="https://github.com/subhashhhhhh">Subhash</a>.
-</p>
-
-<p align="center">
   <img src="docs/images/overview.png" alt="Pairfoil's window, menu bar popover and badged app icon" />
 </p>
 
 Pairfoil is a native macOS app for **KDE Connect**, the free Android app. Pair your phone once, and it shows in the menu bar whenever it's near your Mac. It's written in Swift and SwiftUI, with no Qt, Electron or third-party libraries.
 
-## Why this fork
+## What it does
 
-Pairfoil is a fork of [Tether](https://github.com/subhashhhhhh/Tether) by [Subhash](https://github.com/subhashhhhhh). Tether did the hard part: a native KDE Connect client for the Mac. Thank you, Subhash.
-
-Pairfoil started as bug fixes for Tether and grew into a redesign. That's more than a project can review at once, so it lives here for now. The changes are offered back to Tether as [pull requests](https://github.com/subhashhhhhh/Tether/pulls).
-
-| Area | What Pairfoil changes |
+| | |
 | --- | --- |
-| Design | A sidebar with each phone's sections, notifications grouped by app, a menu bar icon with a count |
-| Connection | Reconnects sooner after a drop or sleep. Works over IPv6 as well as IPv4 |
-| Messages | Texts load in the background, show photos and files, and stay separate for each phone |
-| Files | Modern TLS for transfers, files of unknown size, cancelling, and quarantine for received files |
-| Permissions | One page shows what macOS allows, with the button that turns it on |
-| Reliability | Fixes for crashes, a freeze, and drives left mounted after a force quit |
+| Notifications | The phone's notifications as Mac banners. Reply inline, dismiss on both sides, copy one-time codes in one click |
+| Messages | Read texts with their photos, and reply or start new ones from the Mac. Contact names and both SIMs |
+| Files | Send files both ways, and browse the phone in Finder as a drive |
+| Clipboard | Copy on one, paste on the other. Password-manager copies stay on the Mac |
+| Media | The phone's music in the Mac's Now Playing, and the Mac's music on the phone |
+| Calls | A call card on the Mac, and media pauses while you talk |
+| Remote input | Use the phone as a touchpad, keyboard or presentation remote |
+| Phone status | Battery, signal and network in the menu bar. Ring the phone to find it |
+| Commands | Run Mac commands and Shortcuts from the phone |
+| Away | Lock the Mac when the phone leaves, and connect over Tailscale when you're not on the same Wi-Fi |
 
 ## Features
 
@@ -68,6 +64,15 @@ xcodebuild test -project Pairfoil.xcodeproj -scheme Pairfoil -destination "platf
 
 `scripts/release.sh` builds the signed disk images; see [docs/signing.md](docs/signing.md).
 
+The source is laid out like KDE Connect's; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains where things live.
+
 ## License
 
-GPL-2.0, as Tether and KDE Connect are. See [LICENSE](LICENSE). Pairfoil is based on [Tether](https://github.com/subhashhhhhh/Tether) by Subhash, and includes [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) by Jonas van den Berg (BSD-3-Clause). Pairfoil is an independent project and isn't part of KDE.
+GPL-2.0, as KDE Connect is. See [LICENSE](LICENSE). Pairfoil is an independent project and isn't part of KDE.
+
+## Acknowledgements
+
+- Based on [Tether](https://github.com/subhashhhhhh/Tether) by [Subhash](https://github.com/subhashhhhhh).
+- Speaks the [KDE Connect](https://kdeconnect.kde.org) protocol. Its source is tracked in `Vendor/kdeconnect-kde`.
+- Includes ported work from [Renato Pires](https://github.com/repires) and [youp211](https://github.com/youp211).
+- Includes [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) by Jonas van den Berg (BSD-3-Clause).

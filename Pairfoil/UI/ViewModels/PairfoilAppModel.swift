@@ -1,0 +1,375 @@
+//
+//  PairfoilAppModel.swift
+//  Pairfoil
+//
+//  Root @Observable view model providing unified application state to SwiftUI surfaces.
+//
+
+import SwiftUI
+import Observation
+import Combine
+import AppKit
+
+struct PairRequestViewModel: Identifiable, Sendable {
+    let id: String
+    let deviceName: String
+    let deviceType: DeviceType
+    let fingerprint: String?
+}
+
+@Observable
+@MainActor
+final class PairfoilAppModel {
+    static let shared = PairfoilAppModel()
+
+    var connectedDevices: [DeviceViewModel] = []
+    /// The SMS revision each device view model's threads were last built
+    /// from; per view model, since one can be replaced by a fresh one.
+    @ObservationIgnored private var smsRevisionSeen: [ObjectIdentifier: Int] = [:]
+    var availableDevices: [DeviceViewModel] = []
+    var offlineDevices: [DeviceViewModel] = []
+    var incomingPairRequest: PairRequestViewModel?
+    var selectedDeviceId: String?
+    var isShowingConnectByIP = false
+    /// Set by the menu bar popover; the main window shows it and clears it.
+    var sectionRequest: SectionRequest?
+    /// Opens or brings forward the main window, from outside a view (a
+    /// notification click). Set by the app, which holds `openWindow`.
+    @ObservationIgnored var openMainWindowAction: (() -> Void)?
+    /// Replies being written in the menu bar, by device and thread; kept
+    /// while the popover closes and opens again.
+    private var quickReplyDrafts: [String: String] = [:]
+
+    @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    @ObservationIgnored private var deviceCache: [String: DeviceViewModel] = [:]
+    @ObservationIgnored private var isMockMode: Bool = false
+
+    /// Paired devices first (connected, then offline), as shown in the sidebar.
+    var pairedDevices: [DeviceViewModel] {
+        connectedDevices + offlineDevices
+    }
+
+    var allDevices: [DeviceViewModel] {
+        connectedDevices + availableDevices + offlineDevices
+    }
+
+    var selectedDevice: DeviceViewModel? {
+        guard let id = selectedDeviceId else { return nil }
+        return allDevices.first { $0.id == id }
+    }
+
+    /// The device the menu bar acts on: the selected one if connected, else the first connected.
+    var primaryDevice: DeviceViewModel? {
+        if let selected = selectedDevice, selected.isConnected { return selected }
+        return connectedDevices.first
+    }
+
+    /// Notifications and unread texts on connected phones: the Dock badge
+    /// and the menu bar icon both show it.
+    var waitingCount: Int {
+        connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
+    }
+
+    init(isMock: Bool = false) {
+        self.isMockMode = isMock
+        if !isMock {
+            setupLiveSubscriptions()
+            rebuildDeviceLists()
+        }
+    }
+
+    private func setupLiveSubscriptions() {
+        let service = PairfoilService.shared
+
+        service.$incomingPairRequest
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] request in
+                self?.incomingPairRequest = request.map {
+                    PairRequestViewModel(
+                        id: $0.info.deviceId,
+                        deviceName: $0.info.deviceName,
+                        deviceType: $0.info.deviceType,
+                        fingerprint: $0.connection.peerCertificateFingerprint
+                    )
+                }
+            }
+            .store(in: &cancellables)
+
+        let deviceListChanges: [AnyPublisher<Void, Never>] = [
+            service.$connectedDevices.map { _ in () }.eraseToAnyPublisher(),
+            service.$discoveredDevices.map { _ in () }.eraseToAnyPublisher(),
+            TrustStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(deviceListChanges)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.rebuildDeviceLists() }
+            .store(in: &cancellables)
+
+        let pluginChanges: [AnyPublisher<Void, Never>] = [
+            service.batteryPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.connectivityReportPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.sharePlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.smsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.runCommandPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.mediaControlPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.notificationPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.contactsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.clipboardPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+        ]
+        // objectWillChange fires before the value lands; hop a runloop turn and
+        // coalesce bursts (a single SMS sync can publish hundreds of times).
+        // A throttle, not a debounce: a steady stream (a transfer's progress)
+        // never pauses long enough for a debounce to fire.
+        Publishers.MergeMany(pluginChanges)
+            .throttle(for: .milliseconds(50), scheduler: DispatchQueue.main, latest: true)
+            .sink { [weak self] in self?.updateDevicePluginStates() }
+            .store(in: &cancellables)
+    }
+
+    /// Returns the cached view model for `id`, creating it once.
+    private func device(id: String, name: String, type: DeviceType, status: DeviceStatus) -> DeviceViewModel {
+        let vm = deviceCache[id] ?? DeviceViewModel(id: id, name: name, deviceType: type, status: status)
+        vm.actions = PairfoilService.shared
+        deviceCache[id] = vm
+        if vm.name != name { vm.name = name }
+        if vm.deviceType != type { vm.deviceType = type }
+        if vm.status != status {
+            vm.status = status
+            vm.isAwaitingPairing = false
+        }
+        return vm
+    }
+
+    func rebuildDeviceLists() {
+        guard !isMockMode else { return }
+        let service = PairfoilService.shared
+        let trustStore = TrustStore.shared
+
+        var connected: [DeviceViewModel] = []
+        var available: [DeviceViewModel] = []
+        var offline: [DeviceViewModel] = []
+        var connectedIds = Set<String>()
+
+        // A connection only counts once its certificate has been verified.
+        for (deviceId, conn) in service.connectedDevices where !conn.isDisconnected && conn.pairState == .paired {
+            connectedIds.insert(deviceId)
+            let paired = trustStore.pairedDevice(for: deviceId)
+            let vm = device(
+                id: deviceId,
+                name: conn.peerDeviceInfo?.deviceName ?? paired?.deviceName ?? "Device",
+                type: conn.peerDeviceInfo?.deviceType ?? paired?.deviceType ?? .phone,
+                status: .connected
+            )
+            let viaTailscale = TailscaleDiscovery.isTailscaleAddress(conn.host)
+            if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
+            connected.append(vm)
+        }
+
+        // Connected but not verified: never paired, or presenting a different
+        // certificate than the pinned one (e.g. KDE Connect was reinstalled).
+        // Either way the fix is to pair, so these show as nearby, not offline.
+        let unverifiedIds = Set(service.connectedDevices.compactMap { id, conn in
+            !conn.isDisconnected && conn.pairState != .paired ? id : nil
+        })
+
+        for (pairedId, paired) in trustStore.pairedDevices where !connectedIds.contains(pairedId) && !unverifiedIds.contains(pairedId) {
+            let vm = device(id: pairedId, name: paired.deviceName, type: paired.deviceType, status: .offline)
+            if vm.lastSeen != paired.lastSeenDate { vm.lastSeen = paired.lastSeenDate }
+            offline.append(vm)
+        }
+
+        // Nearby, unpaired: anything heard through discovery, plus devices that
+        // connected straight in without broadcasting first (common over
+        // Tailscale or when the phone was given this Mac's address).
+        var nearby: [String: DeviceInfo] = [:]
+        for disc in service.discoveredDevices { nearby[disc.deviceId] = disc }
+        for (deviceId, conn) in service.connectedDevices where !conn.isDisconnected && conn.pairState != .paired {
+            if let info = conn.peerDeviceInfo { nearby[deviceId] = info }
+        }
+        let knownIds = connectedIds.union(Set(trustStore.pairedDevices.keys).subtracting(unverifiedIds))
+        for info in nearby.values where !knownIds.contains(info.deviceId) {
+            let vm = device(id: info.deviceId, name: info.deviceName, type: info.deviceType, status: .available)
+            available.append(vm)
+        }
+
+        let byName: (DeviceViewModel, DeviceViewModel) -> Bool = {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        connectedDevices = connected.sorted(by: byName)
+        availableDevices = available.sorted(by: byName)
+        offlineDevices = offline.sorted(by: byName)
+
+        updateDevicePluginStates()
+        ShareInbox.shared.publishConnectedDevices(connectedDevices)
+        PhoneFilesController.shared.update(
+            paired: trustStore.pairedDevices.mapValues(\.deviceName),
+            connected: connectedIds
+        )
+
+        if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
+            selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
+        }
+    }
+
+    private func updateDevicePluginStates() {
+        guard !isMockMode else { return }
+        let service = PairfoilService.shared
+
+        for dev in connectedDevices {
+            let id = dev.id
+            // Assign only on change: this runs after every plugin update (a busy
+            // SMS sync publishes hundreds of times) and each write re-renders.
+            if let battery = service.batteryPlugin.deviceBatteries[id] {
+                update(dev, \.batteryPercent, battery.currentCharge)
+                update(dev, \.isCharging, battery.isCharging)
+            }
+            if let signal = service.connectivityReportPlugin.signalStrength[id] {
+                update(dev, \.networkType, signal.networkType)
+            }
+            let sims = (service.connectivityReportPlugin.subscriptions[id] ?? [:])
+                .sorted { $0.key < $1.key }
+                .enumerated()
+                .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
+            update(dev, \.sims, sims)
+            update(dev, \.transfers, service.sharePlugin.transfers.filter { $0.deviceId == id })
+            // Sorted only when texts changed: this runs on every plugin change.
+            if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision {
+                smsRevisionSeen[ObjectIdentifier(dev)] = service.smsPlugin.revision
+                // Each thread's date is read once, not in every comparison:
+                // a phone can have thousands of conversations.
+                let threads = (service.smsPlugin.conversations[id] ?? [:]).values
+                    .map { (date: $0.lastDate, thread: $0) }
+                    .sorted { $0.date > $1.date }
+                    .map(\.thread)
+                update(dev, \.smsThreads, threads)
+                // Read on this Mac counts as read, across reconnects and restarts.
+                update(dev, \.readWatermarks, service.smsPlugin.readState.watermarks(for: id))
+                update(dev, \.unreadMessageCount, dev.unreadCount(in: threads))
+            }
+            update(dev, \.contacts, service.contactsPlugin.books[id] ?? ContactBook())
+            update(dev, \.commands, service.runCommandPlugin.commands)
+            update(dev, \.notifications, service.notificationPlugin.notifications[id] ?? [])
+            update(dev, \.receivedClipboard, service.clipboardPlugin.received[id] ?? [])
+            update(dev, \.appGlyphs, service.notificationPlugin.appGlyphs[id] ?? [:])
+
+            let media = service.mediaControlPlugin.media[id]
+            let nowPlaying = media?.nowPlaying
+            update(dev, \.nowPlayingTitle, nowPlaying?.title)
+            update(dev, \.nowPlayingArtist, nowPlaying?.artist)
+            update(dev, \.nowPlayingAlbum, nowPlaying?.album)
+            update(dev, \.nowPlayingIsPlaying, nowPlaying?.isPlaying ?? false)
+            update(dev, \.mediaPlayers, media?.players ?? [])
+            update(dev, \.currentMediaPlayer, nowPlaying?.player)
+            dev.setAlbumArt(media?.albumArt)
+
+            let hasPlayer = !(media?.players ?? []).isEmpty
+            if hasPlayer, let nowPlaying {
+                update(dev, \.volume, Float(nowPlaying.volume) / 100)
+            }
+            update(dev, \.canSetVolume, hasPlayer)
+        }
+    }
+
+    private func update<Value: Equatable>(_ device: DeviceViewModel, _ keyPath: ReferenceWritableKeyPath<DeviceViewModel, Value>, _ value: Value) {
+        if device[keyPath: keyPath] != value { device[keyPath: keyPath] = value }
+    }
+
+    // MARK: - Actions
+
+    func acceptIncomingPairRequest(_ request: PairRequestViewModel) {
+        // The service clears its request when it accepts and the change reaches
+        // us; clearing here too would hide a newer request it refused to accept.
+        PairfoilService.shared.acceptIncomingPairRequest(deviceId: request.id, fingerprint: request.fingerprint)
+    }
+
+    func rejectIncomingPairRequest() {
+        PairfoilService.shared.rejectIncomingPairRequest()
+        incomingPairRequest = nil
+    }
+
+    /// Shows a device's Messages in the main window, on one conversation
+    /// when `threadId` is given, as when a text's notification is clicked.
+    func openMessages(deviceId: String?, threadId: Int64? = nil) {
+        if let deviceId, let device = connectedDevices.first(where: { $0.id == deviceId }) {
+            selectedDeviceId = deviceId
+            if let threadId { device.requestedThreadId = threadId }
+            sectionRequest = SectionRequest(deviceId: deviceId, section: .messages)
+        }
+        guard let openMainWindowAction else { return }
+        openMainWindowAction()
+        NSApp.activate()
+    }
+
+    // MARK: - Quick reply
+
+    private static func draftKey(deviceId: String, threadId: Int64) -> String { "\(deviceId):\(threadId)" }
+
+    func quickReplyDraft(deviceId: String, threadId: Int64) -> String {
+        quickReplyDrafts[Self.draftKey(deviceId: deviceId, threadId: threadId)] ?? ""
+    }
+
+    func setQuickReplyDraft(_ text: String, deviceId: String, threadId: Int64) {
+        quickReplyDrafts[Self.draftKey(deviceId: deviceId, threadId: threadId)] = text.isEmpty ? nil : text
+    }
+
+    /// Sends the menu bar's reply to a conversation, from the SIM it uses,
+    /// and counts the conversation as read. False when there's nothing to
+    /// send or nowhere to send it.
+    @discardableResult
+    func sendQuickReply(deviceId: String, threadId: Int64) -> Bool {
+        let key = Self.draftKey(deviceId: deviceId, threadId: threadId)
+        let text = (quickReplyDrafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty,
+              let device = connectedDevices.first(where: { $0.id == deviceId }),
+              let thread = device.smsThreads.first(where: { $0.threadId == threadId }),
+              !thread.addresses.isEmpty else { return false }
+        device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
+                       subId: device.defaultSIM(for: thread))
+        device.markThreadRead(threadId)
+        quickReplyDrafts[key] = nil
+        return true
+    }
+
+    func refreshDiscovery(thorough: Bool = true) {
+        guard !isMockMode else { return }
+        PairfoilService.shared.refreshDiscovery(thorough: thorough)
+        Permissions.shared.refresh()
+    }
+
+    /// Adds a device by IPv4 address or host name; false if the name doesn't resolve.
+    func addManualPeer(address: String) async -> Bool {
+        guard !isMockMode else { return true }
+        return await PairfoilService.shared.addManualPeer(address: address)
+    }
+
+}
+
+#if DEBUG
+// MARK: - Mocks for Previews
+
+extension PairfoilAppModel {
+    static func mock() -> PairfoilAppModel {
+        let model = PairfoilAppModel(isMock: true)
+        model.connectedDevices = [.mockConnectedPhone(), .mockConnectedTablet()]
+        model.availableDevices = [.mockAvailablePhone()]
+        model.offlineDevices = [.mockOfflinePhone()]
+        model.selectedDeviceId = "mock_phone"
+        return model
+    }
+
+    static func mockEmpty() -> PairfoilAppModel {
+        PairfoilAppModel(isMock: true)
+    }
+
+    static func mockPairRequest() -> PairfoilAppModel {
+        let model = PairfoilAppModel.mock()
+        model.incomingPairRequest = PairRequestViewModel(
+            id: "pair_req_dev",
+            deviceName: "Nothing Phone (2)",
+            deviceType: .phone,
+            fingerprint: "a4:1f:9c:22:7e:d0:4b:88:13:6a:f2:e5:90:3c:7d:01:bb:48:c6:5e:09:d7:21:f3:6e:84:a0:55:cd:12:9b:3f"
+        )
+        return model
+    }
+}
+#endif

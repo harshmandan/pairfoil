@@ -1,0 +1,343 @@
+//
+//  DeviceViewModel.swift
+//  Pairfoil
+//
+//  Observable view state for one device. Instances are cached by device ID in
+//  PairfoilAppModel and updated in place, so view state survives model refreshes.
+//
+
+import SwiftUI
+import AppKit
+import Observation
+
+enum DeviceStatus: String, CaseIterable, Sendable {
+    case connected = "Connected"
+    case available = "Nearby"
+    case offline = "Offline"
+}
+
+@Observable
+@MainActor
+final class DeviceViewModel: Identifiable, Hashable {
+    let id: String
+    var name: String
+    var deviceType: DeviceType
+    var status: DeviceStatus
+    var lastSeen: Date?
+
+    var batteryPercent: Int?
+    var isCharging = false
+    var networkType: String?
+    /// The phone's SIMs, when it has reported them.
+    var sims: [PhoneSIM] = []
+
+    var volume: Float = 0.5
+    var nowPlayingTitle: String?
+    var nowPlayingArtist: String?
+    var nowPlayingAlbum: String?
+    var nowPlayingIsPlaying = false
+    /// The phone's media apps, and the one shown.
+    var mediaPlayers: [String] = []
+    var currentMediaPlayer: String?
+    /// Decoded once when the bytes change, never in a view body.
+    private(set) var albumArt: NSImage?
+    @ObservationIgnored private var albumArtData: Data?
+
+    var transfers: [TransferItem] = []
+    var smsThreads: [SMSConversation]
+    /// Unread texts across threads, counted once when threads change.
+    var unreadMessageCount = 0
+    /// How far each thread was read on this Mac, by thread ID.
+    var readWatermarks: [Int64: ThreadReadWatermark] = [:]
+    /// The phone's contacts, for names and photos instead of numbers.
+    var contacts = ContactBook()
+    var commands: [RemoteCommand] = []
+    var notifications: [PhoneNotification] = []
+    /// The last few things the device sent to this Mac's clipboard, newest first.
+    var receivedClipboard: [String] = []
+    /// Each app's status-bar glyph from the phone, by package (or app name
+    /// for glyphs saved before packages were used).
+    var appGlyphs: [String: Data] = [:]
+    /// Bumped by the toolbar's New Message button; the Messages pane starts a draft.
+    var composeRequests = 0
+    /// A conversation to show, as when a text's notification is clicked;
+    /// the Messages pane selects it and clears it.
+    var requestedThreadId: Int64?
+
+    /// True between asking a nearby device to pair and it answering.
+    var isAwaitingPairing = false
+    /// Whether the device accepts lock requests. KDE Connect for Android has no
+    /// lock feature, so this is only true for desktops running KDE Connect.
+    /// Whether there's anything to set the volume of: on Android, a media app
+    /// with an active session.
+    var canSetVolume = false
+    /// Connected through Tailscale rather than the local network.
+    var isViaTailscale = false
+
+    /// Carries out what the views ask for; nil in previews and demo data.
+    @ObservationIgnored var actions: (any DeviceActions)?
+
+    init(
+        id: String,
+        name: String,
+        deviceType: DeviceType = .phone,
+        status: DeviceStatus = .connected,
+        smsThreads: [SMSConversation] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.deviceType = deviceType
+        self.status = status
+        self.smsThreads = smsThreads
+        self.unreadMessageCount = smsThreads.reduce(0) { $0 + $1.unreadCount }
+    }
+
+    nonisolated static func == (lhs: DeviceViewModel, rhs: DeviceViewModel) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    nonisolated func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+
+    var isConnected: Bool { status == .connected }
+
+    func setAlbumArt(_ data: Data?) {
+        guard data != albumArtData else { return }
+        albumArtData = data
+        // Drawn at most about 60 pt; decoded once at that size.
+        albumArt = data.flatMap { ImageCache.image($0, maxPixels: 256) }
+    }
+
+    var hasNowPlaying: Bool {
+        !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var activeTransferCount: Int {
+        transfers.filter { $0.status == .transferring }.count
+    }
+
+    /// One-line status used under the device name in lists.
+    var statusLine: String {
+        switch status {
+        case .connected:
+            var parts = ["Connected"]
+            if let batteryPercent { parts.append("\(batteryPercent)%") }
+            return parts.joined(separator: " · ")
+        case .available:
+            return isAwaitingPairing ? "Waiting for phone…" : "Ready to pair"
+        case .offline:
+            if let lastSeen {
+                return "Last seen \(lastSeen.formatted(.relative(presentation: .named)))"
+            }
+            return "Not nearby"
+        }
+    }
+
+    // Actions
+    func ping() { actions?.sendPing(to: id) }
+    func sendClipboard() { actions?.sendClipboard(to: id) }
+    func copyReceivedClipboard(_ text: String) { actions?.copyReceivedClipboard(text) }
+    func cancelTransfer(_ transferId: UUID) { actions?.cancelTransfer(transferId) }
+    func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
+    func findMyPhone() { actions?.ringPhone(id) }
+    func pair() {
+        isAwaitingPairing = true
+        actions?.pair(with: id)
+    }
+    func unpair() { actions?.unpair(deviceId: id) }
+    func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
+    func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
+    func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
+    func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil) {
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, from: id)
+    }
+
+    /// The SIM to offer for a conversation: the one it last used, else the one
+    /// the latest sent message went out on, else the first.
+    func defaultSIM(for thread: SMSConversation?) -> Int64? {
+        let ids = Set(sims.map(\.id))
+        if let used = thread?.messages.last(where: { $0.subId.map(ids.contains) ?? false })?.subId {
+            return used
+        }
+        // Threads are newest first, so the search stops once no later
+        // thread can hold a newer sent message than the one found.
+        var lastSent: SMSMessage?
+        for thread in smsThreads {
+            if let found = lastSent, thread.lastDate < found.date { break }
+            if let sent = thread.messages.last(where: { $0.isOutgoing && ($0.subId.map(ids.contains) ?? false) }),
+               sent.date > (lastSent?.date ?? .distantPast) {
+                lastSent = sent
+            }
+        }
+        return lastSent?.subId ?? sims.first?.id
+    }
+    /// The thread's people by name where the phone's contacts know them. A
+    /// business chat is named for the business, as the phone shows it.
+    func title(for thread: SMSConversation) -> String {
+        guard !thread.addresses.isEmpty else { return thread.title }
+        if let business = thread.addresses.lazy.compactMap(Self.businessName).first { return business }
+        return Self.unique(thread.addresses).map(name(for:)).joined(separator: ", ")
+    }
+
+    /// A contact's name for the number, or the number when no contact has it.
+    func name(for address: String) -> String {
+        contacts.contact(for: address)?.name ?? address
+    }
+
+    /// A thread's addresses once each, in order. The phone can list one twice.
+    static func unique(_ addresses: [String]) -> [String] {
+        var seen = Set<String>()
+        return addresses.filter { seen.insert($0).inserted }
+    }
+
+    /// The name in an RCS business address: "bluedart_yftwsowo_agent@rbm.goog"
+    /// is Bluedart. Nil for anything else.
+    static func businessName(_ address: String) -> String? {
+        guard address.hasSuffix("@rbm.goog"), let local = address.split(separator: "@").first else { return nil }
+        var parts = local.split(separator: "_").map(String.init)
+        if parts.last == "agent" { parts.removeLast() }
+        // What's left ends in a random token; the words before it are the name.
+        if parts.count > 1 { parts.removeLast() }
+        let name = parts.joined(separator: " ")
+        return name.isEmpty ? nil : name.capitalized
+    }
+
+    /// Whether a thread is from a business's sender ID rather than a person:
+    /// one address that isn't in the contacts and isn't a phone number.
+    func isSenderID(_ thread: SMSConversation) -> Bool {
+        if thread.addresses.contains(where: { Self.businessName($0) != nil }) { return true }
+        guard thread.addresses.count == 1, let address = thread.addresses.first,
+              contacts.contact(for: address) == nil else { return false }
+        // "AD-HDFCBK-S", "AX-INDANE-S": letters, all capitals, no spaces. A
+        // name the phone sent in place of a number ("Mom") is still a person.
+        return address.contains(where: \.isLetter)
+            && !address.contains(where: { $0.isLowercase || $0.isWhitespace })
+    }
+
+    /// The contact photo for a one-to-one thread.
+    func photo(for thread: SMSConversation) -> Data? {
+        guard thread.addresses.count == 1, let address = thread.addresses.first else { return nil }
+        return contacts.contact(for: address)?.photo
+    }
+
+    func refreshMessages() { actions?.refreshMessages(on: id) }
+    func openThread(_ threadId: Int64) { actions?.openThread(threadId, on: id) }
+    func openAttachment(_ attachment: SMSAttachment) { actions?.openAttachment(attachment, on: id) }
+    func loadEarlierMessages(_ threadId: Int64) { actions?.loadEarlierMessages(threadId, on: id) }
+
+    /// Texts in the thread still unread: the phone says so, and they weren't
+    /// read on this Mac.
+    func unreadCount(for thread: SMSConversation) -> Int {
+        thread.unreadCount(readUpTo: readWatermarks[thread.threadId])
+    }
+
+    /// The newest conversations with unread texts, newest first.
+    func recentUnreadThreads(limit: Int) -> [SMSConversation] {
+        // Threads are kept newest first.
+        Array(smsThreads.lazy.filter { self.unreadCount(for: $0) > 0 }.prefix(max(0, limit)))
+    }
+
+    /// Unread texts across these threads, counting what was read on this Mac.
+    func unreadCount(in threads: [SMSConversation]) -> Int {
+        threads.reduce(0) { $0 + unreadCount(for: $1) }
+    }
+
+    /// Marks a thread read on this Mac. The phone keeps its own state.
+    /// Shown at once; the plugin's copy, which is kept, arrives a moment later
+    /// with the same marks.
+    func markThreadRead(_ threadId: Int64) {
+        if let thread = smsThreads.first(where: { $0.threadId == threadId }),
+           let newest = ThreadReadWatermark(newestOf: thread.messages) {
+            readWatermarks[threadId] = readWatermarks[threadId].map { $0.merged(with: newest) } ?? newest
+            unreadMessageCount = unreadCount(in: smsThreads)
+        }
+        actions?.markThreadRead(threadId, on: id)
+    }
+    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int(val * 100), deviceId: id) }
+    func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }
+    func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
+    func nextMedia() { actions?.mediaAction("Next", deviceId: id) }
+    func previousMedia() { actions?.mediaAction("Previous", deviceId: id) }
+    func reply(to notification: PhoneNotification, text: String) { actions?.reply(to: notification, text: text) }
+    func dismiss(_ notification: PhoneNotification) { actions?.dismiss(notification) }
+    /// The app's glyph for a notification: by package, else by the app
+    /// name it was saved under before.
+    func glyph(for notification: PhoneNotification) -> Data? {
+        // Android's own icons differ per notification; there's no app icon.
+        guard !notification.isFromSystem else { return nil }
+        return appGlyphs[notification.glyphKey] ?? appGlyphs[notification.appName]
+    }
+
+    func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
+}
+
+#if DEBUG
+// MARK: - Mocks for Previews
+
+extension DeviceViewModel {
+    static func mockConnectedPhone() -> DeviceViewModel {
+        let now = Date()
+        let earlier = (0..<12).map { index in
+            SMSMessage(body: ["Morning!", "Did you see the agenda?", "Yes, looks fine", "Room 4 or 6?", "6, the one with the screen",
+                              "Got it", "Bringing the adapter", "Thanks", "Lunch after?", "Sure", "The usual place", "Perfect"][index],
+                       addresses: ["Alex Rivera"], date: now.addingTimeInterval(-3600 * 30 + Double(index) * 120),
+                       type: index % 2 == 0 ? 1 : 2, threadId: 101, read: true)
+        }
+        let alex = SMSConversation(threadId: 101, addresses: ["Alex Rivera"], messages: earlier + [
+            SMSMessage(body: "Did the slides come through?", addresses: ["Alex Rivera"], date: now.addingTimeInterval(-3600 * 26), type: 1, threadId: 101, read: true),
+            SMSMessage(body: "Yep, opening them now", addresses: ["Alex Rivera"], date: now.addingTimeInterval(-3600 * 25), type: 2, threadId: 101, read: true),
+            SMSMessage(body: "Are we still on for 4?", addresses: ["Alex Rivera"], date: now.addingTimeInterval(-240), type: 1, threadId: 101, read: false),
+            SMSMessage(body: "Running ten minutes late, save me a seat", addresses: ["Alex Rivera"], date: now.addingTimeInterval(-60), type: 2, threadId: 101, read: true)
+        ])
+        let mom = SMSConversation(threadId: 102, addresses: ["Mom"], messages: [
+            SMSMessage(body: "Call me when you land ✈️", addresses: ["Mom"], date: now.addingTimeInterval(-7200), type: 1, threadId: 102, read: true)
+        ])
+        let sam = SMSConversation(threadId: 103, addresses: ["Sam Chen"], messages: [
+            SMSMessage(body: "Sending you the photos from Saturday", addresses: ["Sam Chen"], date: now.addingTimeInterval(-3600 * 30), type: 1, threadId: 103, read: true)
+        ])
+
+        let phone = DeviceViewModel(id: "mock_phone", name: "Pixel 9 Pro", smsThreads: [alex, mom, sam])
+        phone.batteryPercent = 82
+        phone.isCharging = true
+        phone.networkType = "5G"
+        phone.volume = 0.6
+        phone.nowPlayingTitle = "Midnight City"
+        phone.nowPlayingArtist = "M83"
+        phone.nowPlayingAlbum = "Hurry Up, We're Dreaming"
+        phone.nowPlayingIsPlaying = true
+        phone.transfers = [
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "IMG_2041.HEIC", totalBytes: 3_420_000, transferredBytes: 2_100_000, direction: .incoming, status: .transferring, progress: 0.61),
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Quarterly Report.pdf", totalBytes: 15_420_000, transferredBytes: 15_420_000, direction: .outgoing, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-900)),
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Boarding Pass.pdf", totalBytes: 820_000, transferredBytes: 820_000, direction: .incoming, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-4000))
+        ]
+        phone.commands = RemoteCommand.defaultCommands
+        phone.notifications = [
+            PhoneNotification(id: "n0", deviceId: "mock_phone", appName: "Messages", title: "Northwind", text: "739104 is your Northwind sign-in code. It expires in 10 minutes.", date: now.addingTimeInterval(-30), replyId: nil, isDismissable: true, code: "739104"),
+            PhoneNotification(id: "n1", deviceId: "mock_phone", appName: "WhatsApp", title: "Alex Smith", text: "Are we meeting at 4 PM today?", date: now.addingTimeInterval(-120), replyId: "r1", isDismissable: true, actions: ["Mark as read", "Mute"]),
+            PhoneNotification(id: "n2", deviceId: "mock_phone", appName: "Gmail", title: "Your order has shipped", text: "Arriving Thursday. Track your package for live updates.", date: now.addingTimeInterval(-1800), replyId: nil, isDismissable: true)
+        ]
+        phone.canSetVolume = true
+        phone.sims = [PhoneSIM(id: 1, number: 1, networkType: "5G"), PhoneSIM(id: 2, number: 2, networkType: "4G")]
+        phone.receivedClipboard = ["Gate B14, boarding 18:40", "https://maps.example.com/trailhead"]
+        return phone
+    }
+
+    static func mockConnectedTablet() -> DeviceViewModel {
+        let tablet = DeviceViewModel(id: "mock_tablet", name: "Galaxy Tab S9", deviceType: .tablet)
+        tablet.batteryPercent = 47
+        tablet.networkType = "Wi-Fi"
+        return tablet
+    }
+
+    static func mockAvailablePhone() -> DeviceViewModel {
+        DeviceViewModel(id: "mock_available", name: "Nothing Phone (2)", deviceType: .phone, status: .available)
+    }
+
+    static func mockOfflinePhone() -> DeviceViewModel {
+        let phone = DeviceViewModel(id: "mock_offline", name: "OnePlus 12", status: .offline)
+        phone.lastSeen = Date().addingTimeInterval(-3600 * 5)
+        return phone
+    }
+}
+#endif

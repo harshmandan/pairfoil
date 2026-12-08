@@ -15,8 +15,6 @@ struct PairfoilApp: App {
         // would keep a View menu Pairfoil doesn't otherwise have. The window's
         // green button and Window › Full Screen Tile still do it.
         UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
-        let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        if !isTesting { TetherMigration.runIfNeeded() }
         #if DEBUG
         // `-PairfoilDemoData` fills the UI with sample devices for screenshots and
         // design work, without touching the network.
@@ -44,14 +42,12 @@ struct PairfoilApp: App {
         // Unit tests run inside a copy of the app. Starting the services there
         // would connect to the phone next to the real Pairfoil and unmount its
         // phone drive as a "leftover".
-        if isTesting { return }
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         QuitOnTerminateSignal.install()
         // Eagerly initialize identity on main thread
         _ = DeviceIdentity.shared
-        // Start background discovery and network services
         PairfoilService.shared.start()
-        // Receive what's shared from the Share menu
         ShareInbox.shared.start()
         // Look for a newer release once a day
         UpdateController.shared.start()

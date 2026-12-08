@@ -38,13 +38,13 @@ struct PairfoilTests {
         #expect(!packet.bool(for: "missing"))
     }
 
-    /// Values wrapped in AnyCodable inside other containers, as an SMS
-    /// request builds its address list, must still reach the wire.
-    @Test func testNestedAnyCodableSerializes() throws {
+    /// Values nested inside other containers, as an SMS request builds its
+    /// address list, must still reach the wire.
+    @Test func testNestedValuesSerialize() throws {
         let packet = NetworkPacket(type: "kdeconnect.sms.request", body: [
-            "version": AnyCodable(2),
-            "addresses": AnyCodable([["address": AnyCodable("+15550100")]]),
-            "messageBody": AnyCodable("test")
+            "version": 2,
+            "addresses": [["address": "+15550100"]],
+            "messageBody": "test"
         ])
         let json = try #require(try JSONSerialization.jsonObject(with: packet.serialize()) as? [String: Any])
         let body = try #require(json["body"] as? [String: Any])
@@ -325,8 +325,6 @@ struct PairfoilTests {
 
         for type in [
             "kdeconnect.mpris",
-            "kdeconnect.systemvolume",
-            "kdeconnect.lock",
             "kdeconnect.connectivity_report",
             "kdeconnect.telephony",
             "kdeconnect.share.request",
@@ -349,11 +347,10 @@ struct PairfoilTests {
         for type in [
             "kdeconnect.mpris.request",
             "kdeconnect.findmyphone.request",
-            "kdeconnect.systemvolume.request",
-            "kdeconnect.lock.request",
+            // This Mac's volume, answering the phone's volume panel.
+            "kdeconnect.systemvolume",
             "kdeconnect.share.request",
             "kdeconnect.mousepad.keyboardstate",
-            "kdeconnect.mousepad.echo",
             "kdeconnect.sms.request",
             "kdeconnect.sms.request_conversations",
             "kdeconnect.sms.request_conversation",
@@ -370,6 +367,13 @@ struct PairfoilTests {
         #expect(!outgoing.contains("kdeconnect.mousepad.request"))
         #expect(!outgoing.contains("kdeconnect.sms.messages"))
         #expect(!incoming.contains("kdeconnect.sms.request"))
+        // The Mac doesn't control a peer's volume: Android only answers through mpris.
+        #expect(!incoming.contains("kdeconnect.systemvolume"))
+        #expect(!outgoing.contains("kdeconnect.systemvolume.request"))
+        // Android has no lock plugin, so nothing sends or answers a lock request.
+        #expect(!outgoing.contains("kdeconnect.lock.request"))
+        #expect(!incoming.contains("kdeconnect.lock"))
+        #expect(!outgoing.contains("kdeconnect.mousepad.echo"))
     }
 
     @Test func testSMSMessageParsing() throws {
@@ -416,7 +420,7 @@ struct PairfoilTests {
         #expect(parsed?.attachments[0].uniqueIdentifier == "img_001.jpg")
     }
 
-    @Test func testRemoteCommandExecution() async throws {
+    @MainActor @Test func testRemoteCommandExecution() async throws {
         // Its own settings: the tests run inside the app, and the standard
         // defaults hold the commands people actually use.
         let suite = "PairfoilTests.RunCommand.\(UUID().uuidString)"
@@ -440,9 +444,9 @@ struct PairfoilTests {
         let packet = NetworkPacket(
             type: "kdeconnect.mousepad.request",
             body: [
-                "dx": AnyCodable(12.5),
-                "dy": AnyCodable(-4.25),
-                "singleclick": AnyCodable(true)
+                "dx": 12.5,
+                "dy": -4.25,
+                "singleclick": true
             ]
         )
         #expect(packet.double(for: "dx") == 12.5)
@@ -452,8 +456,6 @@ struct PairfoilTests {
         #expect(packet.has("nonexistent") == false)
     }
 
-    /// Nested JSON arrives shallowly typed through `AnyCodable`, so the object
-    /// accessors have to unwrap it by hand.
     @Test func testNestedObjectAccessors() throws {
         let json = """
         {"id":1,"type":"kdeconnect.systemvolume","body":{"sinkList":[\

@@ -61,15 +61,16 @@ which is expected for a self-signed certificate and doesn't stop `codesign`.
 
 ## How an update is installed
 
-1. Once a day (30 seconds after launch at the earliest), Pairfoil asks
-   `api.github.com` for the latest release. A newer version gets one
+1. Once a day (30 seconds after launch at the earliest), Pairfoil reads
+   `updates/latest.json` from the repository through
+   `raw.githubusercontent.com`. A newer version gets one
    notification; clicking it, the menu bar item or **Pairfoil › Check for
    Updates…** opens the Software Update window.
-2. The release must carry `Pairfoil-<version>-AppleSilicon.zip` or
-   `Pairfoil-<version>-Intel.zip`, matching the running build. A release without
-   the zip isn't offered. `release.sh` uploads both.
+2. The manifest must list a zip for the running build's architecture
+   (`AppleSilicon` or `Intel`). A release without one isn't offered.
+   `release.sh` uploads both zips and writes the manifest.
 3. The zip is downloaded to `~/Library/Caches/PairfoilUpdate` and its SHA-256 is
-   compared with the digest GitHub reports for the asset.
+   compared with the one in the manifest.
 4. It's unzipped with `ditto`, and the app inside must have Pairfoil's bundle ID,
    the advertised version, and a valid signature from the same certificate.
 5. Only then is `/Applications/Pairfoil.app` replaced, and Pairfoil relaunches.

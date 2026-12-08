@@ -1,0 +1,139 @@
+//
+//  GeneralSettings.swift
+//  Pairfoil
+//
+//  Settings › General, with its Tailscale section.
+//
+
+import SwiftUI
+
+struct GeneralSettings: View {
+    @Bindable var viewModel: SettingsViewModel
+    @State private var name = ""
+    @AppStorage(MotionPreference.key) private var reduceMotion = false
+    @AppStorage(OneTimeCode.autoCopyKey) private var copyCodes = false
+    @AppStorage(NativeNotificationFilter.deferToWhatsAppKey) private var deferToWhatsApp = true
+    @AppStorage(CallMediaPauser.settingKey) private var pauseMediaDuringCalls = true
+    @AppStorage(CallCard.settingKey) private var showCallCard = true
+    @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
+    @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
+    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
+    @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Name", text: $name)
+                    .onSubmit { viewModel.saveDeviceName(name) }
+                    .onAppear { name = viewModel.deviceName }
+            } header: {
+                Text("This Mac")
+            } footer: {
+                Text("Shown on your phone in KDE Connect. Press Return to save.")
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Open at Login", isOn: Binding(
+                    get: { viewModel.launchAtLogin },
+                    set: { viewModel.setLaunchAtLogin($0) }
+                ))
+                Toggle(isOn: $reduceMotion) {
+                    Text("Reduce motion")
+                    Text("Turns off Pairfoil's animations, such as the drop highlight and list changes.")
+                }
+                Toggle(isOn: $copyCodes) {
+                    Text("Copy verification codes automatically")
+                    Text("When a notification from your phone contains a sign-in code, Pairfoil puts it on the clipboard.")
+                }
+                Toggle(isOn: $deferToWhatsApp) {
+                    Text("Let WhatsApp for Mac show its own alerts")
+                    Text("While WhatsApp is open on this Mac, Pairfoil doesn't show a second banner for the same message. WhatsApp messages still appear in Pairfoil's list.")
+                }
+                Toggle(isOn: $showsUnreadMessages) {
+                    Text("Show unread texts in the menu bar")
+                    Text("Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.")
+                }
+                Toggle(isOn: $hidesMessagePreviews) {
+                    Text("Hide who texted and what they said")
+                    Text("The menu bar shows only how many texts are waiting in each conversation.")
+                }
+                .disabled(!showsUnreadMessages)
+                Toggle(isOn: $showPhoneNowPlaying) {
+                    Text("Show the phone's music in Now Playing")
+                    Text("What's playing on your phone appears in Control Center and the menu bar's Now Playing, and your Mac's media keys control it.")
+                }
+                Toggle(isOn: $showCallCard) {
+                    Text("Show calls in a floating card")
+                    Text("Incoming calls appear in a card at the top right that stays until the phone stops ringing, then becomes a small pill while you're on the call.")
+                }
+                Toggle(isOn: $pauseMediaDuringCalls) {
+                    Text("Pause media during calls")
+                    Text("Pauses what's playing on this Mac while your phone rings or you're on a call, and resumes it afterwards.")
+                }
+                Toggle(isOn: $lockWhenPhoneLeaves) {
+                    Text("Lock this Mac when your phone leaves")
+                    Text("Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.")
+                }
+            }
+
+            TailscaleSection(viewModel: viewModel)
+
+            Section("Identity") {
+                LabeledContent("Device ID") {
+                    Text(viewModel.deviceId)
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+                LabeledContent("Certificate") {
+                    VStack(alignment: .trailing, spacing: 1) {
+                        ForEach(FingerprintFormat.rows(viewModel.certificateFingerprint), id: \.self) { Text($0) }
+                    }
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                }
+                LabeledContent("Listening on", value: "Port \(viewModel.listeningPort)")
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: - Tailscale
+
+private struct TailscaleSection: View {
+    @Bindable var viewModel: SettingsViewModel
+
+    var body: some View {
+        Section {
+            Toggle("Find devices over Tailscale", isOn: $viewModel.isTailscaleDiscoveryEnabled)
+                .disabled(!isRunning)
+            LabeledContent("Status") {
+                Text(statusText)
+                    .multilineTextAlignment(.trailing)
+            }
+        } header: {
+            Text("Tailscale")
+        } footer: {
+            Text("Connects to your phone from anywhere when both devices are on your Tailscale network. Pairfoil only contacts Android and iOS devices signed in to your own Tailscale account.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var isRunning: Bool {
+        if case .running = viewModel.tailscaleStatus { return true }
+        return false
+    }
+
+    private var statusText: String {
+        switch viewModel.tailscaleStatus {
+        case .notInstalled:
+            return "Not installed"
+        case .notRunning:
+            return "Not connected"
+        case .running(let selfIP, let phones):
+            if phones.isEmpty { return "Connected as \(selfIP), no phones online" }
+            return "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))"
+        }
+    }
+}

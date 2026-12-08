@@ -273,21 +273,107 @@ struct PacketDecodingTests {
         #"{"id":6,"type":"kdeconnect.sms.messages","body":{"messages":[{"_id":9,"thread_id":3,"date":1700000000000,"type":2,"read":1,"body":"ok","addresses":[{"address":"+1"}]}],"version":2}}"#,
     ]
 
-    @Test func readsPacketsAsCodableDid() throws {
-        for json in samples {
-            let fast = try NetworkPacket.unserialize(from: Data(json.utf8))
-            let codable = try JSONDecoder().decode(NetworkPacket.self, from: Data(json.utf8))
-            #expect(fast.type == codable.type)
-            #expect(fast.payloadSize == codable.payloadSize)
-            #expect(fast.payloadPort == codable.payloadPort)
-            for key in fast.body.keys {
-                #expect(fast.string(for: key) == codable.string(for: key))
-                #expect(fast.int64(for: key) == codable.int64(for: key))
-                #expect(fast.bool(for: key) == codable.bool(for: key))
-                #expect(fast.stringArray(for: key) == codable.stringArray(for: key))
-                #expect(fast.objectArray(for: key).count == codable.objectArray(for: key).count)
-            }
+    @Test func readsTypedValues() throws {
+        let notification = try NetworkPacket.unserialize(from: Data(samples[0].utf8))
+        #expect(notification.type == "kdeconnect.notification")
+        #expect(notification.id == 1_700_000_000_000)
+        #expect(notification.payloadSize == 4096)
+        #expect(notification.payloadPort == 1739)
+        #expect(notification.string(for: "appName") == "WhatsApp")
+        #expect(notification.bool(for: "isClearable"))
+        #expect(!notification.bool(for: "silent", default: true))
+        #expect(notification.int64(for: "time") == 1_700_000_000_000)
+        #expect(notification.stringArray(for: "actions") == ["Reply", "Mute"])
+        #expect(notification.objectArray(for: "conversation").first?["content"] as? String == "hi")
+
+        let battery = try NetworkPacket.unserialize(from: Data(samples[1].utf8))
+        #expect(battery.int(for: "currentCharge") == 42)
+        #expect(battery.payloadSize == nil)
+        #expect(battery.payloadPort == nil)
+
+        let sms = try NetworkPacket.unserialize(from: Data(samples[2].utf8))
+        #expect(sms.objectArray(for: "messages").first?["thread_id"] as? Int == 3)
+    }
+
+    /// Sends a packet and reads it back the way the peer would, as raw JSON.
+    private func wire(_ packet: NetworkPacket) throws -> [String: Any] {
+        let data = try packet.serialize()
+        #expect(data.last == UInt8(ascii: "\n"))
+        #expect(!data.dropLast().contains(UInt8(ascii: "\n")))
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    /// A body received from the phone and sent on must keep its numbers as
+    /// numbers: a 1 that came back as `true` is a different value to KDE.
+    @Test func keepsNumbersAndBoolsApartWhenResent() throws {
+        let json = #"{"id":1,"type":"x","body":{"one":1,"zero":0,"yes":true,"no":false,"half":0.5,"list":[1,true,0,false],"nested":{"read":1,"seen":true}}}"#
+        let resent = try NetworkPacket.unserialize(from: Data(json.utf8)).serialize()
+        let text = try #require(String(data: resent, encoding: .utf8))
+        for fragment in [#""one":1"#, #""zero":0"#, #""yes":true"#, #""no":false"#, #""half":0.5"#,
+                         #""read":1"#, #""seen":true"#, "[1,true,0,false]"] {
+            #expect(text.contains(fragment), "\(fragment) missing from \(text)")
         }
+    }
+
+    @Test func writesSwiftBoolsAsBoolsAndIntsAsInts() throws {
+        let packet = NetworkPacket(type: "x", body: ["flag": true, "off": false, "count": 1, "zero": 0,
+                                                      "big": Int64.max, "small": Int64.min, "ratio": 12.5])
+        let text = try #require(String(data: try packet.serialize(), encoding: .utf8))
+        for fragment in [#""flag":true"#, #""off":false"#, #""count":1"#, #""zero":0"#,
+                         "\"big\":\(Int64.max)", "\"small\":\(Int64.min)", #""ratio":12.5"#] {
+            #expect(text.contains(fragment), "\(fragment) missing from \(text)")
+        }
+        let back = try NetworkPacket.unserialize(from: try packet.serialize())
+        #expect(back.int64(for: "big") == Int64.max)
+        #expect(back.int64(for: "small") == Int64.min)
+        #expect(back.bool(for: "flag"))
+        #expect(back.int(for: "count") == 1)
+    }
+
+    @Test func roundTripsNestedArraysAndObjects() throws {
+        let packet = NetworkPacket(type: "x", body: [
+            "addresses": [["address": "+15550100"], ["address": "+15550101"]],
+            "matrix": [[1, 2], [3]],
+            "inner": ["list": ["a", "b"], "deep": ["flag": false, "n": 7]],
+            "empty": [String](),
+            "missing": Optional<String>.none as Any,
+        ])
+        let body = try #require(try wire(packet)["body"] as? [String: Any])
+        #expect((body["addresses"] as? [[String: String]])?.map { $0["address"] } == ["+15550100", "+15550101"])
+        #expect(body["matrix"] as? [[Int]] == [[1, 2], [3]])
+        let inner = try #require(body["inner"] as? [String: Any])
+        #expect(inner["list"] as? [String] == ["a", "b"])
+        let deep = try #require(inner["deep"] as? [String: Any])
+        #expect((deep["flag"] as? NSNumber).map(CFGetTypeID) == CFBooleanGetTypeID())
+        #expect((deep["n"] as? NSNumber).map(CFGetTypeID) != CFBooleanGetTypeID())
+        #expect((body["empty"] as? [Any])?.isEmpty == true)
+        #expect(body["missing"] is NSNull)
+    }
+
+    @Test func writesTheHeaderFields() throws {
+        var plain = NetworkPacket(type: "kdeconnect.ping")
+        plain.id = 1_733_650_000_123
+        let json = try wire(plain)
+        #expect((json["id"] as? NSNumber)?.int64Value == 1_733_650_000_123)
+        #expect(json["type"] as? String == "kdeconnect.ping")
+        #expect((json["body"] as? [String: Any])?.isEmpty == true)
+        #expect(json["payloadSize"] == nil)
+        #expect(json["payloadTransferInfo"] == nil)
+
+        let offer = NetworkPacket(type: "kdeconnect.share.request", body: ["filename": "a.txt"],
+                                  payloadSize: 5_000_000_000, payloadTransferInfo: ["port": 1739])
+        let offered = try wire(offer)
+        #expect((offered["payloadSize"] as? NSNumber)?.int64Value == 5_000_000_000)
+        #expect((offered["payloadTransferInfo"] as? [String: Any])?["port"] as? Int == 1739)
+        let back = try NetworkPacket.unserialize(from: try offer.serialize())
+        #expect(back.payloadSize == 5_000_000_000)
+        #expect(back.payloadPort == 1739)
+        #expect(back.id == offer.id)
+    }
+
+    @Test func refusesNumbersJSONCannotHold() {
+        #expect(throws: (any Error).self) { try NetworkPacket(type: "x", body: ["v": Double.nan]).serialize() }
+        #expect(throws: (any Error).self) { try NetworkPacket(type: "x", body: ["v": [Double.infinity]]).serialize() }
     }
 
     @Test func acceptsAnIDSentAsText() throws {

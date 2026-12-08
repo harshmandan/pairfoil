@@ -52,12 +52,15 @@ protocol DeviceActions: AnyObject {
     func unmuteApp(of notification: PhoneNotification)
     /// A word filter for the device's notifications on this Mac.
     func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String)
+    /// Asks the phone to turn its Do Not Disturb on or off.
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String)
 }
 
 /// Nothing, for the stand-ins previews and tests use; PairfoilService does
 /// these for real.
 extension DeviceActions {
     func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {}
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {}
 }
 
 extension PairfoilService: DeviceActions {
@@ -183,6 +186,11 @@ extension PairfoilService: DeviceActions {
 
     func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {
         notificationPlugin.addFilter(rule, deviceId: deviceId)
+    }
+
+    func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {
+        guard isPluginEnabled(.dnd, for: deviceId) else { return }
+        doNotDisturbPlugin.setEnabled(enabled, deviceId: deviceId)
     }
 }
 

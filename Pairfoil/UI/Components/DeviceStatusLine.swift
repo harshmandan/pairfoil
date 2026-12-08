@@ -16,6 +16,8 @@ enum DeviceStatusItem: Hashable {
     case battery(percent: Int, charging: Bool)
     /// The phone's mobile network, such as "5G".
     case network(String)
+    /// The phone's Do Not Disturb is on.
+    case doNotDisturb
     case lastSeen(Date)
     /// A state with nothing more to it: "Ready to pair", "Not nearby".
     case note(String)
@@ -44,6 +46,7 @@ enum DeviceStatusItem: Hashable {
         case .connection(let viaTailscale): viaTailscale ? "Tailscale" : String(localized: "Wi-Fi")
         case .battery(let percent, _): percent.formatted(.percent)
         case .network(let name): name
+        case .doNotDisturb: String(localized: "Do Not Disturb")
         case .lastSeen(let date): String(localized: "Last seen \(date.formatted(.relative(presentation: .named)))")
         case .note(let text): text
         }
@@ -54,6 +57,7 @@ enum DeviceStatusItem: Hashable {
         case .connection(let viaTailscale): viaTailscale ? "point.3.connected.trianglepath.dotted" : "wifi"
         case .battery(let percent, let charging): DeviceSymbols.battery(percent, charging: charging)
         case .network: "cellularbars"
+        case .doNotDisturb: "moon.fill"
         case .lastSeen, .note: nil
         }
     }
@@ -64,6 +68,8 @@ enum DeviceStatusItem: Hashable {
         switch self {
         case .connection: .green
         case .battery(let percent, let charging): charging ? .green : (percent < 20 ? .red : .secondary)
+        // Indigo, as Focus is drawn in the menu bar and on the phone.
+        case .doNotDisturb: .indigo
         case .network, .lastSeen, .note: .secondary
         }
     }
@@ -82,6 +88,7 @@ extension DeviceViewModel {
             if let networkType, !networkType.isEmpty, isViaTailscale || networkType != "Wi-Fi" {
                 items.append(.network(networkType))
             }
+            if phoneDoNotDisturb?.isEnabled == true { items.append(.doNotDisturb) }
             return items
         case .available:
             return [.note(isAwaitingPairing ? String(localized: "Waiting for phone…") : String(localized: "Ready to pair"))]

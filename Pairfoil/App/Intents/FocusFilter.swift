@@ -4,8 +4,9 @@
 //
 //  A Focus filter: System Settings › Focus › (a Focus) › Focus Filters ›
 //  Pairfoil. It quiets the phone's mirrored notifications while that Focus
-//  is on. Local only: KDE Connect has no packet for Do Not Disturb, so the
-//  phone itself is untouched, and the in-app list still fills as usual.
+//  is on; the in-app list still fills as usual. It can also turn on the
+//  phone's Do Not Disturb for the Focus (DoNotDisturbFocusSync), with a
+//  KDE Connect for Android that has the proposed Do Not Disturb plugin.
 //
 
 import AppIntents
@@ -108,17 +109,26 @@ struct PairfoilFocusFilter: SetFocusFilterIntent {
     /// to be "no filtering", or the filter would outlive the Focus.
     @Parameter(title: "Show", default: .all) var mode: FocusNotificationMode
 
+    /// Off by default for the same reason: the system sends the default
+    /// when the Focus ends, and that's what turns the phone's Do Not Disturb
+    /// off again. It's the only way Pairfoil learns a Focus has ended.
+    @Parameter(title: "Turn On Phone's Do Not Disturb", default: false) var phoneDoNotDisturb: Bool
+
     var displayRepresentation: DisplayRepresentation {
-        switch mode {
+        let shown: LocalizedStringResource = switch mode {
         case .all: "All phone notifications"
         case .callsAndTexts: "Only calls and texts from the phone"
         case .none: "No phone notifications"
         }
+        guard phoneDoNotDisturb else { return DisplayRepresentation(title: shown) }
+        return DisplayRepresentation(title: shown, subtitle: "Phone's Do Not Disturb on")
     }
 
     @MainActor func perform() async throws -> some IntentResult {
         FocusNotificationFilter.setMode(mode)
-        PairfoilLog("[Focus] Phone notification banners: \(mode.rawValue)")
+        DoNotDisturbFocusSync.setFocusWantsDoNotDisturb(phoneDoNotDisturb)
+        PairfoilService.shared.doNotDisturbPlugin.focusChanged()
+        PairfoilLog("[Focus] Phone notification banners: \(mode.rawValue); phone Do Not Disturb: \(phoneDoNotDisturb)")
         return .result()
     }
 }

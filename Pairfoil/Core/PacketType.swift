@@ -14,6 +14,10 @@ nonisolated enum PacketType {
     static let contactsRequestVcardsByUid = "kdeconnect.contacts.request_vcards_by_uid"
     static let contactsResponseUidsTimestamps = "kdeconnect.contacts.response_uids_timestamps"
     static let contactsResponseVcards = "kdeconnect.contacts.response_vcards"
+    // Proposed in kdeconnect-kde!1062 and kdeconnect-android!786, not merged
+    // yet; see DoNotDisturbPlugin.
+    static let dnd = "kdeconnect.dnd"
+    static let dndRequest = "kdeconnect.dnd.request"
     static let findmyphoneRequest = "kdeconnect.findmyphone.request"
     static let identity = "kdeconnect.identity"
     static let lock = "kdeconnect.lock"

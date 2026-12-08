@@ -3,9 +3,11 @@
 //  Pairfoil
 //
 //  Settings › Notifications: the sound phone notifications make, the apps
-//  muted on this Mac, to unmute them, and the word filters.
+//  muted on this Mac, to unmute them, the word filters, and how the
+//  phone's Do Not Disturb follows Focus.
 //
 
+import AppKit
 import SwiftUI
 
 struct NotificationsSettings: View {
@@ -69,6 +71,7 @@ struct NotificationsSettings: View {
             }
 
             filtersSection
+            doNotDisturbSection
         }
         .formStyle(.grouped)
         .sheet(item: $addingFilterFor) { device in
@@ -135,6 +138,29 @@ struct NotificationsSettings: View {
         viewModel.pairedDevices.compactMap { device in
             guard let rules = preferences.filters[device.deviceId], !rules.isEmpty else { return nil }
             return (device.deviceId, device.deviceName, rules)
+        }
+    }
+
+    // MARK: Do Not Disturb
+
+    /// How to make a Focus turn on the phone's Do Not Disturb. There's no
+    /// switch here: macOS tells Pairfoil a Focus has started or ended only
+    /// through Pairfoil's Focus filter, so the choice lives in that filter,
+    /// one Focus at a time.
+    private var doNotDisturbSection: some View {
+        Section {
+            LabeledContent("Follow Focus") {
+                Button("Open Focus Settings…") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        } header: {
+            Text("Phone's Do Not Disturb")
+        } footer: {
+            Text("To turn on your phone's Do Not Disturb while a Focus is on, choose the Focus in System Settings › Focus, add the Pairfoil filter under Focus Filters, and turn on “Turn On Phone's Do Not Disturb”. It's turned off again when the Focus ends, unless it was already on. Your phone needs a KDE Connect version with Do Not Disturb, which isn't released yet, and KDE Connect needs access to Do Not Disturb on the phone.")
+                .foregroundStyle(.secondary)
         }
     }
 

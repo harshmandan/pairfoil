@@ -64,6 +64,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let contactsPlugin: ContactsPlugin
     let runCommandPlugin = RunCommandPlugin()
     let lockDevicePlugin = LockDevicePlugin()
+    let doNotDisturbPlugin: DoNotDisturbPlugin
     let sftpPlugin = SftpPlugin()
 
     let udpDiscovery: UDPDiscoveryService
@@ -123,6 +124,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             readState: storage.isStandard ? .shared : SMSReadStateStore(defaults: storage.defaults),
             attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore)
         contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
+        doNotDisturbPlugin = DoNotDisturbPlugin(defaults: storage.defaults)
         udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
         self.plugins = [
             pingPlugin,
@@ -144,7 +146,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             contactsPlugin,
             runCommandPlugin,
             lockDevicePlugin,
-            sftpPlugin
+            sftpPlugin,
+            doNotDisturbPlugin
         ]
         udpDiscovery.delegate = self
         mdnsDiscovery.delegate = self

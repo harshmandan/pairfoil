@@ -30,6 +30,9 @@ final class DeviceViewModel: Identifiable, Hashable {
     var networkType: String?
     /// The phone's SIMs, when it has reported them.
     var sims: [PhoneSIM] = []
+    /// The phone's Do Not Disturb; nil until a phone with KDE Connect's
+    /// proposed Do Not Disturb plugin reports it, so none is shown before.
+    var phoneDoNotDisturb: PhoneDoNotDisturb?
 
     var volume: Float = 0.5
     var nowPlayingTitle: String?
@@ -366,6 +369,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// anywhere marks the list at once.
     func isFiltered(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isFiltered(notification) }
     func addNotificationFilter(_ rule: NotificationFilterRule) { actions?.addNotificationFilter(rule, deviceId: id) }
+    func setPhoneDoNotDisturb(_ enabled: Bool) { actions?.setPhoneDoNotDisturb(enabled, deviceId: id) }
 }
 
 #if DEBUG

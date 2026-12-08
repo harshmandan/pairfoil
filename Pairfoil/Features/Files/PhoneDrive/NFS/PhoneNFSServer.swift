@@ -6,7 +6,7 @@
 //  loopback interface, backed by the phone's storage through SFTP or ADB.
 //  macOS mounts it as a drive named after the phone; see PhoneMount.
 //
-//  - Reads fetch only what's asked for, in 512 KB chunks with read-ahead, so
+//  - Reads fetch only what's asked for, in 128 KB chunks with read-ahead, so
 //    videos start playing while the rest is still on the phone.
 //  - Writes collect in a local file and go to the phone in one upload when
 //    the Mac commits the file (on close), or after a few idle seconds.
@@ -173,8 +173,6 @@ actor PhoneNFSServer {
                 return .success(try mount(call.procedure, &args))
             case (Self.nfsProgram, 3):
                 return .success(try await nfs(call.procedure, &args))
-            case (Self.mountProgram, _), (Self.nfsProgram, _):
-                return .programUnavailable
             default:
                 return .programUnavailable
             }
@@ -188,7 +186,6 @@ actor PhoneNFSServer {
     private func mount(_ procedure: UInt32, _ args: inout XDRReader) throws -> Data {
         var reply = XDRWriter()
         switch procedure {
-        case 0: break // NULL
         case 1: // MNT
             let path = try args.string()
             guard path == exportPath || path == "/" else {
@@ -199,8 +196,7 @@ actor PhoneNFSServer {
             reply.opaque(handle(for: PhoneFiles.rootPath))
             reply.uint32(1)
             reply.uint32(1) // AUTH_UNIX
-        case 3: break // UMNT
-        default: break
+        default: break // NULL and UMNT reply with nothing
         }
         return reply.data
     }
@@ -547,7 +543,7 @@ actor PhoneNFSServer {
         reply.opaque(data)
     }
 
-    /// Serves a read from 512 KB chunks, fetching missing ones and reading ahead.
+    /// Serves a read from 128 KB chunks, fetching missing ones and reading ahead.
     private func readRange(_ path: String, offset: Int64, count: Int, size: Int64) async throws -> Data {
         guard offset < size, count > 0 else { return Data() }
         let end = min(offset + Int64(count), size)

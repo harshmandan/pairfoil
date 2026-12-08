@@ -19,7 +19,7 @@ final class SettingsViewModel {
     var deviceId: String = DeviceIdentity.current?.deviceId ?? ""
     var certificateFingerprint: String = DeviceIdentity.current?.certificateFingerprint ?? ""
     var pairedDevices: [PairedDevice] = []
-    var launchAtLogin: Bool = false
+    var launchAtLogin: LaunchAtLoginState = .off
     var tailscaleStatus: TailscaleStatus = .notInstalled
     var isTailscaleDiscoveryEnabled: Bool = TailscaleDiscovery.isEnabled {
         didSet {
@@ -87,23 +87,43 @@ final class SettingsViewModel {
             .sorted { $0.deviceName.localizedStandardCompare($1.deviceName) == .orderedAscending }
     }
 
-    private func checkLaunchAtLoginStatus() {
-        let service = SMAppService.mainApp
-        self.launchAtLogin = (service.status == .enabled)
+    /// Reads the real status again. Called when Settings opens and whenever
+    /// Pairfoil becomes active, since the switch in System Settings › General
+    /// › Login Items changes it without telling us.
+    func checkLaunchAtLoginStatus() {
+        guard !isMockMode else { return }
+        launchAtLogin = LaunchAtLoginState(SMAppService.mainApp.status)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
+        guard !isMockMode else { return }
+        if enabled, launchAtLogin == .needsApproval {
+            // Registering again can't turn it back on: only the user can, in
+            // System Settings.
+            openLoginItemsSettings()
+            return
+        }
         let service = SMAppService.mainApp
         do {
             if enabled, service.status != .enabled {
                 try service.register()
-            } else if !enabled, service.status == .enabled {
+            } else if !enabled, service.status == .enabled || service.status == .requiresApproval {
                 try service.unregister()
             }
         } catch {
             PairfoilLog("[SettingsViewModel] Failed to toggle launch at login: \(error)")
         }
         checkLaunchAtLoginStatus()
+        // register() can succeed and still leave the item waiting, when the
+        // user turned Pairfoil off in Login Items; send them where they can
+        // turn it on.
+        if enabled, launchAtLogin == .needsApproval {
+            openLoginItemsSettings()
+        }
+    }
+
+    func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     // MARK: - Mocks for Previews
@@ -123,11 +143,33 @@ final class SettingsViewModel {
                 pairedDate: Date().addingTimeInterval(-86400 * 5)
             )
         ]
-        vm.launchAtLogin = true
+        vm.launchAtLogin = .on
         vm.tailscaleStatus = .running(selfIP: "100.101.42.7", phones: [
             TailscalePeer(name: "Pixel 9 Pro", ip: "100.88.17.53")
         ])
         return vm
     }
     #endif
+}
+
+/// What the Open at Login switch shows, from SMAppService's status.
+nonisolated enum LaunchAtLoginState: Equatable {
+    case on
+    case off
+    /// Registered, but turned off in System Settings › General › Login Items.
+    /// Only the user can turn it back on there.
+    case needsApproval
+
+    init(_ status: SMAppService.Status) {
+        switch status {
+        case .enabled: self = .on
+        case .requiresApproval: self = .needsApproval
+        // .notFound: the system has no record of the app, as for a copy run
+        // from a build folder. Off is the truth for the switch.
+        case .notRegistered, .notFound: self = .off
+        @unknown default: self = .off
+        }
+    }
+
+    var isOn: Bool { self == .on }
 }

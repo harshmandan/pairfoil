@@ -41,8 +41,6 @@ final class UDPDiscoveryService: @unchecked Sendable {
     private static let hostOwnersKey = "pairfoil_host_owners"
     private var lastLoggedBroadcastTargets = Set<String>()
     private var hasLoggedOutboundPacket = false
-    /// Bumped by each new sweep, so an older one still pausing stops.
-    private var sweepGeneration = 0
 
     init() {
         hostOwners = UserDefaults.standard.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
@@ -210,9 +208,8 @@ final class UDPDiscoveryService: @unchecked Sendable {
     /// Announces this Mac. `routine` is the periodic background announcement:
     /// it skips devices that are already connected, because KDE Connect on
     /// Android answers every announcement by opening a fresh connection, which
-    /// would otherwise churn a healthy one every cycle. `sweepSubnet` also sends
-    /// to every address on the local subnets; it's only for explicit requests.
-    func broadcastPresence(routine: Bool = false, sweepSubnet: Bool = false) {
+    /// would otherwise churn a healthy one every cycle.
+    func broadcastPresence(routine: Bool = false) {
         let packet = DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket()
         guard let data = try? packet.serialize() else { return }
 
@@ -223,10 +220,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
         }
 
         queue.async {
-            let sent = self.sendBroadcastData(data, routine: routine)
-            if sweepSubnet {
-                self.startSweep(data, skipping: Set(sent))
-            }
+            self.sendBroadcastData(data, routine: routine)
         }
     }
 
@@ -263,52 +257,6 @@ final class UDPDiscoveryService: @unchecked Sendable {
         self.broadcastTimer = timer
     }
 
-    // MARK: - Active Kernel ARP Neighbor Discovery
-    private func getKernelARPAddresses() -> [String] {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_LLINFO]
-        var len: Int = 0
-        if sysctl(&mib, 6, nil, &len, nil, 0) < 0 || len == 0 {
-            return []
-        }
-        var buffer = [UInt8](repeating: 0, count: len)
-        if sysctl(&mib, 6, &buffer, &len, nil, 0) < 0 {
-            return []
-        }
-
-        var ips: [String] = []
-        var offset = 0
-        while offset < len {
-            let rtm = buffer.withUnsafeBytes { raw in
-                raw.load(fromByteOffset: offset, as: rt_msghdr.self)
-            }
-            let rtmMsgLen = Int(rtm.rtm_msglen)
-            if rtmMsgLen == 0 { break }
-
-            let sinOffset = offset + MemoryLayout<rt_msghdr>.size
-            let sin = buffer.withUnsafeBytes { raw in
-                raw.load(fromByteOffset: sinOffset, as: sockaddr_in.self)
-            }
-            if sin.sin_family == sa_family_t(AF_INET) {
-                let ipStr = String(cString: inet_ntoa(sin.sin_addr))
-                // Skip incomplete entries: nothing answered ARP there.
-                let sinLen = max(Int(sin.sin_len), MemoryLayout<UInt32>.size)
-                let sdlOffset = sinOffset + ((sinLen + 3) & ~3)
-                let resolved = sdlOffset + 7 <= offset + rtmMsgLen
-                    && buffer[sdlOffset + 1] == UInt8(AF_LINK)
-                    && buffer[sdlOffset + 6] > 0
-                let isMulticast = UInt32(bigEndian: sin.sin_addr.s_addr) >> 28 == 0xE
-                let isBroadcast = rtm.rtm_flags & RTF_BROADCAST != 0
-                if resolved && !isMulticast && !isBroadcast && !ipStr.hasPrefix("127.") {
-                    if !ips.contains(ipStr) {
-                        ips.append(ipStr)
-                    }
-                }
-            }
-            offset += rtmMsgLen
-        }
-        return ips
-    }
-
     private func getBroadcastAddresses() -> [String] {
         var addresses: [String] = []
         for interface in IPv4Interface.list() where interface.isBroadcastCapable {
@@ -319,57 +267,8 @@ final class UDPDiscoveryService: @unchecked Sendable {
         return addresses.isEmpty ? ["255.255.255.255"] : addresses
     }
 
-    // MARK: - Subnet Sweep
-
-    private func startSweep(_ data: Data, skipping sent: Set<String>) {
-        let targets = getLocalSubnetSweepTargets().filter { !sent.contains($0) }
-        guard !targets.isEmpty else { return }
-        sweepGeneration += 1
-        PairfoilLog("[UDPDiscovery] Sweeping \(targets.count) local subnet addresses")
-        continueSweep(data, targets: targets, from: 0, generation: sweepGeneration, started: Date(), pauses: 0)
-    }
-
-    /// Behind a content filter only a few dozen sends fit in the buffer while the
-    /// filter decides, so a full buffer pauses the sweep briefly instead of ending it.
-    private func continueSweep(_ data: Data, targets: [String], from start: Int, generation: Int, started: Date, pauses: Int) {
-        guard generation == sweepGeneration else { return }
-        var index = start
-        while index < targets.count, sendDatagram(data: data, toIP: targets[index], logFull: false) {
-            index += 1
-        }
-        let elapsed = Date().timeIntervalSince(started)
-        guard index < targets.count, elapsed < 5 else {
-            PairfoilLog("[UDPDiscovery] Sweep sent \(index) of \(targets.count) in \(String(format: "%.1f", elapsed)) s, pausing \(pauses) times for a full send buffer")
-            return
-        }
-        queue.asyncAfter(deadline: .now() + .milliseconds(50)) {
-            self.continueSweep(data, targets: targets, from: index, generation: generation, started: started, pauses: pauses + 1)
-        }
-    }
-
-    /// Every host address on each local broadcast subnet up to /22, except our own.
-    private func getLocalSubnetSweepTargets() -> [String] {
-        var targets: [String] = []
-        var seen = Set<UInt32>()
-        for interface in IPv4Interface.list() where interface.isBroadcastCapable {
-            guard let mask = interface.mask else { continue }
-            let own = interface.address
-            let hostBits = ~mask
-            guard hostBits >= 3, hostBits <= 1023 else { continue }
-
-            let network = own & mask
-            for host in 1..<hostBits {
-                let address = network | host
-                guard address != own, seen.insert(address).inserted else { continue }
-                targets.append(IPv4Interface.dotted(address))
-            }
-        }
-        return targets
-    }
-
-    @discardableResult
-    private func sendBroadcastData(_ data: Data, routine: Bool = false) -> [String] {
-        guard socketFD >= 0 else { return [] }
+    private func sendBroadcastData(_ data: Data, routine: Bool = false) {
+        guard socketFD >= 0 else { return }
         let connected = delegate?.connectedHosts() ?? []
 
         // 1. Known past & manual target IPs and tailnet phones, first in case the round is cut short.
@@ -383,32 +282,24 @@ final class UDPDiscoveryService: @unchecked Sendable {
             }
         }
 
-        // 3. Active ARP neighbors from the kernel routing cache
-        for ip in getKernelARPAddresses() where !targets.contains(ip) {
-            targets.append(ip)
-        }
-
         if routine {
             targets.removeAll { belongsToConnectedDevice($0, connectedHosts: connected) }
         }
-        guard !targets.isEmpty else { return [] }
+        guard !targets.isEmpty else { return }
 
         if Set(targets) != lastLoggedBroadcastTargets {
             lastLoggedBroadcastTargets = Set(targets)
             PairfoilLog("[UDPDiscovery] Broadcasting discovery to \(targets.joined(separator: ", "))")
         }
 
-        var sentCount = 0
         for ip in targets {
             guard sendDatagram(data: data, toIP: ip) else { break }
-            sentCount += 1
         }
-        return Array(targets.prefix(sentCount))
     }
 
     /// Returns false when the send buffer is full, so a round can stop early.
     @discardableResult
-    private func sendDatagram(data: Data, toIP ip: String, logFull: Bool = true) -> Bool {
+    private func sendDatagram(data: Data, toIP ip: String) -> Bool {
         guard socketFD >= 0 else { return false }
         var targetAddr = sockaddr_in()
         targetAddr.sin_family = sa_family_t(AF_INET)
@@ -429,9 +320,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
         }
         guard sent < 0 else { return true }
         if err == EAGAIN || err == ENOBUFS {
-            if logFull {
-                PairfoilLog("[UDPDiscovery] Send buffer full at \(ip) (errno \(err)); skipping the rest of this round")
-            }
+            PairfoilLog("[UDPDiscovery] Send buffer full at \(ip) (errno \(err)); skipping the rest of this round")
             return false
         }
         if err != EHOSTUNREACH && err != ENETUNREACH && err != EHOSTDOWN {

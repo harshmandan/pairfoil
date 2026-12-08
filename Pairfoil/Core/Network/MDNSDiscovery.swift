@@ -3,8 +3,7 @@
 //  Pairfoil
 //
 //  Finds phones through KDE Connect's mDNS service and advertises this Mac, for
-//  networks that drop broadcasts. Browsing misses a phone that rejoins within its
-//  records' two-minute lifetime, so raw mDNS traffic is also watched for paired ids.
+//  networks that drop broadcasts.
 //
 
 import Foundation
@@ -14,14 +13,10 @@ import dnssd
 nonisolated protocol MDNSDiscoveryDelegate: AnyObject, Sendable {
     /// A device's KDE Connect service resolved to an IPv4 address on this Mac's network.
     func didFindDevice(deviceId: String, host: String)
-    /// A paired device's id appeared in another host's mDNS traffic.
-    func didHear(deviceId: String)
 }
 
 nonisolated final class MDNSDiscovery: @unchecked Sendable {
     static let serviceType = "_kdeconnect._udp"
-    private static let mdnsPort: UInt16 = 5353
-    private static let mdnsGroup = "224.0.0.251"
 
     weak var delegate: MDNSDiscoveryDelegate?
 
@@ -34,12 +29,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
     private var registration: DNSServiceRef?
     private var pathMonitor: NWPathMonitor?
     private var subnets: [(address: in_addr_t, mask: in_addr_t)] = []
-    private var listenSource: DispatchSourceRead?
-    private var watched: [String: [UInt8]] = [:]
-    private var lastHeard: [String: Date] = [:]
-    private var packetsHeard = 0
     private var readvertisePending = false
-    private var readBuffer = [UInt8](repeating: 0, count: 9000)
 
     init() {}
 
@@ -52,11 +42,6 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             self.startMonitoringPath()
             self.startBrowsing()
             self.advertise(identity)
-            self.restartListening()
-            self.queue.asyncAfter(deadline: .now() + 300) {
-                guard self.isRunning, self.listenSource != nil, self.packetsHeard == 0 else { return }
-                PairfoilLog("[mDNS] No mDNS traffic heard in 5 minutes; is Local Network access allowed?")
-            }
         }
     }
 
@@ -66,24 +51,6 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             self.identity = identity
             self.stopAdvertising()
             self.advertise(identity)
-        }
-    }
-
-    /// Listening only runs while at least one device is paired.
-    func setPairedDeviceIds(_ ids: Set<String>) {
-        queue.async {
-            // The paired list republishes on every connection; only a real change matters.
-            guard ids != Set(self.watched.keys) else { return }
-            self.watched = Dictionary(uniqueKeysWithValues: ids.map { ($0, Array($0.utf8)) })
-            self.lastHeard = self.lastHeard.filter { ids.contains($0.key) }
-            self.restartListening()
-        }
-    }
-
-    func resolve(deviceId: String) {
-        queue.async {
-            guard self.isRunning else { return }
-            self.resolve(.service(name: deviceId, type: Self.serviceType, domain: "local.", interface: nil), deviceId: deviceId)
         }
     }
 
@@ -169,7 +136,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         delegate?.didFindDevice(deviceId: deviceId, host: host)
     }
 
-    // MARK: - Watching raw mDNS traffic
+    // MARK: - Network changes
 
     /// Pairfoil may start before Wi-Fi is up, or a cable may be plugged in later.
     private func startMonitoringPath() {
@@ -177,121 +144,13 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         monitor.pathUpdateHandler = { [weak self] _ in
             guard let self, self.isRunning else { return }
             self.readvertiseIfNeeded()
-            let subnets = Self.localSubnets()
-            guard subnets.map(\.address) != self.subnets.map(\.address) else { return }
-            self.subnets = subnets
-            self.restartListening()
+            self.subnets = Self.localSubnets()
         }
         monitor.start(queue: queue)
         pathMonitor = monitor
     }
 
-    private func restartListening() {
-        stopListening()
-        guard isRunning, !watched.isEmpty, !subnets.isEmpty else { return }
-        startListening()
-    }
-
-    /// Bound to the group address, not INADDR_ANY: a socket bound to a multicast
-    /// address only receives that group's traffic, so unicast mDNS replies to this
-    /// Mac always stay with mDNSResponder, whichever socket was bound first.
-    private func startListening() {
-        let fd = socket(AF_INET, SOCK_DGRAM, 0)
-        guard fd >= 0 else {
-            PairfoilLog("[mDNS] Couldn't create listening socket: errno \(errno)")
-            return
-        }
-        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEADDR, 1)
-        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEPORT, 1)
-        SocketAddress.setNonBlocking(fd)
-
-        var addr = sockaddr_in()
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = Self.mdnsPort.bigEndian
-        inet_pton(AF_INET, Self.mdnsGroup, &addr.sin_addr)
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0 else {
-            PairfoilLog("[mDNS] Couldn't bind port \(Self.mdnsPort) for listening: errno \(errno)")
-            close(fd)
-            return
-        }
-
-        var joined = 0
-        for subnet in subnets {
-            var request = ip_mreq()
-            inet_pton(AF_INET, Self.mdnsGroup, &request.imr_multiaddr)
-            request.imr_interface.s_addr = subnet.address
-            if setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, socklen_t(MemoryLayout<ip_mreq>.size)) == 0 {
-                joined += 1
-            }
-        }
-        guard joined > 0 else {
-            PairfoilLog("[mDNS] Couldn't join \(Self.mdnsGroup) on any local network: errno \(errno)")
-            close(fd)
-            return
-        }
-
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in
-            self?.readMDNSPackets(fd)
-        }
-        source.setCancelHandler {
-            close(fd)
-        }
-        source.resume()
-        listenSource = source
-        PairfoilLog("[mDNS] Watching for paired devices rejoining the network")
-    }
-
-    private func stopListening() {
-        listenSource?.cancel()
-        listenSource = nil
-    }
-
-    private func readMDNSPackets(_ fd: Int32) {
-        while true {
-            var sender = sockaddr_in()
-            var senderLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let count = withUnsafeMutablePointer(to: &sender) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    recvfrom(fd, &readBuffer, readBuffer.count, 0, $0, &senderLength)
-                }
-            }
-            let buffer = readBuffer
-            guard count >= 12 else {
-                if count < 0 { return }
-                continue
-            }
-            packetsHeard += 1
-
-            // Our own mDNSResponder's packets list paired devices' services too.
-            guard !subnets.contains(where: { $0.address == sender.sin_addr.s_addr }) else { continue }
-            // A device announces itself in responses and probes; other devices' plain
-            // queries only list it as a known answer.
-            let isResponse = buffer[2] & 0x80 != 0
-            let authorityCount = Int(buffer[8]) << 8 | Int(buffer[9])
-            guard isResponse || authorityCount > 0 else { continue }
-
-            let now = Date()
-            for (deviceId, idBytes) in watched where Self.contains(buffer, count: count, idBytes) {
-                if let last = lastHeard[deviceId], now.timeIntervalSince(last) < 0.5 { continue }
-                lastHeard[deviceId] = now
-                delegate?.didHear(deviceId: deviceId)
-            }
-        }
-    }
-
-    private static func contains(_ buffer: [UInt8], count: Int, _ needle: [UInt8]) -> Bool {
-        buffer.withUnsafeBytes { haystack in
-            needle.withUnsafeBytes { memmem(haystack.baseAddress, count, $0.baseAddress, needle.count) != nil }
-        }
-    }
-
-    /// In network byte order, as the socket calls take them.
+    /// In network byte order, as `in_addr` holds them.
     private static func localSubnets() -> [(address: in_addr_t, mask: in_addr_t)] {
         IPv4Interface.list().compactMap { interface in
             guard interface.name.hasPrefix("en"), let mask = interface.mask else { return nil }

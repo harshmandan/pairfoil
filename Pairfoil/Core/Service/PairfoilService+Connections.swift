@@ -101,10 +101,6 @@ extension PairfoilService {
                     self.connectedDevices.removeValue(forKey: id)
                     self.deactivatePlugins(for: connection)
                     PairfoilLog("[PairfoilService] Disconnected from \(connection.peerDeviceInfo?.deviceName ?? id)")
-                    // After a short drop the device is often back before its old connection times out.
-                    if let heard = self.heardAt[id], Date().timeIntervalSince(heard) < 5 {
-                        self.mdnsDiscovery.resolve(deviceId: id)
-                    }
                     if let info = connection.peerDeviceInfo, info.deviceType == .phone, connection.pairState == .paired {
                         AwayLock.shared.phoneDisconnected(id, name: info.deviceName)
                     }

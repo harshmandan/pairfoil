@@ -57,7 +57,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let udpDiscovery = UDPDiscoveryService()
     let mdnsDiscovery = MDNSDiscovery()
     var pairedDevicesObserver: AnyCancellable?
-    var heardAt: [String: Date] = [:]
     var wakeObserver: AnyCancellable?
     var wakeTask: Task<Void, Never>?
     var redialTasks: [String: Task<Void, Never>] = [:]
@@ -114,7 +113,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         udpDiscovery.start()
         mdnsDiscovery.start(advertising: DeviceIdentity.shared.toDeviceInfo(tcpPort: Int(tcpListener.activePort)))
         pairedDevicesObserver = trustStore.$pairedDevices.sink { [weak self] devices in
-            self?.mdnsDiscovery.setPairedDeviceIds(Set(devices.keys))
             self?.udpDiscovery.setPairedDeviceIds(Set(devices.keys))
         }
         startTailscaleDiscovery()
@@ -155,14 +153,14 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         mediaControlPlugin.setVolume(volume, connection: conn)
     }
 
-    /// `thorough` announces to every candidate, connected phones included, and
-    /// sweeps the local subnet, as the "Look for Devices" buttons do. Otherwise
+    /// `thorough` announces to every candidate, connected phones included, as
+    /// the "Look for Devices" buttons do. Otherwise
     /// it's the routine broadcast, which leaves connected phones alone: KDE Connect
     /// on Android answers any announcement by opening a new connection and
     /// dropping its current one.
     func refreshDiscovery(thorough: Bool = true) {
         if thorough {
-            udpDiscovery.broadcastPresence(sweepSubnet: true)
+            udpDiscovery.broadcastPresence()
         } else {
             udpDiscovery.broadcastPresence(routine: true)
         }

@@ -65,16 +65,6 @@ extension PairfoilService {
         }
     }
 
-    /// It may be back before we noticed it left; the disconnect path checks `heardAt`.
-    nonisolated func didHear(deviceId: String) {
-        Task { @MainActor in
-            self.heardAt[deviceId] = Date()
-            guard self.trustStore.isTrusted(deviceId: deviceId), !self.isDeviceConnected(deviceId: deviceId) else { return }
-            PairfoilLog("[PairfoilService] Heard \(deviceId) in mDNS traffic; resolving")
-            self.mdnsDiscovery.resolve(deviceId: deviceId)
-        }
-    }
-
     /// A phone isn't reachable for about a second after rejoining, and macOS can mark
     /// its address down for 20 s (net.link.ether.inet.host_down_time), hence the schedule.
     func reachOut(to deviceId: String, host: String) {

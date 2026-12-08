@@ -16,7 +16,8 @@ import AppKit
 
 @MainActor
 @Suite struct MarketingCaptures {
-    static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_MARKETING_DIR"]
+    // nonisolated: the @Test trait reads it outside the suite's main actor.
+    nonisolated static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_MARKETING_DIR"]
 
     @Test(.enabled(if: outputDirectory != nil))
     func captureScreens() async throws {

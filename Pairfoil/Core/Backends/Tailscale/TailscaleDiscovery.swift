@@ -14,14 +14,15 @@
 
 import Foundation
 
-enum TailscaleStatus: Sendable, Equatable {
+// nonisolated like TailscaleDiscovery, which makes these off the main thread.
+nonisolated enum TailscaleStatus: Sendable, Equatable {
     case notInstalled
     /// Installed, but logged out, stopped or not responding.
     case notRunning
     case running(selfIP: String, phones: [TailscalePeer])
 }
 
-struct TailscalePeer: Sendable, Equatable, Identifiable {
+nonisolated struct TailscalePeer: Sendable, Equatable, Identifiable {
     let name: String
     let ip: String
     var id: String { ip }

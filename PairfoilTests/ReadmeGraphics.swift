@@ -19,7 +19,8 @@ import ScreenCaptureKit
 
 @MainActor
 @Suite struct ReadmeGraphics {
-    static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_README_DIR"]
+    // nonisolated: the @Test trait reads it outside the suite's main actor.
+    nonisolated static let outputDirectory = ProcessInfo.processInfo.environment["PAIRFOIL_README_DIR"]
 
     @Test(.enabled(if: outputDirectory != nil))
     func renderGraphics() async throws {

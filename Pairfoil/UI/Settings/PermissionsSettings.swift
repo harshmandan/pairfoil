@@ -9,12 +9,22 @@ import SwiftUI
 
 struct PermissionsSettings: View {
     @Bindable var viewModel: SettingsViewModel
+    @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
 
     var body: some View {
         Form {
             Section {
                 MacPermissionRows()
-                PhoneDriveRow()
+                // Turned on and off in Files only; here it's one more thing
+                // macOS may ask about, so its state shows with a way there.
+                PermissionRow(
+                    title: "Show phones in Finder",
+                    detail: "Mounts each connected phone with Phone Files on as a drive. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
+                    systemImage: "externaldrive",
+                    status: PhoneFilesController.shared.isEnabled ? .allowed : .unknown
+                ) {
+                    Button("Files…") { navigation?.show(.files) }
+                }
             } header: {
                 Text("This Mac")
             } footer: {
@@ -28,17 +38,6 @@ struct PermissionsSettings: View {
                 }
             }
 
-            Section("Presenter") {
-                // A plain row: LabeledContent with a button sat 2 pt above
-                // the centre of its box.
-                HStack {
-                    Text("Laser pointer")
-                    Spacer()
-                    Button("Show Test Pointer") {
-                        PresenterOverlayWindowController.shared.update(xPos: 0.5, yPos: 0.5)
-                    }
-                }
-            }
         }
         .formStyle(.grouped)
     }

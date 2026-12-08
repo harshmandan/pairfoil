@@ -2,10 +2,11 @@
 //  NotificationsSettings.swift
 //  Pairfoil
 //
-//  Settings › Notifications: the sound phone notifications make, the apps
-//  muted on this Mac, to unmute them, the word filters, and how the
-//  phone's Do Not Disturb follows Focus, and whether RCS chats are built
-//  from the phone's messaging notifications.
+//  Settings › Notifications: the sound phone notifications make, what
+//  Pairfoil does with them (verification codes, WhatsApp), the apps muted
+//  on this Mac, the word filters, and how Focus reaches Pairfoil and the
+//  phone's Do Not Disturb. Whether a phone's notifications show at all, and
+//  its RCS chats, are on its page in Settings › Devices.
 //
 
 import AppKit
@@ -24,9 +25,12 @@ struct NotificationsSettings: View {
     @State private var systemSounds = NotificationPreferences.systemSounds()
     /// The device a new filter is being added for.
     @State private var addingFilterFor: FilterTarget?
-    /// The devices with RCS chats from notifications turned on. Read from
-    /// the store when the pane opens; the store isn't observable.
-    @State private var rcsDevices: Set<String> = []
+    @AppStorage(OneTimeCode.autoCopyKey) private var copyCodes = false
+    @AppStorage(NativeNotificationFilter.deferToWhatsAppKey) private var deferToWhatsApp = true
+    /// Checked when the tab opens: the switch does nothing without WhatsApp.
+    @State private var hasWhatsApp = true
+    @State private var confirmingUnmuteAll = false
+    @State private var confirmingRemoveFilters = false
 
     var body: some View {
         Form {
@@ -45,6 +49,19 @@ struct NotificationsSettings: View {
             } footer: {
                 Text("For phone notifications shown on this Mac. Focus and the settings for Pairfoil in System Settings › Notifications still apply.")
                     .foregroundStyle(.secondary)
+            }
+
+            Section {
+                let reason = viewModel.offEverywhereReason(.notifications)
+                SettingToggle("Copy verification codes automatically",
+                              detail: "When a notification from your phone contains a sign-in code, Pairfoil puts it on the clipboard.",
+                              isOn: $copyCodes, disabledReason: reason)
+                SettingToggle("Let WhatsApp for Mac show its own alerts",
+                              detail: "While WhatsApp is open on this Mac, Pairfoil doesn't show a second banner for the same message. WhatsApp messages still appear in Pairfoil's list.",
+                              isOn: $deferToWhatsApp,
+                              disabledReason: reason ?? (hasWhatsApp ? nil : String(localized: "WhatsApp for Mac isn't installed.")))
+            } header: {
+                Text("Your Phone's Notifications")
             }
 
             Section {
@@ -67,6 +84,12 @@ struct NotificationsSettings: View {
                         }
                     }
                 }
+                if !mutedDevices.isEmpty {
+                    HStack {
+                        Spacer()
+                        Button("Unmute All…") { confirmingUnmuteAll = true }
+                    }
+                }
             } header: {
                 Text("Muted Apps")
             } footer: {
@@ -75,13 +98,33 @@ struct NotificationsSettings: View {
             }
 
             filtersSection
-            rcsChatsSection
-            doNotDisturbSection
+            focusSection
+
+            RestoreDefaultsSection(message: "The sound, verification codes and the WhatsApp rule go back to how they came. Muted apps and filters stay; remove them above.") {
+                SettingsReset.restore(.notifications)
+            }
         }
         .formStyle(.grouped)
         .onAppear {
-            let store = PairfoilService.shared.smsPlugin.rcsChats
-            rcsDevices = Set(viewModel.pairedDevices.map(\.deviceId).filter(store.isEnabled))
+            hasWhatsApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: NativeNotificationFilter.whatsAppBundleIdentifier) != nil
+        }
+        .confirmationDialog("Unmute every app?", isPresented: $confirmingUnmuteAll) {
+            Button("Unmute All", role: .destructive) {
+                for entry in mutedDevices {
+                    for app in entry.apps { preferences.unmute(key: app.key, deviceId: entry.deviceId) }
+                }
+            }
+        } message: {
+            Text("Their notifications show banners and play sounds again.")
+        }
+        .confirmationDialog("Remove every filter?", isPresented: $confirmingRemoveFilters) {
+            Button("Remove All", role: .destructive) {
+                for entry in filterDevices {
+                    for rule in entry.rules { preferences.removeFilter(id: rule.id, deviceId: entry.deviceId) }
+                }
+            }
+        } message: {
+            Text("Notifications they held back show banners and play sounds again.")
         }
         .sheet(item: $addingFilterFor) { device in
             let listed = PairfoilAppModel.shared.pairedDevices.first { $0.id == device.id }?.notifications ?? []
@@ -117,15 +160,21 @@ struct NotificationsSettings: View {
                     }
                 }
             }
-            if devices.count == 1, let only = devices.first {
-                Button("Add Filter…") { addingFilterFor = .init(id: only.deviceId, name: only.deviceName) }
-            } else if devices.count > 1 {
-                Menu("Add Filter…") {
-                    ForEach(devices, id: \.deviceId) { device in
-                        Button(device.deviceName) { addingFilterFor = .init(id: device.deviceId, name: device.deviceName) }
+            HStack {
+                if devices.count == 1, let only = devices.first {
+                    Button("Add Filter…") { addingFilterFor = .init(id: only.deviceId, name: only.deviceName) }
+                } else if devices.count > 1 {
+                    Menu("Add Filter…") {
+                        ForEach(devices, id: \.deviceId) { device in
+                            Button(device.deviceName) { addingFilterFor = .init(id: device.deviceId, name: device.deviceName) }
+                        }
                     }
+                    .fixedSize()
                 }
-                .fixedSize()
+                Spacer()
+                if !filterDevices.isEmpty {
+                    Button("Remove All…") { confirmingRemoveFilters = true }
+                }
             }
         } header: {
             Text("Filters")
@@ -150,48 +199,15 @@ struct NotificationsSettings: View {
         }
     }
 
-    // MARK: RCS chats
-
-    /// Per phone, off by default: the chats hold other people's messages,
-    /// kept on this Mac only because this was turned on.
-    private var rcsChatsSection: some View {
-        Section {
-            let devices = viewModel.pairedDevices
-            if devices.isEmpty {
-                Text("No paired devices.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(devices, id: \.deviceId) { device in
-                Toggle(isOn: Binding(
-                    get: { rcsDevices.contains(device.deviceId) },
-                    set: { enabled in
-                        PairfoilService.shared.smsPlugin.rcsChats.setEnabled(enabled, deviceId: device.deviceId)
-                        if enabled { rcsDevices.insert(device.deviceId) } else { rcsDevices.remove(device.deviceId) }
-                    }
-                )) {
-                    Text("Show RCS chats from notifications")
-                    if devices.count > 1 {
-                        Text(verbatim: device.deviceName)
-                    }
-                }
-            }
-        } header: {
-            Text("RCS Chats in Messages")
-        } footer: {
-            Text("Adds Google Messages and Samsung Messages RCS chats, including groups, to Messages from their notifications. Only messages that arrive while the phone is connected show, with no earlier history, and notifications must be on for the phone. Turning this off deletes the chats kept on this Mac.")
-                .foregroundStyle(.secondary)
-        }
-    }
-
     // MARK: Do Not Disturb
 
-    /// How to make a Focus turn on the phone's Do Not Disturb. There's no
-    /// switch here: macOS tells Pairfoil a Focus has started or ended only
-    /// through Pairfoil's Focus filter, so the choice lives in that filter,
-    /// one Focus at a time.
-    private var doNotDisturbSection: some View {
+    /// What a Focus does to Pairfoil, and how to make it turn on the
+    /// phone's Do Not Disturb. There's no switch here: macOS tells Pairfoil
+    /// a Focus has started or ended only through Pairfoil's Focus filter, so
+    /// the choices live in that filter, one Focus at a time.
+    private var focusSection: some View {
         Section {
-            LabeledContent("Follow Focus") {
+            LabeledContent("Pairfoil Focus filter") {
                 Button("Open Focus Settings…") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Focus-Settings.extension") {
                         NSWorkspace.shared.open(url)
@@ -199,9 +215,9 @@ struct NotificationsSettings: View {
                 }
             }
         } header: {
-            Text("Phone's Do Not Disturb")
+            Text("Focus")
         } footer: {
-            Text("To turn on your phone's Do Not Disturb while a Focus is on, choose the Focus in System Settings › Focus, add the Pairfoil filter under Focus Filters, and turn on “Turn On Phone's Do Not Disturb”. It's turned off again when the Focus ends, unless it was already on. Your phone needs a KDE Connect version with Do Not Disturb, which isn't released yet, and KDE Connect needs access to Do Not Disturb on the phone.")
+            Text("In System Settings › Focus, choose a Focus and add the Pairfoil filter under Focus Filters. Its “Show” choice decides which of your phone's notifications show banners while that Focus is on. To turn on your phone's Do Not Disturb as well, turn on “Turn On Phone's Do Not Disturb”. It's turned off again when the Focus ends, unless it was already on. Your phone needs a KDE Connect version with Do Not Disturb, which isn't released yet, and KDE Connect needs access to Do Not Disturb on the phone.")
                 .foregroundStyle(.secondary)
         }
     }

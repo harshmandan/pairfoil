@@ -109,4 +109,58 @@ import Testing
         folders.useSharedFolder(for: "phone")
         #expect(folders.chosen(for: "phone") == nil)
     }
+
+    // MARK: - Network
+
+    @Test func aSavedAddressCanBeRemoved() {
+        let defaults = freshDefaults()
+        let discovery = UDPDiscoveryService(defaults: defaults)
+        discovery.addKnownTarget(ip: "10.0.0.5")
+        discovery.addKnownTarget(ip: "10.0.0.6")
+        discovery.removeKnownTarget(ip: "10.0.0.5")
+        #expect(UDPDiscoveryService.savedAddresses(in: defaults) == ["10.0.0.6"])
+        discovery.removeKnownTarget(ip: "10.0.0.6")
+        #expect(UDPDiscoveryService.savedAddresses(in: defaults).isEmpty)
+    }
+
+    // MARK: - Restore Defaults
+
+    @Test func restoringATabPutsBackOnlyItsSettings() {
+        let defaults = freshDefaults()
+        defaults.set(true, forKey: AwayLock.settingKey)
+        defaults.set(false, forKey: CallMediaPauser.resumesKey)
+        defaults.set("/System/Library/Sounds/Glass.aiff", forKey: MacRinger.soundKey)
+        defaults.set(true, forKey: OneTimeCode.autoCopyKey)
+        defaults.set("Pairfoil Mac", forKey: DeviceIdentity.deviceNameKey)
+        SettingsReset.restore(.general, defaults: defaults)
+        #expect(defaults.object(forKey: AwayLock.settingKey) == nil)
+        #expect(defaults.object(forKey: CallMediaPauser.resumesKey) == nil)
+        #expect(defaults.object(forKey: MacRinger.soundKey) == nil)
+        // Another tab's setting, and this Mac's name, stay.
+        #expect(defaults.bool(forKey: OneTimeCode.autoCopyKey))
+        #expect(defaults.string(forKey: DeviceIdentity.deviceNameKey) == "Pairfoil Mac")
+    }
+
+    @Test func restoringAPhoneKeepsItsPairingAndCommands() {
+        let defaults = freshDefaults()
+        let store = TrustStore(defaults: freshDefaults())
+        let device = phone {
+            $0[plugin: .lockdevice] = false
+            $0.sendsPasswordManagerCopies = true
+            $0.opensLinksAutomatically = false
+        }
+        store.add(device: device)
+        let id = device.deviceId
+        defaults.set(["pairfoil:sleep": true], forKey: BuiltInCommandSettings.key(for: id))
+        defaults.set(Data("[]".utf8), forKey: RunCommandPlugin.commandsKey(for: id))
+        SettingsReset.restore(deviceId: id, trustStore: store, defaults: defaults)
+        let restored = store.pairedDevice(for: id)
+        #expect(restored?.isPluginEnabled(.lockdevice) == true)
+        #expect(restored?.sendsPasswordManagerCopies == false)
+        #expect(restored?.opensLinksAutomatically == true)
+        #expect(restored?.deviceName == device.deviceName)
+        #expect(restored?.certificateFingerprint == device.certificateFingerprint)
+        #expect(defaults.object(forKey: BuiltInCommandSettings.key(for: id)) == nil)
+        #expect(defaults.data(forKey: RunCommandPlugin.commandsKey(for: id)) != nil)
+    }
 }

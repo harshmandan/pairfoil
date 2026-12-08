@@ -65,6 +65,18 @@ nonisolated struct PairedDevice: Codable, Sendable, Identifiable {
         sendsClipboardAutomatically && isPluginEnabled(.clipboard)
     }
 
+    /// Every plugin switch and option back to its default, as Settings ›
+    /// Devices › Restore Defaults does. The pairing itself (name, type,
+    /// certificate, dates) is kept.
+    mutating func restoreDefaults() {
+        pluginStates = [:]
+        sendsClipboardAutomatically = true
+        sendsPasswordManagerCopies = false
+        keepsClipboardHistory = true
+        opensLinksAutomatically = true
+        savesInDeviceFolder = false
+    }
+
     /// The notifications plugin's old per-device switch is now the plugin's
     /// own switch: off meant ignoring everything the phone showed, which is
     /// what turning the plugin off does.

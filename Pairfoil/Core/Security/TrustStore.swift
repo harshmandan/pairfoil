@@ -146,6 +146,16 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// Changes several of a device's settings at once, as Restore Defaults does.
+    func update(deviceId: String, _ change: (inout PairedDevice) -> Void) {
+        modify {
+            guard var device = devices[deviceId] else { return false }
+            change(&device)
+            devices[deviceId] = device
+            return true
+        }
+    }
+
     func updateSetting(deviceId: String, _ setting: WritableKeyPath<PairedDevice, Bool>, to value: Bool) {
         modify {
             guard devices[deviceId] != nil else { return false }

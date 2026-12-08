@@ -2,7 +2,9 @@
 //  GeneralSettings.swift
 //  Pairfoil
 //
-//  Settings › General, with its Tailscale section.
+//  Settings › General: what Pairfoil does for all your phones, in headed
+//  sections. Each phone's own switches are in Devices; this Mac's name and
+//  identity are in Network.
 //
 
 import AppKit
@@ -10,155 +12,43 @@ import SwiftUI
 
 struct GeneralSettings: View {
     @Bindable var viewModel: SettingsViewModel
-    /// The name as typed; saved when the field loses focus, on Return, and
-    /// when the tab or Settings closes, as a Mac settings field is.
-    @State private var name: String
-    @FocusState private var isNameFocused: Bool
     @AppStorage(MotionPreference.key) private var reduceMotion = false
-    @AppStorage(OneTimeCode.autoCopyKey) private var copyCodes = false
-    @AppStorage(NativeNotificationFilter.deferToWhatsAppKey) private var deferToWhatsApp = true
-    @AppStorage(CallMediaPauser.settingKey) private var pauseMediaDuringCalls = true
-    @AppStorage(CallCard.settingKey) private var showCallCard = true
-    @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
-    @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
-    @AppStorage(AwayMedia.settingKey) private var pauseMediaWhenPhoneLeaves = false
-    @AppStorage(AwayMedia.resumeWithinKey) private var resumeMediaWithin = AwayMedia.defaultResumeWithin
-    @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
-    @AppStorage(BatteryPlugin.chargeAlertKey) private var alertsWhenCharged = false
-    @AppStorage(BatteryPlugin.chargeAlertLevelKey) private var chargeAlertLevel = BatteryPlugin.defaultChargeAlertLevel
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
-
-    init(viewModel: SettingsViewModel) {
-        self.viewModel = viewModel
-        // Seeded once: seeding on appear wrote over an edit in progress
-        // whenever the row was made again.
-        _name = State(initialValue: viewModel.deviceName)
-    }
+    @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
+    @AppStorage(BatteryPlugin.chargeAlertKey) private var alertsWhenCharged = false
+    @AppStorage(BatteryPlugin.chargeAlertLevelKey) private var chargeAlertLevel = BatteryPlugin.defaultChargeAlertLevel
+    @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
+    @AppStorage(CallCard.settingKey) private var showCallCard = true
+    @AppStorage(CallMediaPauser.settingKey) private var pauseMediaDuringCalls = true
+    @AppStorage(CallMediaPauser.whenRingingKey) private var pausesWhenRinging = true
+    @AppStorage(CallMediaPauser.mutesKey) private var mutesForCalls = false
+    @AppStorage(CallMediaPauser.resumesKey) private var resumesAfterCalls = true
+    @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
+    @AppStorage(AwayMedia.settingKey) private var pauseMediaWhenPhoneLeaves = false
+    @AppStorage(AwayMedia.resumeWithinKey) private var resumeMediaWithin = AwayMedia.defaultResumeWithin
 
     var body: some View {
         Form {
-            Section {
-                TextField("Name", text: $name)
-                    .focused($isNameFocused)
-                    .onSubmit(saveName)
-                    .onChange(of: isNameFocused) { if !isNameFocused { saveName() } }
-            } header: {
-                Text("This Mac")
-            } footer: {
-                Text("Shown on your phone in KDE Connect.")
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
+            Section("Startup") {
                 LaunchAtLoginRow(viewModel: viewModel)
-                Toggle(isOn: $reduceMotion) {
-                    Text("Reduce motion")
-                    Text("Turns off Pairfoil's animations, such as the drop highlight and list changes.")
-                }
-                Toggle(isOn: $copyCodes) {
-                    Text("Copy verification codes automatically")
-                    Text("When a notification from your phone contains a sign-in code, Pairfoil puts it on the clipboard.")
-                }
-                Toggle(isOn: $deferToWhatsApp) {
-                    Text("Let WhatsApp for Mac show its own alerts")
-                    Text("While WhatsApp is open on this Mac, Pairfoil doesn't show a second banner for the same message. WhatsApp messages still appear in Pairfoil's list.")
-                }
-                Toggle(isOn: $showsUnreadMessages) {
-                    Text("Show unread texts in the menu bar")
-                    Text("Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.")
-                }
-                Toggle(isOn: $hidesMessagePreviews) {
-                    Text("Hide who texted and what they said")
-                    Text("The menu bar shows only how many texts are waiting in each conversation.")
-                }
-                .disabled(!showsUnreadMessages)
-                Toggle(isOn: $showsRecentPhotos) {
-                    Text("Show phone photos")
-                    Text("Shows your phone's newest photos in the menu bar, and all of them on a Photos page for each phone. Pairfoil reads them over KDE Connect's file sharing and keeps small previews on this Mac until you turn this off. Choose each phone's folders in Settings › Devices.")
-                }
-                .onChange(of: showsRecentPhotos) {
-                    // Nothing from the camera roll stays on the Mac once it's off.
-                    if !showsRecentPhotos { RecentPhotos.shared.turnOff() }
-                }
-                Toggle(isOn: $showsBatteryInMenuBar) {
-                    Text("Show your phone's battery in the menu bar")
-                    Text("Puts your phone's charge next to Pairfoil's icon while it's connected.")
-                }
-                Toggle(isOn: $showPhoneNowPlaying) {
-                    Text("Show the phone's music in Now Playing")
-                    Text("What's playing on your phone appears in Control Center and the menu bar's Now Playing, and your Mac's media keys control it.")
-                }
-                Toggle(isOn: $showCallCard) {
-                    Text("Show calls in a floating card")
-                    Text("Incoming calls appear in a card at the top right that stays until the phone stops ringing, then becomes a small pill while you're on the call.")
-                }
-                Toggle(isOn: $pauseMediaDuringCalls) {
-                    Text("Pause media during calls")
-                    Text("Pauses what's playing on this Mac while your phone rings or you're on a call, and resumes it afterwards.")
-                }
-                Toggle(isOn: $warnsLowBattery) {
-                    Text("Warn when your phone's battery is low")
-                    Text("Shows a notification when your phone says its battery is running low.")
-                }
-                Toggle(isOn: $alertsWhenCharged) {
-                    Text("Alert me when my phone reaches \(MenuBarIcon.batteryText(chargeAlertLevel)) while charging")
-                    Text("Shows one notification each time a charging phone gets there, for example to unplug it at 80% and spare the battery. At 100%, it says the phone is fully charged.")
-                }
-                Stepper(value: $chargeAlertLevel, in: BatteryPlugin.chargeAlertLevels, step: BatteryPlugin.chargeAlertStep) {
-                    HStack {
-                        Text("Charge level")
-                        Spacer()
-                        Text(MenuBarIcon.batteryText(chargeAlertLevel))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(!alertsWhenCharged)
-                Toggle(isOn: $lockWhenPhoneLeaves) {
-                    Text("Lock this Mac when your phone leaves")
-                    Text("Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.")
-                }
-                Toggle(isOn: $pauseMediaWhenPhoneLeaves) {
-                    Text("Pause media when your phone leaves")
-                    Text("Pauses what's playing on this Mac when your phone has been disconnected for half a minute. Not when this Mac changed networks, or while another of your phones is still connected.")
-                }
-                Picker("Play it again when your phone is back", selection: $resumeMediaWithin) {
-                    ForEach(AwayMedia.resumeChoices, id: \.self) { minutes in
-                        if minutes == 0 {
-                            Text("Never")
-                        } else {
-                            Text("Within \(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))")
-                        }
-                    }
-                }
-                .disabled(!pauseMediaWhenPhoneLeaves)
+                SettingToggle("Reduce motion", detail: "Turns off Pairfoil's animations, such as the drop highlight and list changes.",
+                              isOn: $reduceMotion)
             }
 
-            TailscaleSection(viewModel: viewModel)
+            menuBarSection
+            batterySection
+            callsAndMediaSection
+            awaySection
+            PauseSection()
 
-            Section("Identity") {
-                LabeledContent("Device ID") {
-                    Text(viewModel.deviceId)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-                LabeledContent("Certificate") {
-                    VStack(alignment: .trailing, spacing: 1) {
-                        ForEach(FingerprintFormat.rows(viewModel.certificateFingerprint), id: \.self) { Text($0) }
-                    }
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                }
-                LabeledContent("Listening on", value: String(localized: "Port \(viewModel.listeningPort)"))
+            RestoreDefaultsSection(message: "Every setting in General goes back to how it came. Open at login, your phones' pairings and their own settings stay as they are.") {
+                SettingsReset.restore(.general)
             }
         }
         .formStyle(.grouped)
-        // Switching tab or closing Settings doesn't take focus from the
-        // field first, so the name is saved here too.
-        .onDisappear(perform: saveName)
         // Coming back from System Settings makes Pairfoil active again; the
         // Login Items switch may have changed meanwhile.
         .onAppear { viewModel.checkLaunchAtLoginStatus() }
@@ -166,19 +56,208 @@ struct GeneralSettings: View {
             viewModel.checkLaunchAtLoginStatus()
         }
     }
-}
 
-// MARK: - Name
+    // MARK: Menu bar
 
-extension GeneralSettings {
-    /// Shows the name as saved, cleaned or put back when nothing was left.
-    private func saveName() {
-        let saved = viewModel.saveDeviceName(name)
-        if name != saved { name = saved }
+    private var menuBarSection: some View {
+        Section("Menu Bar") {
+            SettingToggle("Show your phone's battery in the menu bar",
+                          detail: "Puts your phone's charge next to Pairfoil's icon while it's connected.",
+                          isOn: $showsBatteryInMenuBar, disabledReason: viewModel.offEverywhereReason(.battery))
+            SettingToggle("Show unread texts in the menu bar",
+                          detail: "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.",
+                          isOn: $showsUnreadMessages, disabledReason: viewModel.offEverywhereReason(.sms))
+            SettingToggle("Hide who texted and what they said",
+                          detail: "The menu bar shows only how many texts are waiting in each conversation.",
+                          isOn: $hidesMessagePreviews,
+                          disabledReason: showsUnreadMessages ? nil : String(localized: "Turn on unread texts in the menu bar first."))
+            SettingToggle("Show your phone's photos in the menu bar and window",
+                          detail: "Shows your phone's newest photos in the menu bar, and all of them on a Photos page for each phone. Pairfoil reads them with Phone Files and keeps small previews on this Mac until you turn this off. Choose each phone's folders in Settings › Devices.",
+                          isOn: $showsRecentPhotos, disabledReason: photosOffReason)
+                .onChange(of: showsRecentPhotos) {
+                    // Nothing from the camera roll stays on the Mac once it's off.
+                    if !showsRecentPhotos { RecentPhotos.shared.turnOff() }
+                }
+        }
+    }
+
+    /// Photos are read with Phone Files, so with it off for every phone the
+    /// switch can't do anything. Already on, it stays changeable, to turn off.
+    private var photosOffReason: String? {
+        showsRecentPhotos ? nil : viewModel.offEverywhereReason(.sftp)
+    }
+
+    // MARK: Battery
+
+    private var batterySection: some View {
+        Section {
+            let reason = viewModel.offEverywhereReason(.battery)
+            SettingToggle("Warn when your phone's battery is low",
+                          detail: "Shows a notification when your phone says its battery is running low.",
+                          isOn: $warnsLowBattery, disabledReason: reason)
+            SettingToggle("Alert when your phone reaches \(MenuBarIcon.batteryText(chargeAlertLevel)) while charging",
+                          detail: "Shows one notification each time your charging phone gets there, for example to unplug it at 80% and spare the battery. At 100%, it says your phone is fully charged.",
+                          isOn: $alertsWhenCharged, disabledReason: reason)
+            Stepper(value: $chargeAlertLevel, in: BatteryPlugin.chargeAlertLevels, step: BatteryPlugin.chargeAlertStep) {
+                HStack {
+                    Text("Charge level")
+                    Spacer()
+                    Text(MenuBarIcon.batteryText(chargeAlertLevel))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!alertsWhenCharged || reason != nil)
+        } header: {
+            Text("Battery Alerts")
+        }
+    }
+
+    // MARK: Calls and media
+
+    private var callsAndMediaSection: some View {
+        Section {
+            let callsReason = viewModel.offEverywhereReason(.telephony)
+            SettingToggle("Show calls in a floating card",
+                          detail: "Incoming calls appear in a card at the top right that stays until your phone stops ringing, then becomes a small pill while you're on the call. Off, calls show as notifications.",
+                          isOn: $showCallCard, disabledReason: callsReason)
+            SettingToggle("Pause media during calls",
+                          detail: "Pauses what's playing on this Mac for your phone's calls.",
+                          isOn: $pauseMediaDuringCalls, disabledReason: callsReason)
+            Group {
+                Picker("Start", selection: $pausesWhenRinging) {
+                    Text("When your phone rings").tag(true)
+                    Text("Once a call is answered").tag(false)
+                }
+                Picker("Action", selection: $mutesForCalls) {
+                    Text("Pause what's playing").tag(false)
+                    Text("Mute this Mac").tag(true)
+                }
+                Toggle("Resume after the call", isOn: $resumesAfterCalls)
+            }
+            .padding(.leading, 20)
+            .disabled(!pauseMediaDuringCalls || callsReason != nil)
+
+            SettingToggle("Show your phone's media in Now Playing",
+                          detail: "What's playing on your phone appears in Control Center and the menu bar's Now Playing, and this Mac's media keys control it.",
+                          isOn: $showPhoneNowPlaying, disabledReason: viewModel.offEverywhereReason(.mprisremote))
+            RingtoneRow(disabledReason: viewModel.offEverywhereReason(.findthisdevice))
+        } header: {
+            Text("Calls & Media")
+        }
+    }
+
+    // MARK: Away
+
+    private var awaySection: some View {
+        Section {
+            SettingToggle("Lock this Mac when your phone leaves",
+                          detail: "Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.",
+                          isOn: $lockWhenPhoneLeaves)
+            SettingToggle("Pause media when your phone leaves",
+                          detail: "Pauses what's playing on this Mac when your phone has been disconnected for half a minute. Not when this Mac changed networks, or while another of your phones is still connected.",
+                          isOn: $pauseMediaWhenPhoneLeaves)
+            Picker("Play it again when your phone is back", selection: $resumeMediaWithin) {
+                ForEach(AwayMedia.resumeChoices, id: \.self) { minutes in
+                    if minutes == 0 {
+                        Text("Never")
+                    } else {
+                        Text("Within \(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))")
+                    }
+                }
+            }
+            .padding(.leading, 20)
+            .disabled(!pauseMediaWhenPhoneLeaves)
+        } header: {
+            Text("When Your Phone Leaves")
+        }
     }
 }
 
-// MARK: - Open at Login
+// MARK: - Ringtone
+
+/// Ring This Mac's sound, KDE's findthisdevice ringtone, with Play to hear it.
+private struct RingtoneRow: View {
+    let disabledReason: String?
+    @AppStorage(MacRinger.soundKey) private var path = ""
+    @State private var isPlaying = false
+    /// Read once: the Mac's sounds don't change while Settings is open.
+    @State private var choices = MacRinger.choices()
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 8) {
+                Picker("Ringtone", selection: $path) {
+                    Text("Default").tag("")
+                    Divider()
+                    ForEach(choices.ringtones) { Text(verbatim: $0.name).tag($0.path) }
+                    Divider()
+                    ForEach(choices.sounds) { Text(verbatim: $0.name).tag($0.path) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                Button(isPlaying ? "Stop" : "Play") {
+                    if isPlaying {
+                        MacRinger.shared.stopPreview()
+                        isPlaying = false
+                    } else {
+                        MacRinger.shared.playPreview()
+                        isPlaying = true
+                        Task {
+                            try? await Task.sleep(for: .seconds(4))
+                            isPlaying = false
+                        }
+                    }
+                }
+                .accessibilityLabel(isPlaying ? "Stop the ringtone" : "Play the ringtone")
+            }
+        } label: {
+            Text("Ringtone for Ring This Mac")
+            Text(verbatim: disabledReason ?? String(localized: "Plays at full volume when your phone rings this Mac."))
+        }
+        .disabled(disabledReason != nil)
+        .onChange(of: path) {
+            if isPlaying { MacRinger.shared.playPreview() }
+        }
+        .onDisappear { MacRinger.shared.stopPreview() }
+    }
+}
+
+// MARK: - Pause
+
+/// Pause Pairfoil, also in the menu bar: what it holds back, and the
+/// buttons to start or end it.
+private struct PauseSection: View {
+    private let pause = PairfoilPause.shared
+
+    var body: some View {
+        Section {
+            if let until = pause.until {
+                LabeledContent("Paused until") {
+                    Text(until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened))
+                }
+                HStack {
+                    Spacer()
+                    Button("Resume Now") { pause.resume() }
+                }
+            } else {
+                HStack {
+                    Text("Not paused")
+                    Spacer()
+                    Button("Pause for 1 Hour") { pause.pause(for: 3600) }
+                    Button("Pause Until Tomorrow") { pause.pauseUntilTomorrow() }
+                }
+            }
+        } header: {
+            Text("Pause Pairfoil")
+        } footer: {
+            Text("While paused, Pairfoil shows no banners and plays no sounds for your phones' notifications, calls, texts and battery, shows no call card, doesn't pause media for calls, and doesn't send your clipboard. Your phones stay connected, notifications and texts still fill their lists, and files still arrive. Also in the menu bar.")
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Open at login
 
 /// The switch shows what macOS will really do at login. When the user has
 /// turned Pairfoil off in System Settings › General › Login Items, only they
@@ -191,7 +270,7 @@ private struct LaunchAtLoginRow: View {
             get: { viewModel.launchAtLogin.isOn },
             set: { viewModel.setLaunchAtLogin($0) }
         )) {
-            Text("Open at Login")
+            Text("Open at login")
             if viewModel.launchAtLogin == .needsApproval {
                 Text("Turned off in System Settings › General › Login Items. Turn Pairfoil on there to open it at login.")
             }
@@ -201,45 +280,6 @@ private struct LaunchAtLoginRow: View {
                 Spacer()
                 Button("Open Login Items…") { viewModel.openLoginItemsSettings() }
             }
-        }
-    }
-}
-
-// MARK: - Tailscale
-
-private struct TailscaleSection: View {
-    @Bindable var viewModel: SettingsViewModel
-
-    var body: some View {
-        Section {
-            Toggle("Find devices over Tailscale", isOn: $viewModel.isTailscaleDiscoveryEnabled)
-                .disabled(!isRunning)
-            LabeledContent("Status") {
-                Text(statusText)
-                    .multilineTextAlignment(.trailing)
-            }
-        } header: {
-            Text("Tailscale")
-        } footer: {
-            Text("Connects to your phone from anywhere when both devices are on your Tailscale network. Pairfoil only contacts Android and iOS devices signed in to your own Tailscale account.")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var isRunning: Bool {
-        if case .running = viewModel.tailscaleStatus { return true }
-        return false
-    }
-
-    private var statusText: String {
-        switch viewModel.tailscaleStatus {
-        case .notInstalled:
-            return String(localized: "Not installed")
-        case .notRunning:
-            return String(localized: "Not connected")
-        case .running(let selfIP, let phones):
-            if phones.isEmpty { return String(localized: "Connected as \(selfIP), no phones online") }
-            return String(localized: "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))")
         }
     }
 }

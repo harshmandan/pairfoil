@@ -38,6 +38,17 @@ struct AboutSettings: View {
                     Text("Software update")
                     lastChecked
                 }
+                if let skipped = updates.skippedVersion {
+                    LabeledContent {
+                        Button("Show Again") { updates.showSkippedAgain() }
+                    } label: {
+                        Text("Skipped update")
+                        Text("You chose to skip Pairfoil \(skipped), so it isn't announced.")
+                    }
+                }
+            } footer: {
+                Text("Checking asks GitHub for the latest release; nothing about you or your phones is sent.")
+                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -48,6 +59,10 @@ struct AboutSettings: View {
                 LabeledContent("Found a bug?") {
                     Link("Report an issue", destination: PairfoilCredits.issuesURL)
                 }
+            }
+
+            RestoreDefaultsSection(message: "Pairfoil checks for updates automatically again.") {
+                SettingsReset.restore(.about)
             }
 
             Section {

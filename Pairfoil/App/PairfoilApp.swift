@@ -56,6 +56,7 @@ struct PairfoilApp: App {
         }
         PairfoilService.shared.start()
         ShareInbox.shared.start()
+        ServicesProvider.shared.register()
         // Look for a newer release once a day
         UpdateController.shared.start()
         // Serve the phone's storage to Finder

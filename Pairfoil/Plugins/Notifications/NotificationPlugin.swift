@@ -72,6 +72,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             ]),
             category(TelephonyPlugin.callCategory, [
                 UNNotificationAction(identifier: TelephonyPlugin.muteAction, title: String(localized: "Mute Ringer"), options: [])
+            ]),
+            category(SharePlugin.receivedCategory, [
+                UNNotificationAction(identifier: SharePlugin.showInFinderAction, title: String(localized: "Show in Finder"), options: [])
             ])
         ])
     }
@@ -607,6 +610,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if let deviceId = userInfo["deviceId"] as? String {
                 TelephonyPlugin.muteRinger(deviceId: deviceId)
             }
+            return
+        }
+
+        // A received file: the button, or a click on the banner, shows it
+        // in Finder. Local, so it works once the phone has gone.
+        if response.notification.request.content.categoryIdentifier == SharePlugin.receivedCategory,
+           response.actionIdentifier == SharePlugin.showInFinderAction
+            || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            SharePlugin.showReceivedFiles(from: userInfo)
             return
         }
 

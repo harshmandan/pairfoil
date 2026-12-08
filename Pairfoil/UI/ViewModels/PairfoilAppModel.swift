@@ -358,6 +358,7 @@ final class PairfoilAppModel {
                 .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
             update(dev, \.sims, sims)
             update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
+            update(dev, \.incomingBatch, on(.share) ? service.sharePlugin.incomingBatches[id] : nil)
             // Sorted only when texts changed: this runs on every plugin change.
             if !on(.sms) {
                 // Forgotten as seen, so turning Messages on reads the texts again.

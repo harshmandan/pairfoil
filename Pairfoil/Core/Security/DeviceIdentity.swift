@@ -180,12 +180,12 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         let newId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let passphrase = newPassphrase()
 
-        runOpenSSL("""
-        openssl ecparam -name prime256v1 -genkey -noout -out "$KEY" && \
-        chmod 600 "$KEY" && \
-        openssl req -new -x509 -key "$KEY" -out "$CERT" -days 3650 -subj "/CN=\(newId)/O=KDE/OU=KDE Connect" && \
-        openssl pkcs12 -export -in "$CERT" -inkey "$KEY" -out "$P12" -passout env:PAIRFOIL_P12_PASS
-        """, paths: paths, passphrase: passphrase)
+        runOpenSSL([
+            ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", paths.key.path],
+            ["req", "-new", "-x509", "-key", paths.key.path, "-out", paths.cert.path, "-days", "3650",
+             "-subj", "/CN=\(newId)/O=KDE/OU=KDE Connect"],
+            pkcs12Export(paths)
+        ], passphrase: passphrase)
 
         writePassphrase(passphrase, paths: paths)
         restrictPermissions(paths: paths)
@@ -195,32 +195,36 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
     }
 
     private static func exportPKCS12(paths: Paths, passphrase: String) {
-        runOpenSSL(
-            #"openssl pkcs12 -export -in "$CERT" -inkey "$KEY" -out "$P12" -passout env:PAIRFOIL_P12_PASS"#,
-            paths: paths,
-            passphrase: passphrase
-        )
+        runOpenSSL([pkcs12Export(paths)], passphrase: passphrase)
         restrictPermissions(paths: paths)
     }
 
-    /// Runs an openssl script with paths and the passphrase passed through the
-    /// environment, so neither appears in the process list.
-    private static func runOpenSSL(_ script: String, paths: Paths, passphrase: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", script]
-        process.environment = [
-            "PATH": "/usr/bin:/bin",
-            "KEY": paths.key.path,
-            "CERT": paths.cert.path,
-            "P12": paths.p12.path,
-            "PAIRFOIL_P12_PASS": passphrase
-        ]
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            PairfoilLog("[DeviceIdentity] openssl failed to launch: \(error)")
+    private static func pkcs12Export(_ paths: Paths) -> [String] {
+        ["pkcs12", "-export", "-in", paths.cert.path, "-inkey", paths.key.path, "-out", paths.p12.path,
+         "-passout", "env:PAIRFOIL_P12_PASS"]
+    }
+
+    /// Runs /usr/bin/openssl once per step, stopping at the first failure. No
+    /// shell is involved; the passphrase goes through the environment so it
+    /// never shows in the process list. The key's 0600 comes from
+    /// restrictPermissions afterwards, and the folder is already 0700.
+    private static func runOpenSSL(_ steps: [[String]], passphrase: String) {
+        for arguments in steps {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+            process.arguments = arguments
+            process.environment = ["PAIRFOIL_P12_PASS": passphrase]
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                PairfoilLog("[DeviceIdentity] openssl failed to launch: \(error)")
+                return
+            }
+            guard process.terminationStatus == 0 else {
+                PairfoilLog("[DeviceIdentity] openssl \(arguments[0]) exited with \(process.terminationStatus)")
+                return
+            }
         }
     }
 

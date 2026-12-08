@@ -104,12 +104,12 @@ nonisolated enum PayloadTLS {
         if isServer { sec_protocol_options_set_peer_authentication_required(sec, true) }
         // The peer's certificate is self-signed and pinned by fingerprint at
         // pairing. Without this, anyone who can reach the port could feed or
-        // receive the data.
+        // receive the data. No expected fingerprint means no match.
         sec_protocol_options_set_verify_block(sec, { _, trust, complete in
             let trustRef = sec_trust_copy_ref(trust).takeRetainedValue()
             let leaf = (SecTrustCopyCertificateChain(trustRef) as? [SecCertificate])?.first
             let actual = leaf.map(SocketTLS.fingerprint(of:))
-            guard expectedPeerFingerprint == nil || SocketTLS.fingerprintsMatch(actual, expectedPeerFingerprint) else {
+            guard SocketTLS.fingerprintsMatch(actual, expectedPeerFingerprint) else {
                 PairfoilLog("[PayloadTLS] \(label) peer certificate \(actual ?? "none") does not match paired device")
                 check.recordMismatch()
                 complete(false)
@@ -234,7 +234,7 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
     ///   to connect to and the transfer will time out.
     func start(
         fileURL: URL,
-        expectedPeerFingerprint: String? = nil,
+        expectedPeerFingerprint: String?,
         onReady: @escaping (Offer) -> Void,
         onProgress: @escaping (Double) -> Void,
         onComplete: @escaping (Result<Void, Error>) -> Void

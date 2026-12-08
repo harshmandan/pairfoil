@@ -45,7 +45,9 @@ final class AwayLock {
             try? await Task.sleep(for: .seconds(Self.grace))
             guard !Task.isCancelled else { return }
             pending[deviceId] = nil
-            guard isEnabled, PairfoilService.shared.connection(for: deviceId) == nil else { return }
+            // Only a verified connection means the phone is back: anything
+            // could claim its ID.
+            guard isEnabled, PairfoilService.shared.connection(for: deviceId)?.pairState != .paired else { return }
             // The Mac changed networks around then: every phone dropped, none left.
             guard networkChangedAt < disconnectedAt.addingTimeInterval(-5) else {
                 PairfoilLog("[AwayLock] \(name) disconnected while this Mac changed networks; not locking")

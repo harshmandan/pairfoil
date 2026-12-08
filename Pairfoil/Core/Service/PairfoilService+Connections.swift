@@ -86,7 +86,6 @@ extension PairfoilService {
             }
 
             self.connectedDevices[id] = connection
-            AwayLock.shared.phoneConnected(id)
 
             // Only a verified, paired device gets its plugins started.
             self.activatePlugins(for: connection)
@@ -150,15 +149,20 @@ extension PairfoilService {
 
     nonisolated func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket) {
         Task { @MainActor in
-            for plugin in self.plugins {
-                if plugin.supportedPacketTypes.contains(packet.type) {
-                    plugin.handlePacket(connection: connection, packet: packet)
-                }
+            let handlers = self.plugins.filter { $0.supportedPacketTypes.contains(packet.type) }
+            for plugin in handlers {
+                plugin.handlePacket(connection: connection, packet: packet)
             }
+            // A payload nothing reads isn't fetched: a peer could otherwise
+            // fill the cache with types no plugin handles.
+            guard !handlers.isEmpty else { return }
+            self.receivePayload(of: packet, from: connection, handlers: handlers)
         }
+    }
 
-        // A packet may announce a binary payload that follows on a separate TLS
-        // connection. Fetch it in the background and deliver the bytes separately.
+    /// A packet may announce a binary payload that follows on a separate TLS
+    /// connection. Fetch it in the background and deliver the bytes separately.
+    private func receivePayload(of packet: NetworkPacket, from connection: DeviceConnection, handlers: [PairfoilPlugin]) {
         // A file's size can be 0 (an empty file) or -1 (the phone didn't know it).
         guard let size = packet.payloadSize, size > 0 || size == -1 || (size == 0 && packet.type == SharePlugin.shareRequestType) else { return }
         // Notification artwork is small. Reject oversized announcements before
@@ -174,17 +178,15 @@ extension PairfoilService {
         // app does; the phone gives up on the transfer after 10 s.
         if packet.type == PacketType.notification,
            let hash = packet.string(for: "payloadHash"), !hash.isEmpty,
-           let deviceId = connection.peerDeviceInfo?.deviceId {
-            Task { @MainActor in
-                guard !self.notificationPlugin.hasImage(deviceId: deviceId, hash: hash) else { return }
-                self.fetchPayload(of: packet, size: size, port: port, from: connection)
-            }
+           let deviceId = connection.peerDeviceInfo?.deviceId,
+           notificationPlugin.hasImage(deviceId: deviceId, hash: hash) {
             return
         }
-        fetchPayload(of: packet, size: size, port: port, from: connection)
+        fetchPayload(of: packet, size: size, port: port, from: connection, handlers: handlers)
     }
 
-    nonisolated func fetchPayload(of packet: NetworkPacket, size: Int64, port: UInt16, from connection: DeviceConnection) {
+    nonisolated func fetchPayload(of packet: NetworkPacket, size: Int64, port: UInt16, from connection: DeviceConnection,
+                                  handlers: [PairfoilPlugin]) {
         PairfoilLog("[PairfoilService] \(packet.type) announced \(size) bytes; fetching from \(connection.host):\(port)")
 
         let handle = PayloadDownloader.download(
@@ -192,28 +194,25 @@ extension PairfoilService {
             port: port,
             size: size,
             expectedPeerFingerprint: connection.peerCertificateFingerprint,
-            onProgress: { [weak self] fraction in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    for plugin in self.plugins where plugin.supportedPacketTypes.contains(packet.type) {
+            onProgress: { fraction in
+                Task { @MainActor in
+                    for plugin in handlers {
                         plugin.handlePayloadProgress(connection: connection, packet: packet, fraction: fraction)
                     }
                 }
             },
-            completion: { [weak self] result in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    let interested = self.plugins.filter { $0.supportedPacketTypes.contains(packet.type) }
+            completion: { result in
+                Task { @MainActor in
                     switch result {
                     case .success(let fileURL):
-                        for plugin in interested {
+                        for plugin in handlers {
                             plugin.handlePayload(connection: connection, packet: packet, fileURL: fileURL)
                         }
                         // Plugins have moved or copied what they want to keep.
                         try? FileManager.default.removeItem(at: fileURL)
                     case .failure(let error):
                         PairfoilLog("[PairfoilService] Payload transfer failed for \(packet.type): \(error.localizedDescription)")
-                        for plugin in interested {
+                        for plugin in handlers {
                             plugin.handlePayloadFailure(connection: connection, packet: packet, error: error)
                         }
                     }
@@ -261,6 +260,8 @@ extension PairfoilService {
               let id = connection.peerDeviceInfo?.deviceId,
               connectedDevices[id] === connection,
               activatedConnections.insert(ObjectIdentifier(connection)).inserted else { return }
+        // Only a verified connection counts as the phone being here.
+        AwayLock.shared.phoneConnected(id)
         for plugin in plugins {
             plugin.onConnected(connection: connection)
         }

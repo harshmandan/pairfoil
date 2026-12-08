@@ -45,14 +45,14 @@ nonisolated enum SocketAddress {
         return (text, Int(String(cString: service)) ?? 0)
     }
 
-    /// A listening socket on every IPv4 and IPv6 address, or -1.
-    static func listener(port: UInt16, reusePort: Bool) -> Int32 {
+    /// A listening socket on every IPv4 and IPv6 address, or -1. No
+    /// SO_REUSEPORT: it would let another local process bind the same port.
+    static func listener(port: UInt16) -> Int32 {
         let fd = socket(AF_INET6, SOCK_STREAM, 0)
         guard fd >= 0 else { return -1 }
         var on: Int32 = 1
         var off: Int32 = 0
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
-        if reusePort { setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, socklen_t(MemoryLayout<Int32>.size)) }
         // Accepts IPv4 too.
         setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_in6()

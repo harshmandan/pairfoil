@@ -110,7 +110,7 @@ struct SocketAddressTests {
     }
 
     @Test func listensAndConnectsOverIPv6() throws {
-        let server = SocketAddress.listener(port: 0, reusePort: false)
+        let server = SocketAddress.listener(port: 0)
         #expect(server >= 0)
         defer { close(server) }
         #expect(listen(server, 1) == 0)

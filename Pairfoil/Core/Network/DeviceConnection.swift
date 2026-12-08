@@ -109,6 +109,8 @@ final class DeviceConnection: @unchecked Sendable {
     private static let maxPacketBytes = 32 * 1024 * 1024
     private static let handshakeTimeout: TimeInterval = 10
     private static let writeTimeout: TimeInterval = 15
+    /// All a peer gets before it is verified as paired.
+    private static let preTrustPacketTypes: Set<String> = [PacketType.identity, PacketType.pair]
 
     let host: String
     let port: Int
@@ -297,12 +299,16 @@ final class DeviceConnection: @unchecked Sendable {
             }
         }
 
-        if let packet = try? NetworkPacket.unserialize(from: lineData) {
-            PairfoilLog("[DeviceConnection] Received incoming plaintext connection packet from \(packet.string(for: "deviceId") ?? "unknown")")
-            self.targetDeviceId = packet.string(for: "deviceId")
-        } else {
-            PairfoilLog("[DeviceConnection] Failed to parse incoming connection packet: \(String(data: lineData, encoding: .utf8) ?? "")")
+        // The device ID names files and folders, so a peer without a valid
+        // identity goes no further.
+        guard let packet = try? NetworkPacket.unserialize(from: lineData),
+              let info = DeviceInfo.from(packet: packet) else {
+            PairfoilLog("[DeviceConnection] Dropping \(host): invalid identity line")
+            disconnect()
+            return
         }
+        PairfoilLog("[DeviceConnection] Received incoming plaintext connection packet from \(info.deviceId)")
+        self.targetDeviceId = info.deviceId
 
         // Incoming connection starts SSL in CLIENT mode (KDE Connect v8 protocol inversion)
         self.startTLS(isServer: false)
@@ -323,6 +329,8 @@ final class DeviceConnection: @unchecked Sendable {
 
         SSLSetIOFuncs(ctx, kdeSSLRead, kdeSSLWrite)
         SSLSetConnection(ctx, SSLConnectionRef(bitPattern: UInt(UInt32(bitPattern: socketFD))))
+        // KDE Connect for Android and desktop both speak TLS 1.2 or newer.
+        SSLSetProtocolVersionMin(ctx, .tlsProtocol12)
         SSLSetCertificate(ctx, [DeviceIdentity.shared.secIdentity] as CFArray)
         if isServer {
             SSLSetClientSideAuthenticate(ctx, .alwaysAuthenticate)
@@ -702,6 +710,12 @@ final class DeviceConnection: @unchecked Sendable {
         guard let data = try? packet.serialize() else { return }
         connectionQueue.async { [weak self] in
             guard let self, let ctx = self.sslContext, !self.isClosed else { return }
+            // Anything can claim a paired device's ID. Until the peer proves
+            // it with the pinned certificate, it gets no files, links or text.
+            guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
+                PairfoilLog("[DeviceConnection] Not sending \(packet.type) to unverified peer \(self.host)")
+                return
+            }
 
             let status = SocketTLS.writeAll(ctx, fd: self.socketFD, data, deadline: Date().addingTimeInterval(Self.writeTimeout))
             if status != noErr {

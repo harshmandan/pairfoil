@@ -48,7 +48,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
             knownTargetIPs.insert(lastIP)
         }
-        if let manualIPs = defaults.stringArray(forKey: "pairfoil_manual_peer_ips") {
+        if let manualIPs = defaults.stringArray(forKey: Self.manualPeersKey) {
             for ip in manualIPs {
                 knownTargetIPs.insert(ip)
             }
@@ -60,10 +60,32 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         guard !trimmed.isEmpty else { return }
         queue.async {
             self.knownTargetIPs.insert(trimmed)
-            var current = self.defaults.stringArray(forKey: "pairfoil_manual_peer_ips") ?? []
+            var current = self.defaults.stringArray(forKey: Self.manualPeersKey) ?? []
             if !current.contains(trimmed) {
                 current.append(trimmed)
-                self.defaults.set(current, forKey: "pairfoil_manual_peer_ips")
+                self.defaults.set(current, forKey: Self.manualPeersKey)
+            }
+        }
+    }
+
+    /// Addresses added with Connect by Address, announced to on every
+    /// round until removed in Settings › Network.
+    static let manualPeersKey = "pairfoil_manual_peer_ips"
+
+    static func savedAddresses(in defaults: UserDefaults) -> [String] {
+        defaults.stringArray(forKey: manualPeersKey) ?? []
+    }
+
+    /// Stops announcing to a saved address. Waits for the discovery queue,
+    /// so Settings lists what's left straight after.
+    func removeKnownTarget(ip: String) {
+        queue.sync {
+            self.knownTargetIPs.remove(ip)
+            let kept = (self.defaults.stringArray(forKey: Self.manualPeersKey) ?? []).filter { $0 != ip }
+            if kept.isEmpty {
+                self.defaults.removeObject(forKey: Self.manualPeersKey)
+            } else {
+                self.defaults.set(kept, forKey: Self.manualPeersKey)
             }
         }
     }

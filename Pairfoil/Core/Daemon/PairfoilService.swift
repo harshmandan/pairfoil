@@ -283,6 +283,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         return true
     }
 
+    /// Settings › Network › Saved Addresses › Remove.
+    func removeManualPeer(address: String) {
+        PairfoilLog("[PairfoilService] Removing saved address \(address)")
+        udpDiscovery.removeKnownTarget(ip: address)
+    }
+
     func sendFiles(_ urls: [URL], to deviceId: String) {
         guard let conn = connection(for: deviceId, plugin: .share) else { return }
         sharePlugin.sendFiles(urls, to: conn)

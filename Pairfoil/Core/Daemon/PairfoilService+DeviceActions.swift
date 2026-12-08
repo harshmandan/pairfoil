@@ -50,6 +50,14 @@ protocol DeviceActions: AnyObject {
     /// Banners and sounds for the notification's app, from its phone, on this Mac.
     func muteApp(of notification: PhoneNotification)
     func unmuteApp(of notification: PhoneNotification)
+    /// A word filter for the device's notifications on this Mac.
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String)
+}
+
+/// Nothing, for the stand-ins previews and tests use; PairfoilService does
+/// these for real.
+extension DeviceActions {
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {}
 }
 
 extension PairfoilService: DeviceActions {
@@ -171,6 +179,10 @@ extension PairfoilService: DeviceActions {
 
     func unmuteApp(of notification: PhoneNotification) {
         notificationPlugin.unmuteApp(of: notification)
+    }
+
+    func addNotificationFilter(_ rule: NotificationFilterRule, deviceId: String) {
+        notificationPlugin.addFilter(rule, deviceId: deviceId)
     }
 }
 

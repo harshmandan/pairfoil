@@ -2,17 +2,25 @@
 //  NotificationsSettings.swift
 //  Pairfoil
 //
-//  Settings › Notifications: the sound phone notifications make, and the
-//  apps muted on this Mac, to unmute them.
+//  Settings › Notifications: the sound phone notifications make, the apps
+//  muted on this Mac, to unmute them, and the word filters.
 //
 
 import SwiftUI
 
 struct NotificationsSettings: View {
+    /// A phone to add a filter for, as the sheet needs it.
+    struct FilterTarget: Identifiable {
+        let id: String
+        let name: String
+    }
+
     @Bindable var viewModel: SettingsViewModel
     @Bindable private var preferences = NotificationPreferences.shared
     /// Read once: the system's sounds don't change while Settings is open.
     @State private var systemSounds = NotificationPreferences.systemSounds()
+    /// The device a new filter is being added for.
+    @State private var addingFilterFor: FilterTarget?
 
     var body: some View {
         Form {
@@ -59,8 +67,75 @@ struct NotificationsSettings: View {
                 Text("Notifications from a muted app still show in the Notifications list, without a banner or sound. To mute an app, Control-click one of its notifications. To stop an app's notifications on every computer, turn it off in KDE Connect on the phone.")
                     .foregroundStyle(.secondary)
             }
+
+            filtersSection
         }
         .formStyle(.grouped)
+        .sheet(item: $addingFilterFor) { device in
+            let listed = PairfoilAppModel.shared.pairedDevices.first { $0.id == device.id }?.notifications ?? []
+            let ruleApps = (preferences.filters[device.id] ?? []).compactMap { rule in
+                rule.appKey.map { NotificationFilterEditor.App(key: $0, name: rule.appName ?? $0) }
+            }
+            let apps = Array(Set(NotificationFilterEditor.App.of(listed) + ruleApps))
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            NotificationFilterEditor(deviceName: device.name, apps: apps, notifications: listed) { rule in
+                PairfoilService.shared.addNotificationFilter(rule, deviceId: device.id)
+            }
+        }
+    }
+
+    // MARK: Filters
+
+    private var filtersSection: some View {
+        Section {
+            let devices = viewModel.pairedDevices
+            if filterDevices.isEmpty {
+                Text("No filters.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(filterDevices, id: \.deviceId) { entry in
+                    ForEach(entry.rules) { rule in
+                        LabeledContent {
+                            Button("Remove") { preferences.removeFilter(id: rule.id, deviceId: entry.deviceId) }
+                                .accessibilityLabel("Remove the filter for \(rule.phrase)")
+                        } label: {
+                            Text(verbatim: "“\(rule.phrase)”")
+                            Text(filterScope(rule, deviceName: entry.name, showsDevice: devices.count > 1))
+                        }
+                    }
+                }
+            }
+            if devices.count == 1, let only = devices.first {
+                Button("Add Filter…") { addingFilterFor = .init(id: only.deviceId, name: only.deviceName) }
+            } else if devices.count > 1 {
+                Menu("Add Filter…") {
+                    ForEach(devices, id: \.deviceId) { device in
+                        Button(device.deviceName) { addingFilterFor = .init(id: device.deviceId, name: device.deviceName) }
+                    }
+                }
+                .fixedSize()
+            }
+        } header: {
+            Text("Filters")
+        } footer: {
+            Text("A notification whose title or text contains a filter's words doesn't show a banner or play a sound on this Mac. Capitals and accents don't matter. It's still listed, marked Filtered, so nothing is lost. To make a filter from a notification, Control-click it.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func filterScope(_ rule: NotificationFilterRule, deviceName: String, showsDevice: Bool) -> String {
+        let app = rule.appKey == nil
+            ? String(localized: "Any app")
+            : String(localized: "Only \(rule.appName ?? rule.appKey ?? "")")
+        return showsDevice ? "\(app) · \(deviceName)" : app
+    }
+
+    /// Each paired phone with filters, in the order the Devices tab lists them.
+    private var filterDevices: [(deviceId: String, name: String, rules: [NotificationFilterRule])] {
+        viewModel.pairedDevices.compactMap { device in
+            guard let rules = preferences.filters[device.deviceId], !rules.isEmpty else { return nil }
+            return (device.deviceId, device.deviceName, rules)
+        }
     }
 
     /// Each paired phone with muted apps, in the order the Devices tab lists them.

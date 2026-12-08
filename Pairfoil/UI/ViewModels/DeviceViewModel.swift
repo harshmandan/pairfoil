@@ -362,6 +362,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
         if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }
     }
+    /// Read from the shared preferences, as `isMuted` is, so a filter added
+    /// anywhere marks the list at once.
+    func isFiltered(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isFiltered(notification) }
+    func addNotificationFilter(_ rule: NotificationFilterRule) { actions?.addNotificationFilter(rule, deviceId: id) }
 }
 
 #if DEBUG

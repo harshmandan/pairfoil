@@ -311,6 +311,22 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         PairfoilLog("[NotificationPlugin] Muted \(name) on this Mac")
     }
 
+    // MARK: - Filters
+
+    /// Adds a word filter for the device and takes down the banners it
+    /// catches that are still in Notification Center; the notifications
+    /// themselves stay listed, marked Filtered.
+    @discardableResult
+    func addFilter(_ rule: NotificationFilterRule, deviceId: String) -> Bool {
+        guard preferences.addFilter(rule, deviceId: deviceId) else { return false }
+        let banners = (notifications[deviceId] ?? [])
+            .filter(rule.matches)
+            .map { Self.identifier(deviceId: deviceId, id: $0.id) }
+        if !banners.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: banners) }
+        PairfoilLog("[NotificationPlugin] Added a notification filter")
+        return true
+    }
+
     /// Presses one of the notification's own buttons on the phone.
     func perform(_ action: String, on notification: PhoneNotification) {
         guard let connection = activeConnections[notification.deviceId] else { return }
@@ -409,8 +425,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             PairfoilLog("[NotificationPlugin] Skipped a copy of a notification from \(item.appName) already shown")
             return
         case .list(let alerts):
-            // A muted app's notifications are listed but never alert.
-            silent = !alerts || preferences.isMuted(item)
+            // A muted app's notifications, and those a word filter catches,
+            // are listed but never alert.
+            silent = !alerts || preferences.isMuted(item) || preferences.isFiltered(item)
         }
         list.removeAll { $0.id == notifId }
         list.insert(item, at: 0)
@@ -423,8 +440,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         let token = imageTracker.begin(key, packetId: packet.id, hash: packet.string(for: "payloadHash"), waiting: waitForImage)
 
         // An update that doesn't alert still refreshes its banner, quietly.
+        // One whose new words a filter catches loses the banner it had, as
+        // adding the filter would have taken it down.
         if silent {
-            if isUpdate, !suppressNativeDuplicate { updateDeliveredBanner(item) }
+            if isUpdate, preferences.isFiltered(item) {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(
+                    withIdentifiers: [Self.identifier(deviceId: deviceId, id: notifId)])
+            } else if isUpdate, !suppressNativeDuplicate {
+                updateDeliveredBanner(item)
+            }
             return
         }
         // Keep mirrored WhatsApp items without duplicating native alerts.
@@ -572,7 +596,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private func post(_ item: PhoneNotification, quietly: Bool = false) {
         // Recheck after an image wait: WhatsApp may have launched meanwhile.
         // Also rechecked: the app may have been muted during an image wait.
-        guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item) else { return }
+        guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item),
+              !preferences.isFiltered(item) else { return }
         // A Focus filter can hold back the banner; the in-app list keeps it.
         guard FocusNotificationFilter.allowsBanner(for: item) else { return }
         let content = UNMutableNotificationContent()
@@ -624,6 +649,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                     && TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true
                     && !NativeNotificationFilter.shouldSuppress(item)
                     && (quietly || !self.preferences.isMuted(item))
+                    && !self.preferences.isFiltered(item)
             }
             guard isStillWanted() else { return }
             do {

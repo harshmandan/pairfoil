@@ -2,12 +2,61 @@
 //  PhoneDriveSetupTests.swift
 //  PairfoilTests
 //
-//  How Pairfoil tells a phone drive is mounted without looking inside it.
+//  Whether the phone drive starts on, and how Pairfoil tells a drive is
+//  mounted without looking inside it.
 //
 
 import Foundation
 import Testing
 @testable import Pairfoil
+
+struct PhoneDriveDefaultTests {
+    @Test func aSavedChoiceWins() {
+        #expect(PhoneFilesController.isEnabledAtLaunch(saved: true, mountedBefore: false))
+        #expect(!PhoneFilesController.isEnabledAtLaunch(saved: false, mountedBefore: true))
+    }
+
+    @Test func aNewInstallStartsOff() {
+        #expect(!PhoneFilesController.isEnabledAtLaunch(saved: nil, mountedBefore: false))
+    }
+
+    @Test func someoneWhoKeptTheOldDefaultKeepsTheirDrive() {
+        #expect(PhoneFilesController.isEnabledAtLaunch(saved: nil, mountedBefore: true))
+    }
+
+    private func storage() throws -> (DeviceStorage, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PairfoilDriveSetup-\(UUID().uuidString)", isDirectory: true)
+        let support = root.appendingPathComponent("Application Support", isDirectory: true)
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        let storage = DeviceStorage(defaults: .standard, applicationSupport: support,
+                                    caches: root.appendingPathComponent("Caches"), temporary: root)
+        return (storage, root)
+    }
+
+    @Test func nothingLeftBehindMeansNeverMounted() throws {
+        let (storage, root) = try storage()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(!PhoneFilesController.hasMountedBefore(in: storage))
+    }
+
+    @Test func theMountsFolderMeansMountedBefore() throws {
+        let (storage, root) = try storage()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: storage.mountsRoot, withIntermediateDirectories: true)
+        #expect(PhoneFilesController.hasMountedBefore(in: storage))
+    }
+
+    @Test func finderMetadataMeansMountedBefore() throws {
+        let (storage, root) = try storage()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: storage.finderMetadataRoot, withIntermediateDirectories: true)
+        #expect(PhoneFilesController.hasMountedBefore(in: storage))
+    }
+
+    @MainActor @Test func drivesAreMountedWhereTheMarkerIs() {
+        #expect(PhoneMount.mountsDirectory == DeviceStorage.standard.mountsRoot)
+    }
+}
 
 struct MountTableTests {
     private let mounts = "/Users/me/Library/Application Support/Pairfoil/Mounts"

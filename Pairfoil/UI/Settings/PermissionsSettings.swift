@@ -14,6 +14,7 @@ struct PermissionsSettings: View {
         Form {
             Section {
                 MacPermissionRows()
+                PhoneDriveRow()
             } header: {
                 Text("This Mac")
             } footer: {
@@ -52,8 +53,9 @@ private struct PhoneFileAccessRow: View {
     var body: some View {
         let state = PhoneFilesController.shared.driveState(for: deviceId)
         let answer = PhoneFileAccess.shared.answers[deviceId]
+        // Turned on and off once for every phone, in Show phone in Finder above.
         PermissionRow(title: "Files", detail: detail(state, answer), systemImage: "folder", status: status(state, answer)) {
-            PhoneDriveToggle()
+            EmptyView()
         }
     }
 
@@ -88,7 +90,7 @@ private struct PhoneFileAccessRow: View {
         case .failed(let message):
             return "The phone drive couldn't start: \(message)"
         case .turnedOff:
-            return "Off. Turn on to show \(deviceName) in Finder as a drive."
+            return "Checked when Show phone in Finder is on and \(deviceName) is connected."
         case .notConnected, .ejected:
             return "Shows \(deviceName) in Finder as a drive. Checked when the phone connects."
         case .mounting:

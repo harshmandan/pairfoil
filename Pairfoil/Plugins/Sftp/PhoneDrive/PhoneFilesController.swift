@@ -30,7 +30,10 @@ final class PhoneFilesController {
 
     private static let enabledKey = "pairfoil_files_enabled"
 
-    /// Mounts connected phones as drives.
+    /// Mounts connected phones as drives. Off until the user turns it on:
+    /// once a drive is mounted, macOS may ask whether Pairfoil can access
+    /// files on a network volume, and that question should follow the
+    /// user's own choice, not appear as Pairfoil starts.
     var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
@@ -90,7 +93,25 @@ final class PhoneFilesController {
     private var started = false
 
     private init() {
-        isEnabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
+        let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
+        isEnabled = Self.isEnabledAtLaunch(saved: saved, mountedBefore: saved == nil && Self.hasMountedBefore(in: .standard))
+    }
+
+    /// Whether the drive is on at launch. The setting is saved only when
+    /// it's changed, and it used to be on by default, so a missing setting
+    /// means either a new install (off now) or someone who never changed
+    /// the old default (still on, if a drive was ever mounted).
+    nonisolated static func isEnabledAtLaunch(saved: Bool?, mountedBefore: Bool) -> Bool {
+        saved ?? mountedBefore
+    }
+
+    /// Whether this Mac has had a phone drive. PhoneMount makes the Mounts
+    /// folder before its first mount and never removes it; the drive's
+    /// server makes Finder Metadata the first time Finder saves anything
+    /// there. Neither exists until a drive has been mounted.
+    nonisolated static func hasMountedBefore(in storage: DeviceStorage) -> Bool {
+        [storage.mountsRoot, storage.finderMetadataRoot]
+            .contains { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func start() {

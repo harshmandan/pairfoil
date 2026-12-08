@@ -18,6 +18,22 @@ struct PhoneDriveToggle: View {
     }
 }
 
+/// The phone drive, offered like a permission: nothing is mounted until it's
+/// turned on here, in Settings › Files, or in onboarding, so any question
+/// macOS asks about network volumes comes right after the user's own click.
+struct PhoneDriveRow: View {
+    var body: some View {
+        PermissionRow(
+            title: "Show phone in Finder",
+            detail: "Mounts your phone as a drive while it's connected. macOS may ask whether Pairfoil can access files on a network volume; that's the drive.",
+            systemImage: "externaldrive",
+            status: PhoneFilesController.shared.isEnabled ? .allowed : .unknown
+        ) {
+            PhoneDriveToggle()
+        }
+    }
+}
+
 /// Local Network, Notifications and Accessibility: each with what it's for,
 /// whether it's on, and the one button that turns it on.
 struct MacPermissionRows: View {

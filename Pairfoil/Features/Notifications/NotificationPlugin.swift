@@ -7,7 +7,7 @@ import AppKit
 import Combine
 import UserNotifications
 
-final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUserNotificationCenterDelegate, @unchecked Sendable {
+final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUserNotificationCenterDelegate {
     /// Active phone notifications per device, newest first.
     @Published private(set) var notifications: [String: [PhoneNotification]] = [:]
     /// Each app's status-bar glyph, by device then package (app name for
@@ -78,12 +78,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// How long a banner waits for its picture before showing without it.
     static let imageWait: TimeInterval = 1
 
-    static let plainCategory = "PAIRFOIL_NOTIFICATION_CATEGORY"
-    static let replyCategory = "PAIRFOIL_REPLY_CATEGORY"
-    static let codeCategory = "PAIRFOIL_CODE_CATEGORY"
-    static let codeReplyCategory = "PAIRFOIL_CODE_REPLY_CATEGORY"
+    nonisolated static let plainCategory = "PAIRFOIL_NOTIFICATION_CATEGORY"
+    nonisolated static let replyCategory = "PAIRFOIL_REPLY_CATEGORY"
+    nonisolated static let codeCategory = "PAIRFOIL_CODE_CATEGORY"
+    nonisolated static let codeReplyCategory = "PAIRFOIL_CODE_REPLY_CATEGORY"
 
-    static func category(hasCode: Bool, hasReply: Bool) -> String {
+    nonisolated static func category(hasCode: Bool, hasReply: Bool) -> String {
         switch (hasCode, hasReply) {
         case (false, false): plainCategory
         case (false, true): replyCategory
@@ -105,7 +105,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             startSync(deviceId: deviceId, connection: connection)
             // Asked now rather than at launch: there's a phone whose
             // notifications it's for.
-            Task { @MainActor in Permissions.shared.askForNotificationsIfNeeded() }
+            Permissions.shared.askForNotificationsIfNeeded()
         }
     }
 
@@ -345,7 +345,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// What a notification packet says, as a notification: its chat lines,
     /// hidden text and any sign-in code worked out. `image` is its picture,
     /// when already stored.
-    static func notification(from packet: NetworkPacket, id notifId: String, deviceId: String, image: Data?) -> PhoneNotification {
+    nonisolated static func notification(from packet: NetworkPacket, id notifId: String, deviceId: String, image: Data?) -> PhoneNotification {
         let appName = packet.string(for: "appName") ?? "Notification"
         var title = packet.string(for: "title") ?? ""
         var text = packet.string(for: "text") ?? (packet.string(for: "ticker") ?? "")
@@ -388,7 +388,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         return item
     }
 
-    static func expectsImage(_ packet: NetworkPacket) -> Bool {
+    nonisolated static func expectsImage(_ packet: NetworkPacket) -> Bool {
         guard let size = packet.payloadSize, size > 0, size <= NotificationImages.maximumPayloadSize else { return false }
         return packet.payloadPort != nil
     }
@@ -447,7 +447,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     // Device IDs scope both image revisions and Notification Center identifiers.
-    static func identifier(deviceId: String, id: String) -> String {
+    nonisolated static func identifier(deviceId: String, id: String) -> String {
         "android:\(deviceId.utf8.count):\(deviceId)\(id)"
     }
 
@@ -683,7 +683,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// A chat as text for a banner: each message, with its sender's name
     /// before it when the sender changes. The first sender is the title.
-    static func plainText(of conversation: [PhoneNotification.ConversationLine], title: String) -> String {
+    nonisolated static func plainText(of conversation: [PhoneNotification.ConversationLine], title: String) -> String {
         var previous = title
         var lines: [String] = []
         for line in conversation {
@@ -699,7 +699,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// Android 15 hides the content of notifications it thinks are
     /// sensitive (codes, mostly) from apps like KDE Connect.
-    static func isRedacted(_ text: String) -> Bool {
+    nonisolated static func isRedacted(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare("Sensitive notification content hidden") == .orderedSame
     }

@@ -8,11 +8,10 @@
 import Foundation
 import AppKit
 
-final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
+final class PresenterPlugin: PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.presenter]
 
-    private let lock = NSLock()
     private var xPos: CGFloat = 0.5
     private var yPos: CGFloat = 0.5
 
@@ -21,37 +20,24 @@ final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
     /// Its state belongs to the device, not the connection, and is kept.
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
     func onDisconnected(connection: DeviceConnection) {
-        Task { @MainActor in
-            PresenterOverlayWindowController.shared.hide()
-        }
+        PresenterOverlayWindowController.shared.hide()
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         if packet.bool(for: "stop") == true {
-            lock.withLock {
-                self.xPos = 0.5
-                self.yPos = 0.5
-            }
-            Task { @MainActor in
-                PresenterOverlayWindowController.shared.hide()
-            }
+            xPos = 0.5
+            yPos = 0.5
+            PresenterOverlayWindowController.shared.hide()
             return
         }
 
         let dx = CGFloat(packet.double(for: "dx"))
         let dy = CGFloat(packet.double(for: "dy"))
 
-        let (newX, newY) = lock.withLock { () -> (CGFloat, CGFloat) in
-            let screenSize = NSScreen.main?.frame.size ?? CGSize(width: 1920, height: 1080)
-            let ratio = screenSize.width / max(screenSize.height, 1)
-
-            self.xPos = min(max(self.xPos + dx, 0.0), 1.0)
-            self.yPos = min(max(self.yPos + (dy * ratio), 0.0), 1.0)
-            return (self.xPos, self.yPos)
-        }
-
-        Task { @MainActor in
-            PresenterOverlayWindowController.shared.update(xPos: newX, yPos: newY)
-        }
+        let screenSize = NSScreen.main?.frame.size ?? CGSize(width: 1920, height: 1080)
+        let ratio = screenSize.width / max(screenSize.height, 1)
+        xPos = min(max(xPos + dx, 0.0), 1.0)
+        yPos = min(max(yPos + (dy * ratio), 0.0), 1.0)
+        PresenterOverlayWindowController.shared.update(xPos: xPos, yPos: yPos)
     }
 }

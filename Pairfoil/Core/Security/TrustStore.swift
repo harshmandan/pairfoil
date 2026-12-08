@@ -6,10 +6,18 @@
 import Foundation
 import Combine
 
-final class TrustStore: ObservableObject, @unchecked Sendable {
+/// Connection queues read and change it, so it isn't tied to the main actor.
+nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
     static let shared = TrustStore()
 
-    @Published private(set) var pairedDevices: [String: PairedDevice] = [:]
+    /// Guarded by `lock`. Not @Published: that would announce each change on
+    /// the connection queue that made it. `modify` announces it on the main
+    /// thread instead, once it has landed.
+    private var devices: [String: PairedDevice] = [:]
+
+    var pairedDevices: [String: PairedDevice] {
+        lock.withLock { devices }
+    }
 
     private let userDefaultsKey = "pairfoil_paired_devices"
     private let lock = NSLock()
@@ -29,7 +37,7 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
             !Self.removedPreloadedDeviceIds.contains($0.deviceId) && DeviceInfo.isValidDeviceId($0.deviceId)
         }
 
-        self.pairedDevices = Dictionary(kept.map { ($0.deviceId, $0) }, uniquingKeysWith: { _, latest in latest })
+        self.devices = Dictionary(kept.map { ($0.deviceId, $0) }, uniquingKeysWith: { _, latest in latest })
 
         if kept.count != stored.count {
             write(encodedDevices())
@@ -55,7 +63,7 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
     /// observers, some on the main thread, and the main thread takes this
     /// lock: writing while holding it froze the app.
     private func encodedDevices() -> Snapshot? {
-        guard let data = try? JSONEncoder().encode(Array(pairedDevices.values)) else { return nil }
+        guard let data = try? JSONEncoder().encode(Array(devices.values)) else { return nil }
         snapshotCount += 1
         return Snapshot(number: snapshotCount, data: data)
     }
@@ -78,13 +86,13 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
 
     func isTrusted(deviceId: String) -> Bool {
         lock.withLock {
-            pairedDevices[deviceId] != nil
+            devices[deviceId] != nil
         }
     }
 
     func pairedDevice(for deviceId: String) -> PairedDevice? {
         lock.withLock {
-            pairedDevices[deviceId]
+            devices[deviceId]
         }
     }
 
@@ -100,7 +108,7 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
 
     func add(device: PairedDevice) {
         modify {
-            pairedDevices[device.deviceId] = device
+            devices[device.deviceId] = device
             return true
         }
     }
@@ -108,25 +116,25 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
     /// Forgets a paired device. `reason` is logged so a lost pairing can always be traced.
     func remove(deviceId: String, reason: String) {
         modify {
-            let name = pairedDevices[deviceId]?.deviceName ?? "unknown"
+            let name = devices[deviceId]?.deviceName ?? "unknown"
             PairfoilLog("[TrustStore] Removing \(name) (\(deviceId)): \(reason)")
-            pairedDevices.removeValue(forKey: deviceId)
+            devices.removeValue(forKey: deviceId)
             return true
         }
     }
 
     func updateLastSeen(deviceId: String) {
         modify {
-            guard pairedDevices[deviceId] != nil else { return false }
-            pairedDevices[deviceId]?.lastSeenDate = Date()
+            guard devices[deviceId] != nil else { return false }
+            devices[deviceId]?.lastSeenDate = Date()
             return true
         }
     }
 
     func updateSetting(deviceId: String, _ setting: WritableKeyPath<PairedDevice, Bool>, to value: Bool) {
         modify {
-            guard pairedDevices[deviceId] != nil else { return false }
-            pairedDevices[deviceId]?[keyPath: setting] = value
+            guard devices[deviceId] != nil else { return false }
+            devices[deviceId]?[keyPath: setting] = value
             return true
         }
     }

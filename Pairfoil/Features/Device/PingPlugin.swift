@@ -6,7 +6,7 @@
 import Foundation
 import UserNotifications
 
-final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
+final class PingPlugin: PairfoilPlugin {
     let supportedPacketTypes = [PacketType.ping]
 
     init() {}

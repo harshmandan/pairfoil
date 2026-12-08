@@ -9,7 +9,7 @@ import AppKit
 import Foundation
 import Combine
 
-final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class SMSPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.smsMessages, PacketType.smsAttachmentFile]
 
@@ -90,10 +90,8 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error)")
             return
         }
-        DispatchQueue.main.async {
-            self.conversations[deviceId] = Self.attaching(fileURL, to: identifier, in: self.conversations[deviceId] ?? [:])
-            if self.attachmentsToOpen.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
-        }
+        conversations[deviceId] = Self.attaching(fileURL, to: identifier, in: conversations[deviceId] ?? [:])
+        if attachmentsToOpen.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
     }
 
     /// Moves a fetched attachment into place, marked as downloaded so
@@ -109,7 +107,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
 
     /// Points every attachment with this identifier, in any conversation,
     /// at the fetched file.
-    static func attaching(_ fileURL: URL, to identifier: String,
+    nonisolated static func attaching(_ fileURL: URL, to identifier: String,
                           in threads: [Int64: SMSConversation]) -> [Int64: SMSConversation] {
         var threads = threads
         for (threadId, var conversation) in threads {
@@ -176,7 +174,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
 
     /// The page before the oldest loaded message: starting there, as many as
     /// are loaded, at least 50. Nil when nothing is loaded yet.
-    static func earlierPage(before loaded: [SMSMessage]) -> (start: Int64, count: Int)? {
+    nonisolated static func earlierPage(before loaded: [SMSMessage]) -> (start: Int64, count: Int)? {
         guard let oldest = loaded.map(\.date).min() else { return nil }
         return (Int64(oldest.timeIntervalSince1970 * 1000), max(50, loaded.count))
     }
@@ -233,11 +231,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
                 threadId: targetThreadId,
                 read: true
             )
-            DispatchQueue.main.async {
-                if var conv = self.conversations[deviceId]?[targetThreadId] {
-                    conv.messages.append(optimisticMessage)
-                    self.conversations[deviceId, default: [:]][targetThreadId] = conv
-                }
+            if var conv = conversations[deviceId]?[targetThreadId] {
+                conv.messages.append(optimisticMessage)
+                conversations[deviceId, default: [:]][targetThreadId] = conv
             }
         }
     }
@@ -319,7 +315,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     /// The batch is merged oldest first. Messages are found by key
     /// through an index built once, and the thread is sorted once at the end,
     /// so a large page costs about as much as its length, not its square.
-    static func merging(_ incoming: [SMSMessage], into messages: [SMSMessage]) -> [SMSMessage] {
+    nonisolated static func merging(_ incoming: [SMSMessage], into messages: [SMSMessage]) -> [SMSMessage] {
         var messages = messages
         var indexByKey: [SMSMessage.PhoneKey: Int] = [:]
         for (index, message) in messages.enumerated() {

@@ -112,8 +112,11 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         tcpListener.start()
         udpDiscovery.start()
         mdnsDiscovery.start(advertising: DeviceIdentity.shared.toDeviceInfo(tcpPort: Int(tcpListener.activePort)))
-        pairedDevicesObserver = trustStore.$pairedDevices.sink { [weak self] devices in
-            self?.udpDiscovery.setPairedDeviceIds(Set(devices.keys))
+        udpDiscovery.setPairedDeviceIds(Set(trustStore.pairedDevices.keys))
+        // Sent on the main thread once a change has landed.
+        pairedDevicesObserver = trustStore.objectWillChange.sink { [weak self] _ in
+            guard let self else { return }
+            self.udpDiscovery.setPairedDeviceIds(Set(self.trustStore.pairedDevices.keys))
         }
         startTailscaleDiscovery()
         wakeObserver = NSWorkspace.shared.notificationCenter

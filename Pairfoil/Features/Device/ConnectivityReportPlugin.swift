@@ -22,7 +22,7 @@ struct SignalStrength: Sendable, Equatable {
 ///
 /// The peer sends `kdeconnect.connectivity_report` with a `signalStrengths` object
 /// keyed by SIM subscription id, each holding `networkType` and `signalStrength`.
-final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.connectivityReport]
 

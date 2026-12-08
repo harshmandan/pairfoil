@@ -9,7 +9,7 @@ import AppKit
 import UserNotifications
 import UniformTypeIdentifiers
 
-final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class SharePlugin: ObservableObject, PairfoilPlugin {
     nonisolated static let shareRequestType = PacketType.shareRequest
     static let shareUpdateType = PacketType.shareRequestUpdate
 
@@ -56,10 +56,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             lock.withLock {
                 self.pendingIncomingItems[packet.id] = item
             }
-
-            DispatchQueue.main.async {
-                self.addTransfer(item)
-            }
+            addTransfer(item)
             PairfoilLog("[SharePlugin] Incoming file '\(cleanFilename)' (\(size) bytes) announced from \(deviceName)")
         }
     }
@@ -326,13 +323,11 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     /// Links a phone may open on this Mac, as KDE Connect desktop allows.
     /// Anything else (a file: URL, or a scheme that starts an app doing
     /// something) is only shown in the notification.
-    static let openableSchemes: Set<String> = ["http", "https", "mailto"]
+    nonisolated static let openableSchemes: Set<String> = ["http", "https", "mailto"]
 
     private func handleReceivedURL(_ url: URL, from deviceName: String) {
         if let scheme = url.scheme?.lowercased(), Self.openableSchemes.contains(scheme) {
-            DispatchQueue.main.async {
-                NSWorkspace.shared.open(url)
-            }
+            NSWorkspace.shared.open(url)
         } else {
             PairfoilLog("[SharePlugin] Not opening a \(url.scheme ?? "schemeless") link from \(deviceName)")
         }

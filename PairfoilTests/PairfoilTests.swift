@@ -420,7 +420,7 @@ struct PairfoilTests {
         #expect(parsed?.attachments[0].uniqueIdentifier == "img_001.jpg")
     }
 
-    @Test func testRemoteCommandExecution() async throws {
+    @MainActor @Test func testRemoteCommandExecution() async throws {
         // Its own settings: the tests run inside the app, and the standard
         // defaults hold the commands people actually use.
         let suite = "PairfoilTests.RunCommand.\(UUID().uuidString)"

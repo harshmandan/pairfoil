@@ -6,14 +6,16 @@
 import Foundation
 import Darwin
 
-protocol UDPDiscoveryDelegate: AnyObject, Sendable {
+/// Called on the discovery queue.
+nonisolated protocol UDPDiscoveryDelegate: AnyObject, Sendable {
     func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo)
     func isDeviceConnected(deviceId: String) -> Bool
     /// Addresses of devices that are connected right now.
     func connectedHosts() -> Set<String>
 }
 
-final class UDPDiscoveryService: @unchecked Sendable {
+/// Reads and sends on its own queue, off the main actor.
+nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     static let defaultPort: UInt16 = 1716
     weak var delegate: UDPDiscoveryDelegate?
     /// Paired devices, read on `queue`, so the routine announcement can be

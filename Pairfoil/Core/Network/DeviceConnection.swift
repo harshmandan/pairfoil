@@ -92,14 +92,17 @@ nonisolated private func kdeSSLWrite(connection: SSLConnectionRef, data: UnsafeR
     return noErr
 }
 
-protocol DeviceConnectionDelegate: AnyObject, Sendable {
+/// Called on the connection's own queue, never the main actor.
+nonisolated protocol DeviceConnectionDelegate: AnyObject, Sendable {
     func deviceConnectionDidConnect(_ connection: DeviceConnection)
     func deviceConnectionDidDisconnect(_ connection: DeviceConnection)
     func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket)
     func deviceConnection(_ connection: DeviceConnection, didUpdatePairState state: PairState)
 }
 
-final class DeviceConnection: @unchecked Sendable {
+/// Does its socket and TLS work on its own serial queue, so it isn't tied to
+/// the main actor; what the main thread reads goes through `stateLock`.
+nonisolated final class DeviceConnection: @unchecked Sendable {
     /// Upper bound for the plaintext identity line read before TLS starts.
     private static let maxIdentityLineBytes = 64 * 1024
     /// Upper bound for one JSON packet. Large SMS syncs reach a few MB; anything
@@ -117,19 +120,19 @@ final class DeviceConnection: @unchecked Sendable {
 
     // State the connection's queue changes and the main thread reads, so
     // every access goes through stateLock.
-    nonisolated private let stateLock = NSLock()
-    nonisolated(unsafe) private var _peerDeviceInfo: DeviceInfo?
-    nonisolated(unsafe) private var _pairState: PairState = .notPaired
-    nonisolated(unsafe) private var _hasCertificateMismatch = false
-    nonisolated(unsafe) private var _isClosed = false
-    nonisolated(unsafe) private var _pendingPairingRequest = false
+    private let stateLock = NSLock()
+    private var _peerDeviceInfo: DeviceInfo?
+    private var _pairState: PairState = .notPaired
+    private var _hasCertificateMismatch = false
+    private var _isClosed = false
+    private var _pendingPairingRequest = false
 
-    nonisolated private(set) var peerDeviceInfo: DeviceInfo? {
+    private(set) var peerDeviceInfo: DeviceInfo? {
         get { stateLock.withLock { _peerDeviceInfo } }
         set { stateLock.withLock { _peerDeviceInfo = newValue } }
     }
-    nonisolated(unsafe) private var _peerCertificateFingerprint: String?
-    nonisolated private(set) var peerCertificateFingerprint: String? {
+    private var _peerCertificateFingerprint: String?
+    private(set) var peerCertificateFingerprint: String? {
         get { stateLock.withLock { _peerCertificateFingerprint } }
         set { stateLock.withLock { _peerCertificateFingerprint = newValue } }
     }
@@ -693,9 +696,8 @@ final class DeviceConnection: @unchecked Sendable {
         PairfoilLog("[DeviceConnection] Pairing completed successfully with \(info.deviceName) (\(info.deviceId))")
     }
 
-    // Safe from any thread: it only queues the write on connectionQueue. Kept off
-    // the main actor so serving the phone drive never needs the main thread.
-    nonisolated func send(packet: NetworkPacket) {
+    // Safe from any thread: it only queues the write on connectionQueue.
+    func send(packet: NetworkPacket) {
         guard let data = try? packet.serialize() else { return }
         connectionQueue.async { [weak self] in
             guard let self, let ctx = self.sslContext, !self.isDisconnected else { return }

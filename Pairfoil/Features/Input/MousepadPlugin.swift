@@ -7,7 +7,7 @@
 
 import Foundation
 
-final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
+final class MousepadPlugin: PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.mousepadRequest]
 

@@ -14,23 +14,24 @@
 import Foundation
 import Combine
 
-final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class ContactsPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.contactsResponseUidsTimestamps, PacketType.contactsResponseVcards]
 
     /// Contacts per device, published on the main thread.
     @Published private(set) var books: [String: ContactBook] = [:]
 
-    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.contacts")
+    // Reading and parsing vCards, and the files behind them, happen on this
+    // queue, off the main actor; `timestamps` and `working` are used only on it.
+    nonisolated private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.contacts")
     /// Last-changed time per contact ID, per device, as the phone reported it.
-    private var timestamps: [String: [String: Int64]] = [:]
-    private var working: [String: ContactBook] = [:]
+    nonisolated(unsafe) private var timestamps: [String: [String: Int64]] = [:]
+    nonisolated(unsafe) private var working: [String: ContactBook] = [:]
 
     // MARK: - Lookup
 
-    /// The contact on `deviceId` with this phone number, safe from any thread
-    /// (the notification plugins run off the main thread).
-    func contactNow(for number: String, on deviceId: String) -> Contact? {
+    /// The contact on `deviceId` with this phone number, safe from any thread.
+    nonisolated func contactNow(for number: String, on deviceId: String) -> Contact? {
         queue.sync { working[deviceId]?.contact(for: number) }
     }
 
@@ -74,7 +75,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
 
     // MARK: - Sync
 
-    private func reconcile(_ packet: NetworkPacket, deviceId: String, connection: DeviceConnection) {
+    nonisolated private func reconcile(_ packet: NetworkPacket, deviceId: String, connection: DeviceConnection) {
         let uids = packet.stringArray(for: "uids")
         let known = timestamps[deviceId] ?? [:]
         var changed: [String] = []
@@ -101,7 +102,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         connection.send(packet: NetworkPacket(type: PacketType.contactsRequestVcardsByUid, body: ["uids": changed]))
     }
 
-    private func store(_ packet: NetworkPacket, deviceId: String) {
+    nonisolated private func store(_ packet: NetworkPacket, deviceId: String) {
         let directory = Self.directory(for: deviceId)
         Self.makePrivateDirectory(directory)
         var book = working[deviceId] ?? ContactBook()
@@ -116,7 +117,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         publish(deviceId)
     }
 
-    private func loadFromDisk(_ deviceId: String) {
+    nonisolated private func loadFromDisk(_ deviceId: String) {
         guard working[deviceId] == nil else { return }
         var book = ContactBook()
         var index = (try? JSONDecoder().decode([String: Int64].self, from: Data(contentsOf: Self.indexFile(deviceId)))) ?? [:]
@@ -132,39 +133,39 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         publish(deviceId)
     }
 
-    private func saveIndex(_ deviceId: String) {
+    nonisolated private func saveIndex(_ deviceId: String) {
         Self.makePrivateDirectory(Self.directory(for: deviceId))
         guard let data = try? JSONEncoder().encode(timestamps[deviceId] ?? [:]) else { return }
         try? data.write(to: Self.indexFile(deviceId), options: .atomic)
     }
 
-    private func publish(_ deviceId: String) {
+    nonisolated private func publish(_ deviceId: String) {
         let book = working[deviceId]
         DispatchQueue.main.async { if self.books[deviceId] != book { self.books[deviceId] = book } }
     }
 
     // MARK: - Files
 
-    private static var root: URL {
+    nonisolated private static var root: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Pairfoil/Contacts", isDirectory: true)
     }
 
-    private static func directory(for deviceId: String) -> URL {
+    nonisolated private static func directory(for deviceId: String) -> URL {
         root.appendingPathComponent(deviceId.filter { $0.isLetter || $0.isNumber || $0 == "_" }, isDirectory: true)
     }
 
-    private static func indexFile(_ deviceId: String) -> URL {
+    nonisolated private static func indexFile(_ deviceId: String) -> URL {
         directory(for: deviceId).appendingPathComponent("index.json")
     }
 
     /// A contact ID comes from the phone, so only its safe characters make the file name.
-    private static func file(for uid: String, deviceId: String) -> URL {
+    nonisolated private static func file(for uid: String, deviceId: String) -> URL {
         let safe = uid.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : String(format: "_%x", $0.value) }.joined()
         return directory(for: deviceId).appendingPathComponent(safe + ".vcf")
     }
 
-    private static func makePrivateDirectory(_ url: URL) {
+    nonisolated private static func makePrivateDirectory(_ url: URL) {
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 }

@@ -19,7 +19,7 @@ struct DeviceBatteryInfo: Sendable, Equatable {
 }
 
 /// The phone's battery for the Mac, and this Mac's battery for the phone.
-final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     let supportedPacketTypes = [PacketType.battery]
 
     @Published private(set) var deviceBatteries: [String: DeviceBatteryInfo] = [:]
@@ -28,9 +28,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable
     private var lastSent: MacBatteryStatus?
 
     init() {
-        Task { @MainActor in
-            MacBattery.observe { [weak self] in self?.reportMacBattery() }
-        }
+        MacBattery.observe { [weak self] in self?.reportMacBattery() }
     }
 
     func onConnected(connection: DeviceConnection) {
@@ -41,10 +39,8 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable
         if let packet = Self.packet(MacBattery.status()) { connection.send(packet: packet) }
         // The phone reports its battery when it changes, not when it
         // reconnects, so until it does, show what it last said.
-        if let id = connection.peerDeviceInfo?.deviceId, let saved = Self.saved(for: id) {
-            DispatchQueue.main.async {
-                if self.deviceBatteries[id] == nil { self.deviceBatteries[id] = saved }
-            }
+        if let id = connection.peerDeviceInfo?.deviceId, let saved = Self.saved(for: id), deviceBatteries[id] == nil {
+            deviceBatteries[id] = saved
         }
     }
 
@@ -59,6 +55,8 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable
     func onDisconnected(connection: DeviceConnection) {
         if let id = connection.peerDeviceInfo?.deviceId {
             if connections[id] === connection { connections[id] = nil }
+            // Deferred a turn, so a reconnect already queued behind this
+            // disconnect keeps the battery on screen.
             DispatchQueue.main.async {
                 if !PairfoilService.shared.isDeviceConnected(deviceId: id) {
                     self.deviceBatteries.removeValue(forKey: id)
@@ -85,9 +83,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable
         )
 
         UserDefaults.standard.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
-        DispatchQueue.main.async {
-            if self.deviceBatteries[deviceId] != info { self.deviceBatteries[deviceId] = info }
-        }
+        if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
     }
 
     // MARK: - This Mac

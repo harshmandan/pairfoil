@@ -6,11 +6,13 @@
 import Foundation
 import Darwin
 
-protocol TCPListenerDelegate: AnyObject, Sendable {
+/// Called on the listener's queue.
+nonisolated protocol TCPListenerDelegate: AnyObject, Sendable {
     func didAcceptConnection(socketFD: Int32, clientIP: String, clientPort: Int)
 }
 
-final class TCPListenerService: @unchecked Sendable {
+/// Accepts on its own queue, off the main actor.
+nonisolated final class TCPListenerService: @unchecked Sendable {
     static let minPort: UInt16 = 1716
     static let maxPort: UInt16 = 1764
 

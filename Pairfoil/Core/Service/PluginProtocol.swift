@@ -5,6 +5,7 @@
 
 import Foundation
 
+@MainActor
 protocol PairfoilPlugin: AnyObject, Sendable {
     var supportedPacketTypes: [String] { get }
     func onConnected(connection: DeviceConnection)

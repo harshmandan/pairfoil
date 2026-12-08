@@ -8,7 +8,7 @@
 import Foundation
 
 /// A notification currently showing on the phone, mirrored for the in-app list.
-struct PhoneNotification: Identifiable, Hashable, Sendable {
+nonisolated struct PhoneNotification: Identifiable, Hashable, Sendable {
     let id: String
     let deviceId: String
     let appName: String

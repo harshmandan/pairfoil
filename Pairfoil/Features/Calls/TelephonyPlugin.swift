@@ -12,7 +12,7 @@ import UserNotifications
 /// `missedCall`, `talking` or `sms`, plus `phoneNumber`, and `contactName` and
 /// a JPEG `phoneThumbnail` when the phone knows the caller. `isCancel` marks a
 /// previously announced event as no longer relevant.
-final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
+final class TelephonyPlugin: PairfoilPlugin {
     static let callCategory = "PAIRFOIL_CALL_CATEGORY"
     static let muteAction = "PAIRFOIL_MUTE_RINGER_ACTION"
     /// Set in a text's banner, so clicking it opens the conversation.
@@ -34,15 +34,13 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
         if packet.bool(for: "isCancel") {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
             if isCall {
-                Task { @MainActor in
-                    CallMediaPauser.shared.callEnded(deviceId)
-                    CallCard.shared.ended(deviceId: deviceId)
-                }
+                CallMediaPauser.shared.callEnded(deviceId)
+                CallCard.shared.ended(deviceId: deviceId)
             }
             return
         }
         if isCall {
-            Task { @MainActor in CallMediaPauser.shared.callStarted(deviceId) }
+            CallMediaPauser.shared.callStarted(deviceId)
         }
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
@@ -62,12 +60,10 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
                 photo: photo.flatMap(NSImage.init(data:)),
                 deviceName: connection.peerDeviceInfo?.deviceName ?? "your phone"
             )
-            Task { @MainActor in
-                switch event {
-                case "ringing": CallCard.shared.ringing(deviceId: deviceId, caller: caller)
-                case "talking": CallCard.shared.talking(deviceId: deviceId, caller: caller)
-                default: CallCard.shared.missed(deviceId: deviceId)
-                }
+            switch event {
+            case "ringing": CallCard.shared.ringing(deviceId: deviceId, caller: caller)
+            case "talking": CallCard.shared.talking(deviceId: deviceId, caller: caller)
+            default: CallCard.shared.missed(deviceId: deviceId)
             }
             if event != "missedCall" { return }
         }

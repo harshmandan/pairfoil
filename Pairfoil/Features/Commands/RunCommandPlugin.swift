@@ -8,22 +8,24 @@
 import Foundation
 import Combine
 
-final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.runcommandRequest]
 
     @Published private(set) var commands: [RemoteCommand] = []
     @Published private(set) var commandLogs: [String: [String]] = [:]
 
-    private let lock = NSLock()
-    private var activeProcesses: [UInt32: Process] = [:]
+    // A command's output and exit arrive on Foundation's own threads, so the
+    // running processes are kept under a lock.
+    nonisolated private let lock = NSLock()
+    nonisolated(unsafe) private var activeProcesses: [UInt32: Process] = [:]
     private var executionCounter: UInt32 = 0
     private let userDefaultsKey = "pairfoil_remote_commands"
 
     /// Commands › "Show my Shortcuts on the phone". Off by default: a shortcut
     /// can do anything, so exposing them is the user's choice.
     static let shortcutsKey = "pairfoil_share_shortcuts"
-    static let shortcutPrefix = "shortcut:"
+    nonisolated static let shortcutPrefix = "shortcut:"
     /// The user's Shortcuts, as commands, when sharing them is on.
     private var shortcutCommands: [RemoteCommand] = []
     private var connections: [String: DeviceConnection] = [:]
@@ -37,7 +39,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
     func onConnected(connection: DeviceConnection) {
         if let id = connection.peerDeviceInfo?.deviceId {
-            lock.withLock { connections[id] = connection }
+            connections[id] = connection
         }
         sendConfig(to: connection)
         refreshShortcuts()
@@ -45,7 +47,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
     func onDisconnected(connection: DeviceConnection) {
         guard let id = connection.peerDeviceInfo?.deviceId else { return }
-        lock.withLock { if connections[id] === connection { connections[id] = nil } }
+        if connections[id] === connection { connections[id] = nil }
     }
 
     // MARK: - Shortcuts
@@ -54,23 +56,22 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     /// connected phone. Also called when the setting changes.
     func refreshShortcuts() {
         let enabled = defaults.bool(forKey: Self.shortcutsKey)
+        // Listing them runs the shortcuts tool, which can take a while.
         DispatchQueue.global(qos: .utility).async {
             let names = enabled ? Self.shortcutNames() : []
             let commands = names.map {
                 RemoteCommand(id: Self.shortcutPrefix + $0, name: $0, command: "Shortcut: \($0)")
             }
-            let (changed, targets) = self.lock.withLock {
-                let changed = commands != self.shortcutCommands
+            DispatchQueue.main.async {
+                guard commands != self.shortcutCommands else { return }
                 self.shortcutCommands = commands
-                return (changed, Array(self.connections.values))
+                PairfoilLog("[RunCommandPlugin] Sharing \(commands.count) Shortcut(s)")
+                for connection in self.connections.values { self.sendConfig(to: connection) }
             }
-            guard changed else { return }
-            PairfoilLog("[RunCommandPlugin] Sharing \(commands.count) Shortcut(s)")
-            for connection in targets { self.sendConfig(to: connection) }
         }
     }
 
-    private static func shortcutNames() -> [String] {
+    nonisolated private static func shortcutNames() -> [String] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
         process.arguments = ["list"]
@@ -118,9 +119,8 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
     /// Saves the list if `change` returns true, then sends it to `connection`.
     private func edit(connection: DeviceConnection?, _ change: (inout [RemoteCommand]) -> Bool) {
-        lock.withLock {
-            var edited = commands
-            guard change(&edited) else { return }
+        var edited = commands
+        if change(&edited) {
             commands = edited
             saveCommands()
         }
@@ -147,8 +147,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
     func sendConfig(to connection: DeviceConnection) {
         var commandMap: [String: [String: String]] = [:]
-        let shortcuts = lock.withLock { shortcutCommands }
-        for cmd in commands + shortcuts {
+        for cmd in commands + shortcutCommands {
             commandMap[cmd.id] = [
                 "name": cmd.name,
                 "command": cmd.command
@@ -179,16 +178,13 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     // MARK: - Process Execution
 
     func startCommand(key: String, connection: DeviceConnection?) {
-        let shortcuts = lock.withLock { shortcutCommands }
-        guard let command = (commands + shortcuts).first(where: { $0.id == key }) else {
+        guard let command = (commands + shortcutCommands).first(where: { $0.id == key }) else {
             PairfoilLog("[RunCommandPlugin] Unknown command key: \(key)")
             return
         }
 
-        let currentId: UInt32 = lock.withLock {
-            self.executionCounter += 1
-            return self.executionCounter
-        }
+        executionCounter += 1
+        let currentId = executionCounter
 
         PairfoilLog("[RunCommandPlugin] Starting command [\(currentId)]: \(command.name) ('\(command.command)')")
 
@@ -204,9 +200,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
             conn.send(packet: startPacket)
         }
 
-        DispatchQueue.main.async {
-            self.appendLog(commandId: command.id, line: "▶ Running: \(command.command)")
-        }
+        appendLog(commandId: command.id, line: "▶ Running: \(command.command)")
 
         let process = Self.process(for: command)
         let stdoutPipe = Pipe()
@@ -236,7 +230,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     }
 
     /// A shortcut runs by name, never through the shell: its name is text.
-    private static func process(for command: RemoteCommand) -> Process {
+    nonisolated private static func process(for command: RemoteCommand) -> Process {
         let process = Process()
         if command.id.hasPrefix(shortcutPrefix) {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
@@ -249,8 +243,8 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     }
 
     /// Passes a command's output, as it comes, to the log and the phone.
-    private func forwardOutput(of command: RemoteCommand, id: UInt32, isError: Bool,
-                               to connection: DeviceConnection?) -> (FileHandle) -> Void {
+    nonisolated private func forwardOutput(of command: RemoteCommand, id: UInt32, isError: Bool,
+                                           to connection: DeviceConnection?) -> @Sendable (FileHandle) -> Void {
         { [weak self, weak connection] handle in
             let data = handle.availableData
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
@@ -271,7 +265,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     }
 
     /// A command ended, ran or not: logged, and told to the phone.
-    private func finished(_ command: RemoteCommand, id: UInt32, exitCode: Int32, connection: DeviceConnection?) {
+    nonisolated private func finished(_ command: RemoteCommand, id: UInt32, exitCode: Int32, connection: DeviceConnection?) {
         lock.withLock { _ = activeProcesses.removeValue(forKey: id) }
         DispatchQueue.main.async {
             self.appendLog(commandId: command.id, line: "■ Finished with exit code \(exitCode)")

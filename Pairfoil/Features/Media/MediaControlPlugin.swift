@@ -7,7 +7,7 @@ import Foundation
 import Combine
 
 /// What the phone's media player is currently doing.
-struct NowPlaying: Sendable, Equatable {
+nonisolated struct NowPlaying: Sendable, Equatable {
     var player: String = ""
     var title: String = ""
     var artist: String = ""
@@ -34,7 +34,7 @@ struct NowPlaying: Sendable, Equatable {
 /// Commands go out as `kdeconnect.mpris.request`; state comes back as
 /// `kdeconnect.mpris`. Album art, when offered, arrives as a separate payload
 /// flagged by `transferringAlbumArt`.
-final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
+final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.mpris]
 
@@ -124,7 +124,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
                           states: playerStates[deviceId] ?? [:], order: players[deviceId] ?? [])
     }
 
-    static func playerToShow(chosen: String?, shown: String?, states: [String: NowPlaying], order: [String]) -> String? {
+    nonisolated static func playerToShow(chosen: String?, shown: String?, states: [String: NowPlaying], order: [String]) -> String? {
         if let chosen, states[chosen] != nil { return chosen }
         if let shown, states[shown]?.isPlaying == true { return shown }
         if let playing = order.first(where: { states[$0]?.isPlaying == true }) { return playing }

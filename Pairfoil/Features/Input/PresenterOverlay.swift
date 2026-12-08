@@ -8,8 +8,8 @@
 import SwiftUI
 import AppKit
 
-final class PresenterOverlayWindowController: @unchecked Sendable {
-    @MainActor static let shared = PresenterOverlayWindowController()
+final class PresenterOverlayWindowController {
+    static let shared = PresenterOverlayWindowController()
 
     private var window: NSWindow?
     private var dismissTimer: Timer?

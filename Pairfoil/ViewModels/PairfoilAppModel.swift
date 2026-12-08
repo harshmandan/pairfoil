@@ -98,7 +98,7 @@ final class PairfoilAppModel {
         let deviceListChanges: [AnyPublisher<Void, Never>] = [
             service.$connectedDevices.map { _ in () }.eraseToAnyPublisher(),
             service.$discoveredDevices.map { _ in () }.eraseToAnyPublisher(),
-            TrustStore.shared.$pairedDevices.map { _ in () }.eraseToAnyPublisher()
+            TrustStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
         ]
         Publishers.MergeMany(deviceListChanges)
             .receive(on: DispatchQueue.main)

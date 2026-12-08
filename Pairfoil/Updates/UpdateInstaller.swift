@@ -209,6 +209,13 @@ nonisolated struct UpdateInstaller: Sendable {
 nonisolated enum Quarantine {
     private static let attribute = "com.apple.quarantine"
 
+    static func isSet(on url: URL) -> Bool {
+        url.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return false }
+            return getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW) >= 0
+        }
+    }
+
     /// Unzipping a quarantined archive marks every file, not just the bundle.
     static func clear(from root: URL) {
         remove(from: root)

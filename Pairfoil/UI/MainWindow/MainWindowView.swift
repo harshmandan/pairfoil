@@ -129,6 +129,11 @@ struct MainWindowView: View {
         }
         // A pairing request shows in its own panel (PairRequestWindow),
         // window open or not.
+        // No sidebar until there's a phone to list: the first-run page
+        // fills the window, as an app with nothing in its sidebar shows.
+        .onChange(of: appModel.hasPairedPhone, initial: true) {
+            columnVisibility = appModel.hasPairedPhone ? .automatic : .detailOnly
+        }
         .onAppear {
             if let initialSection, let id = appModel.selectedDeviceId {
                 appModel.show(initialSection, of: id)
@@ -344,10 +349,14 @@ private struct DeviceLabel: View {
                 // Pushed to the row's trailing edge, where a sidebar keeps
                 // its counts, so names line up and status reads as a column.
                 Spacer(minLength: 4)
-                DeviceStatusLine(device: device)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                // The battery alone: the full status line ran out of room.
+                // The rest is in the row's help tag and the menu bar.
+                if device.isConnected, let percent = device.batteryPercent {
+                    Image(systemName: DeviceSymbols.battery(percent, charging: device.isCharging))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
             }
         } icon: {
             if device.isConnected {

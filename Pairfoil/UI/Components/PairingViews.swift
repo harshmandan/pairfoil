@@ -105,10 +105,9 @@ struct NearbyPhoneRow: View {
                     }
                 }
                 Spacer(minLength: 4)
-                if device.isAwaitingPairing {
-                    ProgressView().controlSize(.small)
-                        .accessibilityLabel("Waiting for \(device.name)")
-                } else {
+                // While waiting, the line under the name says so: one
+                // spinner, the header's, is enough.
+                if !device.isAwaitingPairing {
                     Button("Pair") { device.pair() }
                         .focused($isButtonFocused)
                         // Hidden, not removed, so VoiceOver still finds it.

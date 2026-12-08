@@ -194,7 +194,7 @@ struct MenuRow<Trailing: View>: View {
                     Spacer(minLength: 8)
                     if let trailingText {
                         Text(trailingText)
-                            .font(PopoverMetrics.titleFont)
+                            .font(detail != nil ? PopoverMetrics.detailFont : PopoverMetrics.titleFont)
                             .monospacedDigit()
                             .foregroundStyle(isHighlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                             .lineLimit(1)

@@ -55,7 +55,9 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 - **Never take focus from the person using the Mac.** Don't run UI tests
   (`PAIRFOIL_UI_TESTS`), don't set `PAIRFOIL_SNAPSHOT_FRONT`, don't open or
   activate the app, and never call `NSApp.activate`/`makeKeyAndOrderFront` in
-  test code. Snapshot suites capture behind other windows by default.
+  test code. Snapshot suites capture behind other windows by default. The
+  one exception is `scripts/ui-catalogue.sh`, the design catalogue, which
+  captures in front (focus and hover must look real); say so before running it.
 - **Don't trigger privacy prompts from Pairfoil's own process** (e.g. reading
   inside the mounted phone drive). Finder reads the drive, not Pairfoil.
 - **Dependencies:** none today. Anything added must be GPL-2.0 compatible.

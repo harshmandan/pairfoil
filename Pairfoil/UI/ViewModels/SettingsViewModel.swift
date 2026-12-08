@@ -137,6 +137,17 @@ final class SettingsViewModel {
         savedAddresses = UDPDiscoveryService.savedAddresses(in: .standard)
     }
 
+    /// Saves and reaches `address`, as Connect by Address does.
+    func addSavedAddress(_ address: String) async -> Bool {
+        guard !isMockMode else {
+            savedAddresses.append(address)
+            return true
+        }
+        let added = await PairfoilService.shared.addManualPeer(address: address)
+        reloadSavedAddresses()
+        return added
+    }
+
     func removeSavedAddress(_ address: String) {
         guard !isMockMode else {
             savedAddresses.removeAll { $0 == address }

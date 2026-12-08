@@ -87,7 +87,9 @@ struct RestoreDefaultsSection: View {
     }
 
     var body: some View {
-        Section {
+        // In a footer, not a section of its own: a plain button at the
+        // foot of the tab, without a card around it.
+        Section {} footer: {
             HStack {
                 Spacer()
                 Button("Restore Defaults…") { isAsking = true }

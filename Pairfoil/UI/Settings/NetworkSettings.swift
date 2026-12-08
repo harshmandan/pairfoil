@@ -22,6 +22,9 @@ struct NetworkSettings: View {
         _name = State(initialValue: viewModel.deviceName)
     }
 
+    @State private var selectedAddress: String?
+    @State private var isAddingAddress = false
+
     var body: some View {
         Form {
             Section {
@@ -81,24 +84,40 @@ struct NetworkSettings: View {
 
     private var savedAddressesSection: some View {
         Section {
-            if viewModel.savedAddresses.isEmpty {
-                Text("No saved addresses.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(viewModel.savedAddresses, id: \.self) { address in
-                LabeledContent {
-                    Button("Remove") { viewModel.removeSavedAddress(address) }
-                        .accessibilityLabel("Remove \(address)")
-                } label: {
+            // A list with + and − under it, as System Settings keeps lists
+            // you add to: one place to add, one to remove what's selected.
+            List(selection: $selectedAddress) {
+                ForEach(viewModel.savedAddresses, id: \.self) { address in
                     Text(verbatim: address)
                         .font(.system(.body, design: .monospaced))
                 }
             }
+            .frame(minHeight: 88)
+            .overlay {
+                if viewModel.savedAddresses.isEmpty {
+                    Text("No Saved Addresses").foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 0) {
+                Button("Add Address…", systemImage: "plus") { isAddingAddress = true }
+                Divider().frame(height: 16)
+                Button("Remove Address", systemImage: "minus") {
+                    if let selectedAddress { viewModel.removeSavedAddress(selectedAddress) }
+                    selectedAddress = nil
+                }
+                .disabled(selectedAddress == nil)
+                Spacer()
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
         } header: {
             Text("Saved Addresses")
         } footer: {
-            Text("Addresses added with Connect by Address in the Pairfoil window. Pairfoil announces itself to each of them whenever it looks for your phones, until you remove it.")
+            Text("Pairfoil calls each of these whenever it looks for your phones.")
                 .foregroundStyle(.secondary)
+        }
+        .sheet(isPresented: $isAddingAddress) {
+            ConnectByIPSheet { await viewModel.addSavedAddress($0) }
         }
     }
 }

@@ -208,37 +208,19 @@ struct OfflineDeviceView: View {
     @State private var deviceToUnpair: DeviceViewModel?
 
     var body: some View {
-        VStack(spacing: 18) {
-            DeviceHero(type: device.deviceType, isActive: device.status != .offline)
-
-            VStack(spacing: 6) {
-                Text(device.name)
-                    .font(.title.bold())
-                    .accessibilityAddTraits(.isHeader)
-                DeviceStatusLine(device: device)
-                    .foregroundStyle(.secondary)
-            }
-
-            Text("Open KDE Connect on \(device.name) and make sure it's on the same Wi-Fi as this Mac, or that both are connected to Tailscale. It reconnects automatically.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-
+        ContentUnavailableView {
+            Label(device.name, systemImage: device.deviceType.systemImageName)
+        } description: {
+            Text("\(device.name) isn't nearby. Open KDE Connect on it, on the same Wi-Fi as this Mac or on Tailscale; it reconnects by itself.")
+        } actions: {
             // Connect by Address is one step inside Can't Find Your Phone,
             // with the checks that say whether it's needed.
             PhoneSearchButton(appModel: appModel, title: "Look Again")
                 .frame(minHeight: 28)
-
             Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                 .buttonStyle(.link)
-
             Button("Unpair…", role: .destructive) { deviceToUnpair = device }
-                .buttonStyle(.link)
-                .foregroundStyle(.red)
-                .padding(.top, 8)
         }
-        .frame(maxWidth: 380)
-        .padding(32)
         .unpairConfirmation(for: $deviceToUnpair, name: \.name) { $0.unpair() }
     }
 }
@@ -349,7 +331,8 @@ struct OnboardingView: View {
                 }
                 .padding(6)
             } label: {
-                Text("What Pairfoil uses on this Mac")
+                Text("What Pairfoil Uses on This Mac")
+                    .font(.headline)
             }
             .frame(width: 460)
         }
@@ -385,7 +368,11 @@ struct PairRequestSheet: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            DeviceHero(type: request.deviceType, isActive: true)
+            // The app's icon, as a macOS alert shows.
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
 
             VStack(spacing: 6) {
                 Text("Pair with \(request.deviceName)?")

@@ -410,8 +410,12 @@ private actor FakeSFTPServer: SFTPChannel {
 
     var openHandles: Int { handles.count }
 
-    init(chunk: Int = 1000, maxRead: Int = .max, slowWrites: Bool = false) {
+    /// Extensions named in the VERSION reply.
+    let extensions: [String]
+
+    init(chunk: Int = 1000, maxRead: Int = .max, slowWrites: Bool = false, extensions: [String] = []) {
         (stream, output) = AsyncThrowingStream.makeStream()
+        self.extensions = extensions
         self.chunk = chunk
         self.maxRead = maxRead
         self.slowWrites = slowWrites
@@ -447,6 +451,10 @@ private actor FakeSFTPServer: SFTPChannel {
             var version = SSHWriter()
             version.byte(2)
             version.uint32(3)
+            for name in extensions {
+                version.string(name)
+                version.string("1")
+            }
             return version.data
         }
         let id = try reader.uint32()
@@ -521,6 +529,12 @@ private actor FakeSFTPServer: SFTPChannel {
             guard files[to] == nil, !directories.contains(to), let contents = files.removeValue(forKey: from) else {
                 return status(id, 4)
             }
+            files[to] = contents
+            return status(id, 0)
+        case 200 where extensions.contains("posix-rename@openssh.com"): // EXTENDED
+            guard try reader.utf8() == "posix-rename@openssh.com" else { return status(id, 8) }
+            let from = try reader.utf8(), to = try reader.utf8()
+            guard let contents = files.removeValue(forKey: from) else { return status(id, 2) }
             files[to] = contents
             return status(id, 0)
         default:
@@ -680,6 +694,44 @@ struct SFTPClientTests {
 
         #expect(await server.files["/up.bin"] == contents)
         #expect(await server.modified["/up.bin"] == 1_650_000_000)
+        #expect(await server.openHandles == 0)
+        await client.close()
+    }
+
+    @Test func readsTheServersExtensions() async throws {
+        let plain = try await connect(FakeSFTPServer())
+        #expect(await plain.extensions.isEmpty)
+        #expect(await !plain.canReplaceOnRename)
+        await plain.close()
+
+        let server = FakeSFTPServer(extensions: ["posix-rename@openssh.com", "statvfs@openssh.com"])
+        let client = try await connect(server)
+        #expect(await client.extensions["posix-rename@openssh.com"] == "1")
+        #expect(await client.canReplaceOnRename)
+        await client.close()
+    }
+
+    /// The pieces of an upload to a temporary name: writes at any offset,
+    /// then a rename that replaces the old file in one step.
+    @Test func writesAtOffsetsAndRenamesOverAFile() async throws {
+        let server = FakeSFTPServer(chunk: 333, extensions: ["posix-rename@openssh.com"])
+        await server.add(file: "/movie.mp4", Data("the old movie".utf8))
+        let client = try await connect(server)
+
+        let contents = pattern(100_000, seed: 3)
+        let handle = try await client.openForWriting("/.movie.part")
+        // Out of order, as pipelined writes may land.
+        let piece = SFTPClient.writeChunkSize
+        for start in stride(from: 0, to: contents.count, by: piece).reversed() {
+            try await client.writeChunk(handle, contents.subdata(in: start..<min(start + piece, contents.count)), at: Int64(start))
+        }
+        await client.closeFile(handle)
+        #expect(await server.files["/movie.mp4"] == Data("the old movie".utf8))
+
+        try await client.setModified("/.movie.part", Date(timeIntervalSince1970: 1_600_000_000))
+        try await client.posixRename("/.movie.part", to: "/movie.mp4")
+        #expect(await server.files["/movie.mp4"] == contents)
+        #expect(await server.files["/.movie.part"] == nil)
         #expect(await server.openHandles == 0)
         await client.close()
     }

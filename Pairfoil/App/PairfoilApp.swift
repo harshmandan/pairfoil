@@ -7,6 +7,7 @@ import SwiftUI
 
 @main
 struct PairfoilApp: App {
+    @NSApplicationDelegateAdaptor(PairfoilAppDelegate.self) private var appDelegate
     @State private var appModel: PairfoilAppModel
     @Environment(\.openWindow) private var openWindow
 

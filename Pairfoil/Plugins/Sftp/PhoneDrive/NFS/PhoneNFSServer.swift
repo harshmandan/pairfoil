@@ -8,8 +8,10 @@
 //
 //  - Reads fetch only what's asked for, in 128 KB chunks with read-ahead, so
 //    videos start playing while the rest is still on the phone.
-//  - Writes collect in a local file and go to the phone in one upload when
-//    the Mac commits the file (on close), or after a few idle seconds.
+//  - Writes land in a local file and go on to the phone as they arrive,
+//    into a hidden temporary file that replaces the real one once writing
+//    stops (see PhoneFileWriter). A failed copy leaves the phone's earlier
+//    version, never a partial file.
 //  - macOS's own metadata files ("._*" and .DS_Store) stay on the Mac.
 //
 
@@ -161,7 +163,10 @@ actor PhoneNFSServer {
         /// the latest. Size alone misses a write that overwrites in place.
         var generation = 0
         var lastWrite = Date()
-        var upload: Task<Void, Error>?
+        /// What's been written here but not yet sent to the phone.
+        var unsent = ByteRanges()
+        /// The upload under way, or one that failed.
+        var upload: Upload?
 
         init(url: URL, descriptor: Int32) {
             self.url = url
@@ -174,6 +179,59 @@ actor PhoneNFSServer {
         }
     }
     private var staged: [String: Staged] = [:]
+
+    /// One staged file on its way to the phone.
+    private final class Upload {
+        /// Where it ends up: a real phone folder and a name. A RENAME while
+        /// it's still going changes these.
+        var folder: String
+        var name: String
+        var writer: (any PhoneFileWriter)?
+        /// The file shrank: the phone's temporary copy has bytes past the new
+        /// end, so it's written again from the start.
+        var restart = false
+        var failure: Error?
+        var attempts = 0
+        var task: Task<Void, Never>?
+
+        init(folder: String, name: String) {
+            self.folder = folder
+            self.name = name
+        }
+
+        var path: String { joinPath(folder, name) }
+    }
+
+    // Each NFS reply must come well inside the mount's timeout (timeo=100,
+    // ten seconds, then retries; see PhoneMount.mountOptions) or macOS
+    // reports the server as not responding, and a soft mount then fails the
+    // call. So no call waits for a whole upload any more: a WRITE waits only
+    // while more than `maxUnsent` is queued for the phone, and a COMMIT only
+    // for what's queued to be sent, each for at most `maxReplyWait`.
+
+    /// How far local writes may run ahead of the upload. It keeps Finder's
+    /// progress bar close to what has reached the phone, and keeps the last
+    /// COMMIT short.
+    private static let maxUnsent: Int64 = 32 * 1024 * 1024
+    private static let maxReplyWait: Duration = .seconds(5)
+    /// Bytes per write to the phone.
+    private static let uploadPiece: Int64 = 1024 * 1024
+    /// A file is complete once nothing has been written to it for this long:
+    /// NFS has no "close", and COMMIT also comes mid-copy.
+    private static let uploadIdle: TimeInterval = 2
+    /// Set while quitting: finish uploads as soon as everything is sent.
+    private var finishingNow = false
+
+    /// What the app hears about uploads.
+    enum UploadEvent: Sendable {
+        /// How many files are on their way to the phone.
+        case count(Int)
+        /// A file couldn't be copied; the phone keeps what it had.
+        case failed(name: String, reason: String)
+    }
+    private var observer: (@Sendable (UploadEvent) -> Void)?
+    private var reportedCount = 0
+
     private let stagingDirectory: URL
     /// Where Finder's .DS_Store and "._" files for this phone are kept, mirroring
     /// the phone's folders, so view settings (such as turning off previews) stick.
@@ -223,12 +281,43 @@ actor PhoneNFSServer {
     func stop() {
         stopped = true
         rpc.stop()
-        // A running upload keeps its Staged (and descriptor) until it ends.
-        for file in staged.values { file.upload?.cancel() }
+        // An upload being cancelled removes its temporary file on the phone;
+        // it keeps its Staged (and descriptor) until it has stopped.
+        for file in staged.values { file.upload?.task?.cancel() }
         staged.removeAll()
         views.removeAll()
         recentViews.removeAll()
         try? FileManager.default.removeItem(at: stagingDirectory)
+    }
+
+    func setObserver(_ observer: @escaping @Sendable (UploadEvent) -> Void) {
+        self.observer = observer
+    }
+
+    /// Names of the files still on their way to the phone.
+    func uploadingNames() -> [String] {
+        staged.values.compactMap { file in
+            guard let upload = file.upload, upload.failure == nil else { return nil }
+            return upload.name
+        }
+    }
+
+    /// Finishes every upload as soon as its bytes are sent, without waiting
+    /// for writes to stop, and returns once none is left (done or failed).
+    func finishUploads() async {
+        finishingNow = true
+        // Cancelled when the user chose not to quit: back to waiting for writes to stop.
+        defer { finishingNow = false }
+        while !uploadingNames().isEmpty, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func uploadsChanged() {
+        let count = uploadingNames().count
+        guard count != reportedCount else { return }
+        reportedCount = count
+        observer?(.count(count))
     }
 
     // MARK: - Dispatch
@@ -455,7 +544,8 @@ actor PhoneNFSServer {
     private func view(of folder: String, files: [RemoteFile]) -> FolderView {
         if let current = views[folder] { return current }
         loadSavedMetadata(in: folder)
-        var entries = files.filter { staged[$0.path] == nil }
+        // An upload's temporary file is an implementation detail.
+        var entries = files.filter { staged[$0.path] == nil && !PhoneUpload.isTemporaryName($0.name) }
         for (path, file) in staged where parent(of: path) == folder {
             entries.append(RemoteFile(path: path, name: (path as NSString).lastPathComponent,
                                       isDirectory: false, size: file.size, modified: file.modified))
@@ -484,6 +574,14 @@ actor PhoneNFSServer {
     private func setStaged(_ path: String, _ file: Staged?) {
         staged[path] = file
         views[parent(of: path)] = nil
+    }
+
+    /// Whether the phone itself has `path`, as opposed to only the Mac, for
+    /// a file being written. Asks the phone when there's no listing to go by:
+    /// one that just finished uploading has none, since its folder changed.
+    private func isOnPhone(_ path: String, in folder: String) async throws -> Bool {
+        if listings[folder] == nil { _ = try await listing(folder, fresh: true) }
+        return listings[folder]?.files.contains { $0.path == path } ?? false
     }
 
     private func invalidateListing(_ folder: String) {
@@ -618,7 +716,7 @@ actor PhoneNFSServer {
             guard !file.isDirectory else { throw NFSFailure(status: .isDirectory) }
             let staging = try await stage(path, keepContents: size > 0)
             ftruncate(staging.descriptor, off_t(size))
-            staging.size = Int64(size)
+            resize(staging, to: Int64(size))
             touch(staging, path: path)
         }
         if let modified = changes.modified, let staging = staged[path] {
@@ -780,14 +878,27 @@ actor PhoneNFSServer {
         let path = try readHandle(&args)
         let offset = Int64(clamping: try args.uint64())
         _ = try args.uint32() // count
-        _ = try args.uint32() // stable_how: we always answer UNSTABLE and upload on COMMIT
+        _ = try args.uint32() // stable_how: we always answer UNSTABLE
         let data = try args.opaque()
 
         let staging = try await stage(path, keepContents: true)
+        if staging.upload?.failure != nil { throw NFSFailure(status: .io) }
         let written = data.withUnsafeBytes { pwrite(staging.descriptor, $0.baseAddress, $0.count, off_t(offset)) }
         guard written == data.count else { throw NFSFailure(status: .io) }
         staging.size = max(staging.size, offset + Int64(data.count))
+        staging.unsent.insert(offset..<offset + Int64(data.count))
         touch(staging, path: path)
+
+        // Hold the reply while the phone is far behind, so Finder's progress
+        // follows the upload rather than the local copy. Never past the
+        // reply budget: the data is safe on the Mac either way.
+        let clock = ContinuousClock()
+        let deadline = clock.now + Self.maxReplyWait
+        while let upload = staging.upload, upload.failure == nil, upload.writer?.writesAsItGoes != false,
+              staging.unsent.byteCount > Self.maxUnsent, clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        if staging.upload?.failure != nil { throw NFSFailure(status: .io) }
 
         reply.uint32(0)
         await wcc(path, to: &reply)
@@ -809,7 +920,9 @@ actor PhoneNFSServer {
         }
         let staging = try await stage(path, keepContents: false)
         ftruncate(staging.descriptor, 0)
-        staging.size = 0
+        // Writing the file anew: an earlier failed copy no longer counts.
+        if staging.upload?.failure != nil { staging.upload = nil }
+        resize(staging, to: 0)
         touch(staging, path: path)
         invalidateListing(folder)
 
@@ -850,12 +963,15 @@ actor PhoneNFSServer {
             let contents = try await listing(target.path, fresh: true)
             guard contents.entries.isEmpty else { throw NFSFailure(status: .notEmpty) }
         }
-        let onlyOnMac = staged[target.path] != nil && !(listings[folder]?.files.contains { $0.path == target.path } ?? false)
+        var onlyOnMac = false
+        if staged[target.path] != nil, !Self.isMacMetadata(name) {
+            onlyOnMac = !(try await isOnPhone(target.path, in: folder))
+        }
         if let removed = staged[target.path] {
             setStaged(target.path, nil)
             // Don't finish sending a file that's being deleted. A running
             // upload holds its own reference, so the descriptor stays valid.
-            removed.upload?.cancel()
+            removed.upload?.task?.cancel()
             if removed.persistent { try? FileManager.default.removeItem(at: removed.url) }
         }
         if !onlyOnMac, !Self.isMacMetadata(name) {
@@ -894,12 +1010,18 @@ actor PhoneNFSServer {
             }
             setStaged(destination, staging)
         } else {
-            // Upload a file still being written before moving it.
-            if staged[source.path]?.dirty == true { try await flush(source.path) }
-            if let existing = try await listing(toFolder).byName[toName], existing.path != source.path {
-                try await transport { try await $0.delete(existing.path, isDirectory: existing.isDirectory) }
+            if try await isOnPhone(source.path, in: fromFolder) {
+                if let existing = try await listing(toFolder).byName[toName], existing.path != source.path {
+                    try await transport { try await $0.delete(existing.path, isDirectory: existing.isDirectory) }
+                }
+                _ = try await transport { try await $0.move(source.path, toFolder: destinationFolder, name: toName) }
             }
-            _ = try await transport { try await $0.move(source.path, toFolder: destinationFolder, name: toName) }
+            // A file still on its way lands under the new name instead: no
+            // need to wait for it, which could take longer than Finder waits.
+            if let upload = staged[source.path]?.upload, upload.failure == nil {
+                upload.folder = destinationFolder
+                upload.name = toName
+            }
             if let staging = staged[source.path] {
                 setStaged(source.path, nil)
                 setStaged(destination, staging)
@@ -1013,7 +1135,19 @@ actor PhoneNFSServer {
 
     private func commit(_ args: inout XDRReader, _ reply: inout XDRWriter) async throws {
         let path = try readHandle(&args)
-        try await flush(path)
+        // The data is already safe in the local copy, which is this server's
+        // stable storage: the upload goes on from it whatever happens to the
+        // reply. Waiting for what's queued just lets an error show in Finder
+        // when it comes quickly.
+        if let staging = staged[path], let upload = staging.upload {
+            let clock = ContinuousClock()
+            let deadline = clock.now + Self.maxReplyWait
+            while upload.failure == nil, staging.upload === upload, upload.writer?.writesAsItGoes != false,
+                  !staging.unsent.isEmpty, clock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            if upload.failure != nil { throw NFSFailure(status: .io) }
+        }
         reply.uint32(0)
         await wcc(path, to: &reply)
         reply.uint64(writeVerifier)
@@ -1053,6 +1187,9 @@ actor PhoneNFSServer {
             // stays alive and open while the download writes into it.
             try await transport { try await $0.download(path, to: descriptor) }
             staging.size = file.size
+            // Another WRITE staged it during the download: keep that one, so
+            // both write into the same copy (and one upload).
+            if let other = staged[path] { return other }
         }
         setStaged(path, staging)
         return staging
@@ -1064,56 +1201,133 @@ actor PhoneNFSServer {
         staging.lastWrite = Date()
         staging.modified = Date()
         chunks.remove(path: path)
-        // Upload once writes stop, in case the client never commits.
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            if staging.dirty, Date().timeIntervalSince(staging.lastWrite) >= 3.5 { try? await flush(path) }
-        }
+        guard !Self.isMacMetadata((path as NSString).lastPathComponent), staging.upload == nil else { return }
+        // Staged paths are real phone paths.
+        let upload = Upload(folder: (path as NSString).deletingLastPathComponent,
+                            name: (path as NSString).lastPathComponent)
+        staging.upload = upload
+        upload.task = Task { await self.pump(staging, upload) }
+        uploadsChanged()
     }
 
-    /// Uploads a staged file to the phone.
-    private func flush(_ path: String) async throws {
-        guard let staging = staged[path], staging.dirty else { return }
-        let name = (path as NSString).lastPathComponent
-        if Self.isMacMetadata(name) {
-            staging.dirty = false
-            return
+    /// Notes a new size from SETATTR or CREATE.
+    private func resize(_ staging: Staged, to size: Int64) {
+        if size < staging.size {
+            // The phone's temporary copy may hold bytes past the new end.
+            staging.upload?.restart = true
+            staging.unsent.remove(size..<Int64.max)
+        } else if size > staging.size {
+            staging.unsent.insert(staging.size..<size)
         }
-        if let running = staging.upload {
-            // That upload may have started before the latest writes; once it
-            // ends, send again if anything is still unsent.
-            try await running.value
-            try await flush(path)
-            return
-        }
-        let folder = parent(of: path)
-        let real = (path as NSString).deletingLastPathComponent // staged paths are real phone paths
-        let descriptor = staging.descriptor, size = staging.size, modified = staging.modified
-        let generation = staging.generation
-        let router = router
-        let upload = Task { [staging] in
-            // Hold the Staged until the upload is done with its descriptor,
-            // even if REMOVE or stop() drops it from `staged` meanwhile.
-            defer { withExtendedLifetime(staging) {} }
-            _ = try await router.run {
-                try await $0.upload(from: descriptor, size: size, folder: real, name: name, modified: modified)
+        staging.size = size
+    }
+
+    /// Sends a staged file to the phone as it's written, then puts it in
+    /// place once writing has stopped. Runs until the file is on the phone,
+    /// the upload fails, or it's cancelled (the file was deleted, or the
+    /// drive went away), in which case the phone's temporary file goes too.
+    private func pump(_ staging: Staged, _ upload: Upload) async {
+        defer { uploadsChanged() }
+        while !Task.isCancelled {
+            do {
+                if upload.restart {
+                    upload.restart = false
+                    let old = upload.writer
+                    upload.writer = nil
+                    await old?.abort()
+                    continue
+                }
+                guard let writer = upload.writer else {
+                    let folder = upload.folder, name = upload.name
+                    let writer = try await router.run { try await $0.beginUpload(folder: folder, name: name) }
+                    upload.writer = writer
+                    // It starts empty: everything written so far goes again.
+                    staging.unsent.removeAll()
+                    staging.unsent.insert(0..<staging.size)
+                    continue
+                }
+                if writer.writesAsItGoes {
+                    if let range = staging.unsent.first(limit: Self.uploadPiece) {
+                        // Taken off first: a write landing there meanwhile
+                        // puts it back, and it's sent again.
+                        staging.unsent.remove(range)
+                        var data = Data(count: Int(range.count))
+                        let read = data.withUnsafeMutableBytes {
+                            pread(staging.descriptor, $0.baseAddress, $0.count, off_t(range.lowerBound))
+                        }
+                        guard read == data.count else { throw NFSFailure(status: .io) }
+                        try await writer.write(data, at: range.lowerBound)
+                        continue
+                    }
+                } else {
+                    staging.unsent.removeAll() // sent whole by finish
+                }
+
+                let idle = Date().timeIntervalSince(staging.lastWrite)
+                guard finishingNow || idle >= Self.uploadIdle else {
+                    try await Task.sleep(for: .milliseconds(min(250, max(20, Int((Self.uploadIdle - idle) * 1000)))))
+                    continue
+                }
+
+                let generation = staging.generation
+                let folder = upload.folder, name = upload.name
+                // The writer stays set while it finishes, so a failure
+                // below aborts it and removes its temporary file.
+                _ = try await writer.finish(from: staging.descriptor, size: staging.size, folder: folder,
+                                            name: name, modified: staging.modified)
+                upload.writer = nil // used up: what follows starts a new one
+                let landed = joinPath(folder, name)
+                if Task.isCancelled {
+                    // Deleted while it was being put in place.
+                    _ = try? await router.run { try await $0.delete(landed, isDirectory: false) }
+                    return
+                }
+                if upload.folder != folder || upload.name != name {
+                    // Renamed meanwhile: move it on the phone too.
+                    let target = upload
+                    _ = try await router.run { try await $0.move(landed, toFolder: target.folder, name: target.name) }
+                }
+                if staging.generation != generation || upload.restart {
+                    continue // written again meanwhile: send the new version
+                }
+                complete(staging, upload)
+                return
+            } catch {
+                if Task.isCancelled { break }
+                let old = upload.writer
+                upload.writer = nil
+                await old?.abort()
+                upload.attempts += 1
+                // Once more from the start, as a dropped session reconnects.
+                if upload.attempts < 2 {
+                    PairfoilLog("[NFS] Upload of \(upload.name) failed, trying again: \(error.localizedDescription)")
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                PairfoilLog("[NFS] Upload of \(upload.name) failed: \(error.localizedDescription)")
+                upload.failure = error
+                upload.task = nil
+                observer?(.failed(name: upload.name, reason: error.localizedDescription))
+                return
             }
         }
-        staging.upload = upload
-        do {
-            try await upload.value
-            staging.upload = nil
-            if staging.generation == generation { staging.dirty = false }
-            invalidateListing(folder)
-            // Keep the local copy briefly for reads; drop it once idle.
-            Task {
-                try? await Task.sleep(for: .seconds(30))
-                if let current = staged[path], current === staging, !current.dirty { setStaged(path, nil) }
-            }
-        } catch {
-            staging.upload = nil
-            PairfoilLog("[NFS] Upload of \(name) failed: \(error.localizedDescription)")
-            throw NFSFailure(status: .io)
+        // Cancelled: nothing of it stays on the phone.
+        let writer = upload.writer
+        upload.writer = nil
+        await writer?.abort()
+    }
+
+    private func complete(_ staging: Staged, _ upload: Upload) {
+        let path = upload.path
+        staging.dirty = false
+        staging.upload = nil
+        chunks.remove(path: path)
+        attributes.removeValue(forKey: path)
+        invalidateListing(parent(of: path))
+        // Keep the local copy briefly for reads; drop it once idle.
+        Task {
+            try? await Task.sleep(for: .seconds(30))
+            if let current = staged[path], current === staging, !current.dirty { setStaged(path, nil) }
         }
     }
 }
@@ -1182,4 +1396,45 @@ private nonisolated struct ChunkCache {
 
 nonisolated private final class WeakServer: @unchecked Sendable {
     weak var server: PhoneNFSServer?
+}
+
+/// Byte ranges of a file, kept sorted and merged.
+nonisolated struct ByteRanges: Equatable {
+    private(set) var ranges: [Range<Int64>] = []
+
+    var isEmpty: Bool { ranges.isEmpty }
+    var byteCount: Int64 { ranges.reduce(0) { $0 + Int64($1.count) } }
+
+    mutating func insert(_ range: Range<Int64>) {
+        guard !range.isEmpty else { return }
+        var merged = range
+        var kept: [Range<Int64>] = []
+        for existing in ranges {
+            if existing.upperBound < merged.lowerBound || existing.lowerBound > merged.upperBound {
+                kept.append(existing)
+            } else {
+                merged = min(existing.lowerBound, merged.lowerBound)..<max(existing.upperBound, merged.upperBound)
+            }
+        }
+        kept.append(merged)
+        ranges = kept.sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    mutating func remove(_ range: Range<Int64>) {
+        guard !range.isEmpty else { return }
+        ranges = ranges.flatMap { existing -> [Range<Int64>] in
+            guard existing.overlaps(range) else { return [existing] }
+            // What's left on either side; clamped, since a range can't run backwards.
+            let before = existing.lowerBound..<max(existing.lowerBound, range.lowerBound)
+            let after = min(existing.upperBound, range.upperBound)..<existing.upperBound
+            return [before, after].filter { !$0.isEmpty }
+        }
+    }
+
+    mutating func removeAll() { ranges.removeAll() }
+
+    /// The start of the first range, at most `limit` bytes of it.
+    func first(limit: Int64) -> Range<Int64>? {
+        ranges.first.map { $0.lowerBound..<min($0.upperBound, $0.lowerBound + limit) }
+    }
 }

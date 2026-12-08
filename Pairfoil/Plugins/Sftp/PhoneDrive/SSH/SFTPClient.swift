@@ -41,6 +41,7 @@ private nonisolated enum Packet {
     static let removeDirectory: UInt8 = 15
     static let stat: UInt8 = 17
     static let rename: UInt8 = 18
+    static let extended: UInt8 = 200
     static let status: UInt8 = 101
     static let handle: UInt8 = 102
     static let data: UInt8 = 103
@@ -106,6 +107,8 @@ actor SFTPClient {
     private var pending: [UInt32: Reply] = [:]
     private var closedError: Error?
     private var readerTask: Task<Void, Never>?
+    /// Extensions the server named in its VERSION reply, with their versions.
+    private(set) var extensions: [String: String] = [:]
 
     private init(connection: any SFTPChannel) {
         self.connection = connection
@@ -156,7 +159,8 @@ actor SFTPClient {
             buffer.append(chunk)
             version = Self.takeFrame(from: &buffer)
         }
-        guard version?.first == Packet.version else { throw SFTPError.badMessage }
+        guard let version, version.first == Packet.version else { throw SFTPError.badMessage }
+        extensions = Self.extensions(inVersion: version)
 
         let leftover = buffer
         readerTask = Task { [iterator] in
@@ -203,6 +207,15 @@ actor SFTPClient {
         guard let length = buffer.peekUInt32(), buffer.count - 4 >= Int(length) else { return nil }
         _ = buffer.take(4)
         return buffer.take(Int(length))
+    }
+
+    /// The name/data pairs after the version number in a VERSION packet.
+    static func extensions(inVersion packet: Data) -> [String: String] {
+        var reader = SSHReader(packet)
+        guard (try? reader.byte()) != nil, (try? reader.uint32()) != nil else { return [:] }
+        var found: [String: String] = [:]
+        while let name = try? reader.utf8(), let data = try? reader.utf8() { found[name] = data }
+        return found
     }
 
     private func deliver(_ frame: Data) {
@@ -439,6 +452,49 @@ actor SFTPClient {
                 SFTPAttributes.write(modified: modified, to: &$0)
             }
         }
+    }
+
+    /// Opens a file for writing at any offset, creating it or emptying it
+    /// first; close it with `closeFile`.
+    func openForWriting(_ path: String) async throws -> Data {
+        try handle(from: try await request(Packet.open) {
+            $0.string(path)
+            $0.uint32(OpenFlag.write | OpenFlag.create | OpenFlag.truncate)
+            $0.uint32(0)
+        })
+    }
+
+    /// One WRITE request of at most `chunkSize` bytes; callers keep several in flight.
+    func writeChunk(_ handle: Data, _ data: Data, at offset: Int64) async throws {
+        let reply = try await request(Packet.write) {
+            $0.string(handle)
+            $0.uint64(UInt64(offset))
+            $0.string(data)
+        }
+        try Self.checkStatus(reply)
+    }
+
+    nonisolated static var writeChunkSize: Int { chunkSize }
+
+    /// Sets a file's modification date.
+    func setModified(_ path: String, _ modified: Date) async throws {
+        try Self.checkStatus(try await request(Packet.setStat) {
+            $0.string(path)
+            SFTPAttributes.write(modified: modified, to: &$0)
+        })
+    }
+
+    /// Whether the server replaces an existing target on rename
+    /// (`posix-rename@openssh.com`). Plain SFTP v3 RENAME refuses to.
+    var canReplaceOnRename: Bool { extensions["posix-rename@openssh.com"] != nil }
+
+    /// Renames `from` to `to`, replacing `to` if it exists, in one step.
+    func posixRename(_ from: String, to: String) async throws {
+        try Self.checkStatus(try await request(Packet.extended) {
+            $0.string(Data("posix-rename@openssh.com".utf8))
+            $0.string(from)
+            $0.string(to)
+        })
     }
 
     /// Opens a file for random-access reads; close it with `closeFile`.

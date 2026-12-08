@@ -388,15 +388,30 @@ actor ADBTransport: PhoneFileTransport {
         discard(path)
     }
 
-    func upload(from fileDescriptor: Int32, size: Int64, folder: String, name: String, modified: Date?) async throws -> RemoteFile {
+    func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
+        ADBFileWriter(transport: self, temporary: joinPath(Self.resolve(folder), PhoneUpload.temporaryName(for: name)))
+    }
+
+    /// Sends a whole file to `temporary`, checks it, and moves it over the target.
+    fileprivate func upload(from fileDescriptor: Int32, size: Int64, temporary: String,
+                            to folder: String, name: String) async throws -> RemoteFile {
         let path = joinPath(Self.resolve(folder), name)
         invalidate(path)
         lseek(fileDescriptor, 0, SEEK_SET)
         let source = FileHandle(fileDescriptor: fileDescriptor, closeOnDealloc: false)
-        _ = try await shell("cat > \(Self.quote(path))", stdin: source)
-        let file = try await info(path)
-        guard file.size == size else { throw ADBError.failed("The upload to the phone stopped early.") }
-        return file
+        _ = try await shell("cat > \(Self.quote(temporary))", stdin: source)
+        let written = try await info(temporary)
+        guard written.size == size else {
+            _ = try? await shell("rm -f \(Self.quote(temporary))")
+            throw ADBError.failed("The upload to the phone stopped early.")
+        }
+        // mv replaces the target in one step.
+        _ = try await shell("mv -f \(Self.quote(temporary)) \(Self.quote(path))")
+        return try await info(path)
+    }
+
+    fileprivate func removeTemporary(_ temporary: String) async {
+        _ = try? await shell("rm -f \(Self.quote(temporary))")
     }
 
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {
@@ -427,6 +442,31 @@ actor ADBTransport: PhoneFileTransport {
             if let stream = try? await entry.opening.value { stream.stop() }
         }
         try? FileManager.default.removeItem(at: cacheDirectory)
+    }
+}
+
+/// An upload over ADB. adb can't write into a file at an offset, so the
+/// whole file goes in one `cat` when it's finished.
+actor ADBFileWriter: PhoneFileWriter {
+    private let transport: ADBTransport
+    private let temporary: String
+
+    nonisolated var writesAsItGoes: Bool { false }
+
+    init(transport: ADBTransport, temporary: String) {
+        self.transport = transport
+        self.temporary = temporary
+    }
+
+    func write(_ data: Data, at offset: Int64) async throws {}
+
+    func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
+                modified: Date?) async throws -> RemoteFile {
+        try await transport.upload(from: fileDescriptor, size: size, temporary: temporary, to: folder, name: name)
+    }
+
+    func abort() async {
+        await transport.removeTemporary(temporary)
     }
 }
 

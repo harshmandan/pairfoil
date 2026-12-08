@@ -136,8 +136,24 @@ struct ClipboardRuleTests {
     @Test func ignoresAPhoneClipOlderThanTheMacs() {
         #expect(ClipboardPlugin.isStale(connectTimestamp: 1_000, localChange: 2_000))
         #expect(!ClipboardPlugin.isStale(connectTimestamp: 3_000, localChange: 2_000))
-        // A phone that doesn't send a time isn't judged by it.
-        #expect(!ClipboardPlugin.isStale(connectTimestamp: 0, localChange: 2_000))
+        // A clip with no time can't be shown to be newer: KDE and Android
+        // ignore it too.
+        #expect(ClipboardPlugin.isStale(connectTimestamp: 0, localChange: 2_000))
+        #expect(ClipboardPlugin.isStale(connectTimestamp: 0, localChange: 0))
+    }
+
+    @Test func sendsTheClipboardAndItsTimeOnConnect() throws {
+        let packet = try #require(ClipboardPlugin.connectPacket(content: "hello", types: [.string], timestamp: 1_234))
+        #expect(packet.type == "kdeconnect.clipboard.connect")
+        #expect(packet.string(for: "content") == "hello")
+        #expect(packet.int64(for: "timestamp") == 1_234)
+    }
+
+    @Test func sendsNothingPrivateOrEmptyOnConnect() {
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        #expect(ClipboardPlugin.connectPacket(content: "hunter2", types: [.string, concealed], timestamp: 1) == nil)
+        #expect(ClipboardPlugin.connectPacket(content: "", types: [.string], timestamp: 1) == nil)
+        #expect(ClipboardPlugin.connectPacket(content: nil, types: [], timestamp: 1) == nil)
     }
 
     @Test func keepsPasswordManagerCopiesOnTheMac() {

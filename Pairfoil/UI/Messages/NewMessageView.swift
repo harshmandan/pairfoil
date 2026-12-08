@@ -74,7 +74,10 @@ struct NewConversationView: View {
                 guard let recipient else { return }
                 device.sendSMS(to: [recipient.number], message: text, threadId: existingThread?.threadId, subId: sim)
                 if existingThread == nil {
-                    sent.append(SMSMessage(body: text, addresses: [recipient.number], date: .now, type: 2, threadId: 0, read: true))
+                    // Its own ID: the phone hasn't numbered it, and the same
+                    // words twice are two messages.
+                    sent.append(SMSMessage(body: text, addresses: [recipient.number], date: .now, type: 2, threadId: 0, read: true,
+                                           assignedId: "local-\(UUID().uuidString)"))
                 }
                 onSent(recipient.number)
             }

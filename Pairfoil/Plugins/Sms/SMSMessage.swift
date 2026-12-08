@@ -17,7 +17,17 @@ nonisolated struct SMSAttachment: Identifiable, Sendable, Equatable {
 }
 
 nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
-    var id = UUID()
+    /// Names a row for as long as it's shown. Derived from what the phone
+    /// sends, so the same text re-sent on every resync, thread open and
+    /// "Load Earlier" keeps its row: a fresh ID each time rebuilt the open
+    /// conversation, lost text selection and made the scroll jump.
+    var id: String {
+        if let assignedId { return assignedId }
+        if let phoneId { return "\(threadId):\(phoneId):\(milliseconds)" }
+        // A phone that sends no `_id`: what the merge already treats as the
+        // same message. A hash is fine here; the ID only lives in memory.
+        return "\(threadId):\(milliseconds):\(type):\(body.hashValue)"
+    }
     let body: String
     let addresses: [String]
     let date: Date
@@ -32,6 +42,9 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     /// sending, before the phone reported it. SMS and MMS number theirs
     /// separately, so it's paired with the date to name one message.
     var phoneId: Int64? = nil
+    /// An ID that isn't derived: for a message Pairfoil added while sending,
+    /// and then for the phone's copy that replaces it, so its row stays put.
+    var assignedId: String? = nil
 
     /// What names this message on the phone, as KDE Connect desktop keys it.
     struct PhoneKey: Hashable, Sendable {

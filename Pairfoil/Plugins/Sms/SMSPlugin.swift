@@ -119,7 +119,10 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error)")
             return
         }
-        conversations[deviceId] = Self.attaching(fileURL, to: identifier, in: conversations[deviceId] ?? [:])
+        let threads = conversations[deviceId] ?? [:]
+        let attached = Self.attaching(fileURL, to: identifier, in: threads)
+        // Only when a message changed: every write redraws the threads.
+        if attached != threads { conversations[deviceId] = attached }
         if attachmentsToOpen[deviceId]?.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
     }
 
@@ -253,13 +256,13 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         // Optimistically add to local messages
         if let targetThreadId = threadId {
             let optimisticMessage = SMSMessage(
-                id: UUID(),
                 body: text,
                 addresses: addresses,
                 date: Date(),
                 type: 2, // outgoing
                 threadId: targetThreadId,
-                read: true
+                read: true,
+                assignedId: "local-\(UUID().uuidString)"
             )
             if var conv = conversations[deviceId]?[targetThreadId] {
                 conv.messages.append(optimisticMessage)
@@ -327,19 +330,33 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             // A batch parsed before the device was unpaired can land after
             // it was forgotten; it mustn't bring its texts back.
             guard self.trustStore.isTrusted(deviceId: deviceId) else { return }
-            // Each thread merged once per batch and published once.
-            var threads = self.conversations[deviceId] ?? [:]
-            for (threadId, incoming) in byThread {
-                var conversation = threads[threadId] ?? SMSConversation(threadId: threadId, addresses: incoming[0].addresses)
-                if conversation.addresses.isEmpty, let addresses = incoming.first(where: { !$0.addresses.isEmpty })?.addresses {
-                    conversation.addresses = addresses
-                }
-                conversation.messages = Self.merging(incoming, into: conversation.messages)
-                threads[threadId] = conversation
-            }
-            self.conversations[deviceId] = threads
-            PairfoilLog("[SMSPlugin] Processed \(parsedMessages.count) messages across \(threads.count) threads")
+            let threads = self.conversations[deviceId] ?? [:]
+            let merged = Self.merging(byThread, into: threads)
+            // A resync mostly re-sends what's already here. Publishing that
+            // anyway bumped the revision, so every thread was re-sorted and
+            // redrawn for nothing.
+            guard merged != threads else { return }
+            self.conversations[deviceId] = merged
+            PairfoilLog("[SMSPlugin] Processed \(parsedMessages.count) messages across \(merged.count) threads")
         }
+    }
+
+    /// Each thread merged once per batch. A thread is written only when its
+    /// messages or addresses changed, so a resync that brings nothing new
+    /// returns threads equal to the ones given.
+    nonisolated static func merging(_ byThread: [Int64: [SMSMessage]],
+                                    into threads: [Int64: SMSConversation]) -> [Int64: SMSConversation] {
+        var threads = threads
+        for (threadId, incoming) in byThread {
+            let existing = threads[threadId]
+            var conversation = existing ?? SMSConversation(threadId: threadId, addresses: incoming[0].addresses)
+            if conversation.addresses.isEmpty, let addresses = incoming.first(where: { !$0.addresses.isEmpty })?.addresses {
+                conversation.addresses = addresses
+            }
+            conversation.messages = merging(incoming, into: conversation.messages)
+            if conversation != existing { threads[threadId] = conversation }
+        }
+        return threads
     }
 
     /// Adds messages the phone reported, or replaces the copies already there.
@@ -352,6 +369,13 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// so a large page costs about as much as its length, not its square.
     nonisolated static func merging(_ incoming: [SMSMessage], into messages: [SMSMessage]) -> [SMSMessage] {
         var messages = messages
+        /// The phone's copy in place of the one held, keeping the held one's
+        /// ID so its row isn't rebuilt. Left alone when nothing changed.
+        func replace(at index: Int, with message: SMSMessage) {
+            var message = message
+            message.assignedId = messages[index].assignedId
+            if messages[index] != message { messages[index] = message }
+        }
         var indexByKey: [SMSMessage.PhoneKey: Int] = [:]
         for (index, message) in messages.enumerated() {
             if let key = message.phoneKey { indexByKey[key] = index }
@@ -359,13 +383,13 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         for message in incoming {
             if let key = message.phoneKey {
                 if let index = indexByKey[key] {
-                    messages[index] = message
+                    replace(at: index, with: message)
                 } else if message.isOutgoing, let index = messages.firstIndex(where: {
                     $0.phoneId == nil && $0.isOutgoing && $0.body == message.body
                         && abs($0.date.timeIntervalSince(message.date)) < 120
                 }) {
                     // The copy added while sending, now reported by the phone.
-                    messages[index] = message
+                    replace(at: index, with: message)
                     indexByKey[key] = index
                 } else {
                     indexByKey[key] = messages.count
@@ -379,7 +403,11 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
                 if !isCopy { messages.append(message) }
             }
         }
-        messages.sort { $0.date < $1.date }
+        // Only when out of order: sorting could swap two messages with the
+        // same date, which would read as a change and republish.
+        if zip(messages, messages.dropFirst()).contains(where: { $0.date > $1.date }) {
+            messages.sort { $0.date < $1.date }
+        }
         return messages
     }
 }

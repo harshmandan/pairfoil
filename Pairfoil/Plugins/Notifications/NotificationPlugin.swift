@@ -272,8 +272,25 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// Puts a verification code on the clipboard.
     static func copyToPasteboard(_ code: String) {
         DispatchQueue.main.async {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(code, forType: .string)
+            writeCode(code, to: .general)
+        }
+    }
+
+    /// The nspasteboard.org markers for a one-time code. Concealed keeps it
+    /// out of our own clipboard sync and of other devices; transient keeps
+    /// clipboard-history apps from storing it.
+    nonisolated static let oneTimeCodeMarkers: [NSPasteboard.PasteboardType] = [
+        .init("org.nspasteboard.ConcealedType"),
+        .init("org.nspasteboard.TransientType"),
+    ]
+
+    nonisolated static func writeCode(_ code: String, to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        pasteboard.declareTypes([.string] + oneTimeCodeMarkers, owner: nil)
+        pasteboard.setString(code, forType: .string)
+        // The markers only need to be present; their content is ignored.
+        for marker in oneTimeCodeMarkers {
+            pasteboard.setData(Data(), forType: marker)
         }
     }
 

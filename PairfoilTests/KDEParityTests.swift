@@ -147,6 +147,18 @@ struct ClipboardRuleTests {
         #expect(ClipboardPlugin.isPrivate([.string, NSPasteboard.PasteboardType("com.agilebits.onepassword")]))
     }
 
+    @Test func keepsCopiedOneTimeCodesOnTheMac() {
+        let pasteboard = NSPasteboard(name: .init("PairfoilTests.oneTimeCode.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        NotificationPlugin.writeCode("482913", to: pasteboard)
+        #expect(pasteboard.string(forType: .string) == "482913")
+        #expect(ClipboardPlugin.isPrivate(pasteboard.types ?? []))
+        #expect(Set(pasteboard.types ?? []).isSuperset(of: [
+            NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"),
+            NSPasteboard.PasteboardType("org.nspasteboard.TransientType"),
+        ]))
+    }
+
     @Test func sharesOrdinaryCopies() {
         #expect(!ClipboardPlugin.isPrivate([.string]))
         #expect(!ClipboardPlugin.isPrivate([.string, .html, NSPasteboard.PasteboardType("org.nspasteboard.source")]))

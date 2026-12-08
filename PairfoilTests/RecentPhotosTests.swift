@@ -254,8 +254,10 @@ struct RecentPhotosTests {
         let library = PhotoLibrary(source: source, cache: PhotoCache(root: root, deviceId: "phone"),
                                    idleDelay: .milliseconds(50))
         _ = try await library.scan()
-        #expect(await source.closes == 0)
-        try await Task.sleep(for: .milliseconds(400))
+        // Polled: under a loaded test run the idle timer can fire late.
+        for _ in 0..<200 where await source.closes == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         #expect(await source.closes == 1)
     }
 

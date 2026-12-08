@@ -4,8 +4,9 @@
 //
 //  Two DeviceConnections talking to each other over loopback, through the
 //  plaintext identity line and the inverted TLS handshake, so the TLS read and
-//  write callbacks every packet goes through are exercised end to end. Also
-//  what an unpaired peer is no longer allowed to do: dawdle over its
+//  write callbacks every packet goes through are exercised end to end, and
+//  the connection must settle on TLS 1.2 (SecureTransport goes no higher).
+//  Also what an unpaired peer is no longer allowed to do: dawdle over its
 //  identity, send too much, or change who it says it is.
 //
 
@@ -20,10 +21,13 @@ private final class Recorder: DeviceConnectionDelegate, @unchecked Sendable {
     private var connected = false
     private var disconnected = false
     private var states: [PairState] = []
+    private var packetTypes: [String] = []
 
     func deviceConnectionDidConnect(_ connection: DeviceConnection) { lock.withLock { connected = true } }
     func deviceConnectionDidDisconnect(_ connection: DeviceConnection) { lock.withLock { disconnected = true } }
-    func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket) {}
+    func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket) {
+        lock.withLock { packetTypes.append(packet.type) }
+    }
     func deviceConnection(_ connection: DeviceConnection, didUpdatePairState state: PairState) {
         lock.withLock { states.append(state) }
     }
@@ -31,6 +35,19 @@ private final class Recorder: DeviceConnectionDelegate, @unchecked Sendable {
     var isConnected: Bool { lock.withLock { connected } }
     var isDisconnected: Bool { lock.withLock { disconnected } }
     func saw(_ state: PairState) -> Bool { lock.withLock { states.contains(state) } }
+    func received(_ type: String) -> Bool { lock.withLock { packetTypes.contains(type) } }
+}
+
+/// A trust store of its own, so pairing in a test doesn't touch the app's.
+private final class ScratchTrust: @unchecked Sendable {
+    let suite = "PacketConnectionTests.\(UUID().uuidString)"
+    let store: TrustStore
+
+    init() {
+        store = TrustStore(defaults: UserDefaults(suiteName: suite)!)
+    }
+
+    func cleanUp() { UserDefaults.standard.removePersistentDomain(forName: suite) }
 }
 
 /// A connected pair of local sockets that never raise SIGPIPE.
@@ -133,7 +150,8 @@ struct PacketConnectionTests {
 
     /// Connects an outgoing connection to an incoming one on loopback.
     /// `incomingTrust` is who the incoming side counts as paired.
-    private func connectedPair(unpairedPacketLimit: Int? = nil, incomingTrust: TrustStore? = nil) async throws
+    private func connectedPair(unpairedPacketLimit: Int? = nil,
+                               outgoingTrust: TrustStore? = nil, incomingTrust: TrustStore? = nil) async throws
         -> (outgoing: DeviceConnection, incoming: DeviceConnection, outRecorder: Recorder, inRecorder: Recorder) {
         let server = try listener()
         defer { close(server.fd) }
@@ -143,6 +161,7 @@ struct PacketConnectionTests {
                                         targetDeviceId: DeviceIdentity.shared.deviceId, isOutgoing: true)
         outgoing.delegate = outRecorder
         if let unpairedPacketLimit { outgoing.unpairedPacketLimit = unpairedPacketLimit }
+        if let outgoingTrust { outgoing.trustStore = outgoingTrust }
         outgoing.connect()
 
         let accepted = try #require(await Task.detached { SocketAddress.accept(server.fd) }.value)
@@ -186,10 +205,14 @@ struct PacketConnectionTests {
         #expect(pair.outgoing.peerDeviceInfo?.deviceId == DeviceIdentity.shared.deviceId)
         #expect(pair.incoming.peerDeviceInfo?.deviceId == DeviceIdentity.shared.deviceId)
         #expect(SocketTLS.fingerprintsMatch(pair.outgoing.peerCertificateFingerprint, DeviceIdentity.shared.certificateFingerprint))
+        #expect(SocketTLS.fingerprintsMatch(pair.incoming.peerCertificateFingerprint, DeviceIdentity.shared.certificateFingerprint))
+        #expect(pair.outgoing.tlsVersion == "TLS 1.2")
+        #expect(pair.incoming.tlsVersion == "TLS 1.2")
     }
 
     /// A packet of a few MB spans many TLS records and socket buffers, so the
-    /// callbacks run out of room and resume partway through a record. Only a
+    /// read and write callbacks run out of room and resume partway through a
+    /// record. Only a
     /// paired device may send that much, so the limit is raised here rather
     /// than pairing for real.
     @Test func carriesALargePacketBothWays() async throws {
@@ -205,6 +228,51 @@ struct PacketConnectionTests {
         #expect(try await waitUntil { pair.inRecorder.saw(.requestedByPeer) })
         pair.incoming.send(packet: request())
         #expect(try await waitUntil { pair.outRecorder.saw(.requestedByPeer) })
+        #expect(!pair.outRecorder.isDisconnected && !pair.inRecorder.isDisconnected)
+    }
+
+    /// Two devices that have never met pair: the request, the accept, and
+    /// each pinning the certificate the other presented. Then plugin
+    /// traffic flows, which it doesn't before.
+    @Test func pairsTwoUnpairedDevices() async throws {
+        let outTrust = ScratchTrust(), inTrust = ScratchTrust()
+        defer { outTrust.cleanUp(); inTrust.cleanUp() }
+        let pair = try await connectedPair(outgoingTrust: outTrust.store, incomingTrust: inTrust.store)
+        defer { pair.outgoing.disconnect(); pair.incoming.disconnect() }
+        #expect(pair.outgoing.pairState == .notPaired && pair.incoming.pairState == .notPaired)
+
+        pair.outgoing.send(packet: NetworkPacket(type: PacketType.ping, body: [:]))
+        pair.outgoing.requestPairing()
+        #expect(try await waitUntil { pair.inRecorder.saw(.requestedByPeer) })
+        pair.incoming.acceptPairing()
+        #expect(try await waitUntil { pair.outRecorder.saw(.paired) && pair.inRecorder.saw(.paired) })
+
+        let pinned = DeviceIdentity.shared.certificateFingerprint
+        let id = DeviceIdentity.shared.deviceId
+        #expect(SocketTLS.fingerprintsMatch(outTrust.store.pairedDevice(for: id)?.certificateFingerprint, pinned))
+        #expect(SocketTLS.fingerprintsMatch(inTrust.store.pairedDevice(for: id)?.certificateFingerprint, pinned))
+
+        pair.outgoing.send(packet: NetworkPacket(type: PacketType.ping, body: [:]))
+        #expect(try await waitUntil { pair.inRecorder.received(PacketType.ping) })
+    }
+
+    /// A device whose ID is paired but whose certificate isn't the pinned
+    /// one (someone else claiming to be the phone) isn't treated as paired,
+    /// and its plugin packets go nowhere.
+    @Test func refusesAPairedIdWithAnotherCertificate() async throws {
+        let inTrust = ScratchTrust()
+        defer { inTrust.cleanUp() }
+        inTrust.store.add(device: PairedDevice(deviceId: DeviceIdentity.shared.deviceId, deviceName: "Phone",
+                                               deviceType: .phone, certificateFingerprint: String(repeating: "ab:", count: 31) + "ab"))
+        let pair = try await connectedPair(incomingTrust: inTrust.store)
+        defer { pair.outgoing.disconnect(); pair.incoming.disconnect() }
+
+        #expect(try await waitUntil { pair.incoming.hasCertificateMismatch })
+        #expect(pair.incoming.pairState == .notPaired)
+        #expect(!pair.inRecorder.saw(.paired))
+        pair.outgoing.send(packet: NetworkPacket(type: PacketType.ping, body: [:]))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!pair.inRecorder.received(PacketType.ping))
     }
 
     /// An unpaired peer sending more than a pairing could need is dropped.
@@ -265,12 +333,18 @@ struct PacketConnectionTests {
         #expect(fixture.hasAllData(for: other, files: otherFiles))
     }
 
-    /// The far end closing is seen as the connection ending.
+    /// The far end closing is seen as the connection ending, whichever end
+    /// it is.
     @Test func noticesThePeerClosing() async throws {
         let pair = try await connectedPair()
         pair.outgoing.disconnect()
         #expect(try await waitUntil { pair.inRecorder.isDisconnected })
         #expect(pair.incoming.isDisconnected)
+
+        let second = try await connectedPair()
+        second.incoming.disconnect()
+        #expect(try await waitUntil { second.outRecorder.isDisconnected })
+        #expect(second.outgoing.isDisconnected)
     }
 
     // MARK: - Before TLS

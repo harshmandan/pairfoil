@@ -211,6 +211,23 @@ nonisolated struct UpdateInstaller: Sendable {
 nonisolated enum Quarantine {
     private static let attribute = "com.apple.quarantine"
 
+    /// Marks a file received from a phone as downloaded, as a browser does,
+    /// so Gatekeeper checks it before it's opened.
+    static func mark(_ url: URL, from deviceName: String) {
+        var url = url
+        var values = URLResourceValues()
+        values.quarantineProperties = [
+            kLSQuarantineAgentNameKey as String: "Pairfoil",
+            kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String,
+            kLSQuarantineOriginURLKey as String: "kdeconnect://\(deviceName)",
+        ]
+        do {
+            try url.setResourceValues(values)
+        } catch {
+            PairfoilLog("[Quarantine] Couldn't mark \(url.lastPathComponent) as downloaded: \(error.localizedDescription)")
+        }
+    }
+
     static func isSet(on url: URL) -> Bool {
         url.withUnsafeFileSystemRepresentation { path in
             guard let path else { return false }

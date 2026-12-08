@@ -12,43 +12,44 @@ import Foundation
 
 nonisolated enum SystemAudio {
     static func defaultOutputDevice() -> AudioObjectID? {
-        var device = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        var address = defaultOutputAddress
-        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device)
-        return status == noErr && device != kAudioObjectUnknown ? device : nil
+        let device = get(kAudioHardwarePropertyDefaultOutputDevice, of: AudioObjectID(kAudioObjectSystemObject),
+                         initial: AudioObjectID(kAudioObjectUnknown))
+        return device == kAudioObjectUnknown ? nil : device
     }
 
-    static var defaultOutputAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-    }
-
+    static var defaultOutputAddress: AudioObjectPropertyAddress { address(kAudioHardwarePropertyDefaultOutputDevice) }
     static var volumeAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+        address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyScopeOutput)
+    }
+    static var muteAddress: AudioObjectPropertyAddress { address(kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput) }
+
+    private static func address(_ selector: AudioObjectPropertySelector,
+                                _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    static var muteAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyMute,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+    /// A fixed-size property, or nil if it can't be read.
+    private static func get<T>(_ selector: AudioObjectPropertySelector,
+                               scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal,
+                               of object: AudioObjectID, initial: T) -> T? {
+        var property = address(selector, scope)
+        var value = initial
+        var size = UInt32(MemoryLayout<T>.size)
+        let status = withUnsafeMutableBytes(of: &value) {
+            AudioObjectGetPropertyData(object, &property, 0, nil, &size, $0.baseAddress!)
+        }
+        return status == noErr ? value : nil
     }
 
     /// From 0 to 1.
     static func volume(of device: AudioObjectID) -> Float32? {
-        var address = volumeAddress
-        var value = Float32(0)
-        var size = UInt32(MemoryLayout<Float32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
+        get(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput,
+            of: device, initial: Float32(0))
+    }
+
+    /// From 0 to 100, as KDE Connect sends it.
+    static func volumePercent(of device: AudioObjectID) -> Int? {
+        volume(of: device).map { Int(($0 * 100).rounded()) }
     }
 
     static func setVolume(_ value: Float32, on device: AudioObjectID) {
@@ -58,10 +59,7 @@ nonisolated enum SystemAudio {
     }
 
     static func isMuted(_ device: AudioObjectID) -> Bool? {
-        var address = muteAddress
-        var value = UInt32(0)
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value != 0 : nil
+        get(kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, of: device, initial: UInt32(0)).map { $0 != 0 }
     }
 
     static func setMuted(_ muted: Bool, on device: AudioObjectID) {
@@ -72,29 +70,14 @@ nonisolated enum SystemAudio {
 
     /// The device's name, such as "MacBook Air Speakers".
     static func name(of device: AudioObjectID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioObjectPropertyName,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var name: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr,
-              let value = name?.takeRetainedValue() else { return nil }
-        return value as String
+        guard let name = get(kAudioObjectPropertyName, of: device, initial: Unmanaged<CFString>?.none) ?? nil else { return nil }
+        return name.takeRetainedValue() as String
     }
 
     /// Whether any app is using the default output right now.
     static func isPlaying() -> Bool {
         guard let device = defaultOutputDevice() else { return false }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var running = UInt32(0)
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) == noErr && running != 0
+        return (get(kAudioDevicePropertyDeviceIsRunningSomewhere, of: device, initial: UInt32(0)) ?? 0) != 0
     }
 }
 

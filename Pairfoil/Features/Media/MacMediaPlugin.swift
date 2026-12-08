@@ -122,7 +122,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     private func nowPlaying(_ state: MacNowPlaying?) -> NetworkPacket {
-        let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volume(of:)).map { Int(($0 * 100).rounded()) } ?? 0
+        let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volumePercent(of:)) ?? 0
         return NetworkPacket(type: PacketType.mpris, body: [
             "player": Self.playerName,
             "title": state?.title ?? "Media on this Mac",

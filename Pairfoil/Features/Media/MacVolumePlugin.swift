@@ -64,7 +64,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
 
     private func sinkList() -> NetworkPacket {
         let device = SystemAudio.defaultOutputDevice()
-        let volume = device.flatMap(SystemAudio.volume(of:)).map { Int(($0 * 100).rounded()) } ?? 0
+        let volume = device.flatMap(SystemAudio.volumePercent(of:)) ?? 0
         let muted = device.flatMap(SystemAudio.isMuted) ?? false
         lastSent = (volume, muted)
         let sink: [String: Any] = [
@@ -81,7 +81,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
     /// Sends the current volume to every connected phone, if it changed.
     private func reportChange() {
         guard let device = SystemAudio.defaultOutputDevice() else { return }
-        let volume = SystemAudio.volume(of: device).map { Int(($0 * 100).rounded()) } ?? 0
+        let volume = SystemAudio.volumePercent(of: device) ?? 0
         let muted = SystemAudio.isMuted(device) ?? false
         guard lastSent?.volume != volume || lastSent?.muted != muted else { return }
         lastSent = (volume, muted)

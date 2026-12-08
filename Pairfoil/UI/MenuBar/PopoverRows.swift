@@ -61,7 +61,7 @@ struct PopoverNotificationRow: View {
             Button(action: open) {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(item.title.isEmpty ? item.appName : item.title)
+                        Text(item.displayTitle)
                             .fontWeight(.medium)
                             .lineLimit(1)
                         Text(item.title.isEmpty ? "" : item.appName)
@@ -109,9 +109,6 @@ struct PopoverMessageRow: View {
     @Binding var draft: String
     let open: () -> Void
     let send: () -> Void
-    @FocusState private var isFieldFocused: Bool
-
-    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -148,20 +145,13 @@ struct PopoverMessageRow: View {
             }
 
             if isReplying {
-                HStack(spacing: 6) {
-                    TextField("Text Message", text: $draft)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($isFieldFocused)
-                        .onSubmit { if canSend { send() } }
-                    Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .font(.title3)
-                        .disabled(!canSend)
-                        .help("Send")
+                // The model sends its own copy of the draft, so the text
+                // passed back isn't needed.
+                InlineReplyField(placeholder: "Text Message", text: $draft, isCompact: true) { _ in
+                    send()
+                } onCancel: {
+                    isReplying = false
                 }
-                .controlSize(.small)
-                .onAppear { isFieldFocused = true }
             }
         }
         // Indented to the row titles above, past their icons.

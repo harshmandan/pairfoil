@@ -52,7 +52,7 @@ struct PopoverUnreadMessages: View {
                                                          unreadCount: device.unreadCount(for: thread),
                                                          hidesPreviews: hidesMessagePreviews),
                         date: thread.lastDate,
-                        isReplying: replyingThreadBinding(thread.threadId),
+                        isReplying: Binding($replyingThreadId, is: thread.threadId),
                         draft: draftBinding(threadId: thread.threadId),
                         open: {
                             closePopover()
@@ -67,11 +67,6 @@ struct PopoverUnreadMessages: View {
                 }
             }
         }
-    }
-
-    private func replyingThreadBinding(_ threadId: Int64) -> Binding<Bool> {
-        Binding(get: { replyingThreadId == threadId },
-                set: { replyingThreadId = $0 ? threadId : (replyingThreadId == threadId ? nil : replyingThreadId) })
     }
 
     private func draftBinding(threadId: Int64) -> Binding<String> {

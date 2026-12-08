@@ -103,7 +103,8 @@ final class PhoneFilesController {
             }
         }
         // Notice a drive ejected in Finder (or by anything else), so Pairfoil
-        // stops its server and shows it as ejected instead of mounted.
+        // stops its server and shows it as ejected instead of mounted. The
+        // check reads the mount table, not the drive.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didUnmountNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { PhoneFilesController.shared.checkForEjectedDrives() }
         }
@@ -365,16 +366,14 @@ final class PhoneFilesController {
         }
     }
 
-    /// Opens the phone's drive in Finder. Through `open` on another thread:
-    /// Pairfoil's main thread must never wait on the drive, because answering
-    /// the drive can need the main thread (e.g. to fetch SFTP login details).
+    /// Opens the phone's drive in Finder, so that Finder, not Pairfoil,
+    /// reads it (see FinderOpener). On another thread: Pairfoil's main
+    /// thread must never wait on the drive, because answering the drive can
+    /// need the main thread (e.g. to fetch SFTP login details).
     func showInFinder(_ deviceId: String) {
         guard let path = mounts[deviceId]?.mountPoint.path else { return }
         DispatchQueue.global(qos: .userInitiated).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            process.arguments = [path]
-            try? process.run()
+            FinderOpener.open(path)
         }
     }
 }

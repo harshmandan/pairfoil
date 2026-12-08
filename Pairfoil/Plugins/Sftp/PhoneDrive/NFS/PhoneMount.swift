@@ -11,6 +11,13 @@
 //  a timeout instead of hanging Finder. Pairfoil unmounts when the phone
 //  disconnects and when it quits, and cleans up after a crash at launch.
 //
+//  Pairfoil never looks inside a mounted drive itself. macOS asks the user
+//  whether an app may "access files on a network volume" the first time that
+//  app, or a tool it starts, lists or opens anything on one. Mounting,
+//  unmounting and reading the mount table don't count; listing does, and so
+//  does handing the drive to Finder through NSWorkspace, LaunchServices or
+//  `open` (see FinderOpener). Finder's own reads are Finder's.
+//
 
 import AppKit
 import dnssd
@@ -51,10 +58,8 @@ final class PhoneMount {
     """
 
     /// Where phones are mounted. Kept out of the way; Finder lists the drives by name.
-    static var mountsDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Pairfoil/Mounts", isDirectory: true)
-    }
+    /// Its existence also tells PhoneFilesController a drive was mounted before.
+    static var mountsDirectory: URL { DeviceStorage.standard.mountsRoot }
 
     init(deviceId: String, name: String, router: PhoneFilesRouter) {
         self.deviceId = deviceId
@@ -178,20 +183,12 @@ final class PhoneMount {
         Darwin.rmdir(url.standardizedFileURL.path)
     }
 
+    /// Whether a phone drive is mounted at `url`. Read from the kernel's
+    /// mount table, never from the drive: anything in Pairfoil that looks
+    /// inside a network volume makes macOS ask whether Pairfoil may access
+    /// files on a network volume.
     static func isMounted(_ url: URL) -> Bool {
-        mountedPaths().contains(url.standardizedFileURL.path)
-    }
-
-    private static func mountedPaths() -> [String] {
-        var count: Int32 = 0
-        var pointer: UnsafeMutablePointer<statfs>?
-        count = getmntinfo(&pointer, MNT_NOWAIT)
-        guard let pointer, count > 0 else { return [] }
-        return (0..<Int(count)).map { index in
-            withUnsafePointer(to: pointer[index].f_mntonname) {
-                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
-            }
-        }
+        MountTable.isPhoneDrive(at: url.standardizedFileURL.path, in: MountTable.current())
     }
 
     /// Unmounts phones left mounted by a previous run that didn't quit cleanly.
@@ -205,10 +202,13 @@ final class PhoneMount {
             return
         }
         let directory = mountsDirectory.standardizedFileURL.path
-        for path in mountedPaths() where path.hasPrefix(directory + "/") {
+        for path in MountTable.phoneDrives(under: directory, in: MountTable.current()) {
             forceUnmount(URL(fileURLWithPath: path))
             PairfoilLog("[Files] Unmounted leftover \(path)")
         }
+        // Lists the local folder the drives were mounted on, not a drive:
+        // the leftovers were unmounted above, and an empty folder is all
+        // that's removed.
         if let leftovers = try? FileManager.default.contentsOfDirectory(atPath: directory) {
             for item in leftovers { removeMountPoint(URL(fileURLWithPath: directory + "/" + item)) }
         }
@@ -237,6 +237,45 @@ final class PhoneMount {
         let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+    }
+}
+
+/// The kernel's list of mounted file systems. getmntinfo with MNT_NOWAIT
+/// returns what the kernel already holds and asks nothing of the file
+/// systems, so it neither touches a phone drive (which would make macOS ask
+/// about network volumes) nor waits on one whose server has gone.
+nonisolated enum MountTable {
+    struct Entry: Equatable {
+        /// Where it's mounted.
+        let path: String
+        /// The file system type: "nfs" for a phone drive.
+        let type: String
+    }
+
+    static func current() -> [Entry] {
+        var pointer: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo(&pointer, MNT_NOWAIT)
+        guard let pointer, count > 0 else { return [] }
+        return (0..<Int(count)).map { index in
+            Entry(path: string(pointer[index].f_mntonname), type: string(pointer[index].f_fstypename))
+        }
+    }
+
+    /// Whether a phone drive (an NFS mount) is at `path`. The empty folder
+    /// left when it's unmounted, or another kind of disk there, isn't one.
+    static func isPhoneDrive(at path: String, in entries: [Entry]) -> Bool {
+        entries.contains { $0.type == "nfs" && $0.path == path }
+    }
+
+    /// The phone drives mounted inside `directory`.
+    static func phoneDrives(under directory: String, in entries: [Entry]) -> [String] {
+        let prefix = directory.hasSuffix("/") ? directory : directory + "/"
+        return entries.filter { $0.type == "nfs" && $0.path.hasPrefix(prefix) }.map(\.path)
+    }
+
+    /// A fixed-size C string field of statfs, without reading past its end.
+    private static func string<T>(_ field: T) -> String {
+        withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 }
 

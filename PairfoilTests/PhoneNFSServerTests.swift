@@ -994,6 +994,9 @@ private nonisolated final class EventLog: @unchecked Sendable {
     }
 
     /// Mounts with mount_nfs as the app does, then lists, reads, writes and unmounts.
+    /// Unlike the app, this test reads the drive itself, so macOS asks
+    /// whether "Pairfoil" (the test host) may access files on a network
+    /// volume, again for each new build, and the listing waits for the answer.
     @Test(.enabled(if: enabled), .timeLimit(.minutes(2)))
     func mountsListsReadsWritesAndUnmounts() async throws {
         let mounted = try await MountedServer.start()

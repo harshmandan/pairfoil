@@ -19,6 +19,10 @@ struct MenuBarView: View {
     @State private var isDropTargeted = false
     /// What Send Clipboard would send, read when the popover opens.
     @State private var clipboardPreview: String?
+    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
+    @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
+    /// The conversation whose reply field is open, if any.
+    @State private var replyingThreadId: Int64?
 
     init(appModel: PairfoilAppModel) {
         self.appModel = appModel
@@ -195,6 +199,27 @@ struct MenuBarView: View {
                 MenuRow(title: "Messages", systemImage: "message", detail: "\(unread) unread") {
                     open(.messages, on: device)
                 }
+                if showsUnreadMessages {
+                    ForEach(device.recentUnreadThreads(limit: MenuBarMessages.limit)) { thread in
+                        PopoverMessageRow(
+                            preview: MenuBarMessages.preview(sender: device.title(for: thread), snippet: thread.snippet,
+                                                             unreadCount: device.unreadCount(for: thread),
+                                                             hidesPreviews: hidesMessagePreviews),
+                            date: thread.lastDate,
+                            isReplying: replyingThreadBinding(thread.threadId),
+                            draft: draftBinding(device: device, threadId: thread.threadId),
+                            open: {
+                                closePopover()
+                                appModel.openMessages(deviceId: device.id, threadId: thread.threadId)
+                            },
+                            send: {
+                                if appModel.sendQuickReply(deviceId: device.id, threadId: thread.threadId) {
+                                    replyingThreadId = nil
+                                }
+                            }
+                        )
+                    }
+                }
             }
 
             if let transfer = device.transfers.first(where: { $0.status == .transferring }) {
@@ -241,6 +266,16 @@ struct MenuBarView: View {
     }
 
     /// One line of the clipboard. The row truncates it to fit.
+
+    private func replyingThreadBinding(_ threadId: Int64) -> Binding<Bool> {
+        Binding(get: { replyingThreadId == threadId },
+                set: { replyingThreadId = $0 ? threadId : (replyingThreadId == threadId ? nil : replyingThreadId) })
+    }
+
+    private func draftBinding(device: DeviceViewModel, threadId: Int64) -> Binding<String> {
+        Binding(get: { appModel.quickReplyDraft(deviceId: device.id, threadId: threadId) },
+                set: { appModel.setQuickReplyDraft($0, deviceId: device.id, threadId: threadId) })
+    }
 
     private func open(_ section: DeviceSection, on device: DeviceViewModel) {
         appModel.sectionRequest = SectionRequest(deviceId: device.id, section: section)
@@ -501,6 +536,78 @@ private struct PopoverNotificationRow: View {
                 Text(item.date, format: .dateTime.hour().minute())
                     .font(.caption)
                     .foregroundStyle(.tertiary)
+            }
+        }
+        // Indented to the row titles above, past their icons.
+        .padding(.leading, 36)
+        .padding(.trailing, 8)
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// An unread conversation in the popover: who and what, as a notification
+/// row is, with a reply field that opens under it.
+private struct PopoverMessageRow: View {
+    let preview: MenuBarMessages.Preview
+    let date: Date
+    @Binding var isReplying: Bool
+    @Binding var draft: String
+    let open: () -> Void
+    let send: () -> Void
+    @FocusState private var isFieldFocused: Bool
+
+    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(preview.title)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                        Text(preview.snippet)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+
+                if isReplying {
+                    Button("Cancel", systemImage: "xmark") { isReplying = false }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Cancel reply")
+                } else {
+                    Text(date, format: .dateTime.hour().minute())
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                    Button("Reply", systemImage: "arrowshape.turn.up.left") { isReplying = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Reply")
+                }
+            }
+
+            if isReplying {
+                HStack(spacing: 6) {
+                    TextField("Text Message", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($isFieldFocused)
+                        .onSubmit { if canSend { send() } }
+                    Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .font(.title3)
+                        .disabled(!canSend)
+                        .help("Send")
+                }
+                .controlSize(.small)
+                .onAppear { isFieldFocused = true }
             }
         }
         // Indented to the row titles above, past their icons.

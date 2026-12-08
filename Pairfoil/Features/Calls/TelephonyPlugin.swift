@@ -16,6 +16,8 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
     static let requestMuteType = PacketType.telephonyRequestMute
     static let callCategory = "PAIRFOIL_CALL_CATEGORY"
     static let muteAction = "PAIRFOIL_MUTE_RINGER_ACTION"
+    /// Set in a text's banner, so clicking it opens the conversation.
+    nonisolated static let smsMarker = "isTelephonySMS"
 
     let supportedPacketTypes = [PacketType.telephony]
 
@@ -118,6 +120,13 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
         case "sms":
             content.title = "Message from \(who)"
             content.body = messageBody ?? ""
+            content.userInfo = [
+                "deviceId": deviceId,
+                "phoneNumber": number ?? (who == "Unknown number" ? "" : who),
+                "contactName": number == nil ? "" : who,
+                "text": messageBody ?? "",
+                smsMarker: true
+            ]
         default:
             return nil
         }

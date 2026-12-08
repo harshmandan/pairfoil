@@ -50,7 +50,15 @@ struct SMSConversation: Identifiable, Sendable, Equatable {
     }
 
     var unreadCount: Int {
-        messages.filter { !$0.read && !$0.isOutgoing }.count
+        unreadCount(readUpTo: nil)
+    }
+
+    /// Incoming texts the phone reports unread and that weren't read on this
+    /// Mac: everything up to `watermark` was.
+    func unreadCount(readUpTo watermark: ThreadReadWatermark?) -> Int {
+        messages.reduce(0) { count, message in
+            message.read || message.isOutgoing || watermark?.covers(message) == true ? count : count + 1
+        }
     }
 
     var lastDate: Date {

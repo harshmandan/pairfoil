@@ -238,6 +238,8 @@ private struct GeneralSettings: View {
     @AppStorage(CallCard.settingKey) private var showCallCard = true
     @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
     @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
+    @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
+    @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
 
     var body: some View {
         Form {
@@ -269,6 +271,15 @@ private struct GeneralSettings: View {
                     Text("Let WhatsApp for Mac show its own alerts")
                     Text("While WhatsApp is open on this Mac, Pairfoil doesn't show a second banner for the same message. WhatsApp messages still appear in Pairfoil's list.")
                 }
+                Toggle(isOn: $showsUnreadMessages) {
+                    Text("Show unread texts in the menu bar")
+                    Text("Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.")
+                }
+                Toggle(isOn: $hidesMessagePreviews) {
+                    Text("Hide who texted and what they said")
+                    Text("The menu bar shows only how many texts are waiting in each conversation.")
+                }
+                .disabled(!showsUnreadMessages)
                 Toggle(isOn: $showPhoneNowPlaying) {
                     Text("Show the phone's music in Now Playing")
                     Text("What's playing on your phone appears in Control Center and the menu bar's Now Playing, and your Mac's media keys control it.")

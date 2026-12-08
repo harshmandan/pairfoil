@@ -49,6 +49,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     var smsThreads: [SMSConversation]
     /// Unread texts across threads, counted once when threads change.
     var unreadMessageCount = 0
+    /// How far each thread was read on this Mac, by thread ID.
+    var readWatermarks: [Int64: ThreadReadWatermark] = [:]
     /// The phone's contacts, for names and photos instead of numbers.
     var contacts = ContactBook()
     var commands: [RemoteCommand]
@@ -60,6 +62,9 @@ final class DeviceViewModel: Identifiable, Hashable {
     var appGlyphs: [String: Data] = [:]
     /// Bumped by the toolbar's New Message button; the Messages pane starts a draft.
     var composeRequests = 0
+    /// A conversation to show, as when a text's notification is clicked;
+    /// the Messages pane selects it and clears it.
+    var requestedThreadId: Int64?
 
     /// True between asking a nearby device to pair and it answering.
     var isAwaitingPairing = false
@@ -90,6 +95,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored var onOpenThread: ((Int64) -> Void)?
     @ObservationIgnored var onOpenAttachment: ((SMSAttachment) -> Void)?
     @ObservationIgnored var onLoadEarlierMessages: ((Int64) -> Void)?
+    @ObservationIgnored var onMarkThreadRead: ((Int64) -> Void)?
     @ObservationIgnored var onSetVolume: ((Float) -> Void)?
     @ObservationIgnored var onMediaAction: ((String) -> Void)?
     @ObservationIgnored var onChooseMediaPlayer: ((String?) -> Void)?
@@ -274,6 +280,35 @@ final class DeviceViewModel: Identifiable, Hashable {
     func openThread(_ threadId: Int64) { onOpenThread?(threadId) }
     func openAttachment(_ attachment: SMSAttachment) { onOpenAttachment?(attachment) }
     func loadEarlierMessages(_ threadId: Int64) { onLoadEarlierMessages?(threadId) }
+
+    /// Texts in the thread still unread: the phone says so, and they weren't
+    /// read on this Mac.
+    func unreadCount(for thread: SMSConversation) -> Int {
+        thread.unreadCount(readUpTo: readWatermarks[thread.threadId])
+    }
+
+    /// The newest conversations with unread texts, newest first.
+    func recentUnreadThreads(limit: Int) -> [SMSConversation] {
+        // Threads are kept newest first.
+        Array(smsThreads.lazy.filter { self.unreadCount(for: $0) > 0 }.prefix(max(0, limit)))
+    }
+
+    /// Unread texts across these threads, counting what was read on this Mac.
+    func unreadCount(in threads: [SMSConversation]) -> Int {
+        threads.reduce(0) { $0 + unreadCount(for: $1) }
+    }
+
+    /// Marks a thread read on this Mac. The phone keeps its own state.
+    func markThreadRead(_ threadId: Int64) {
+        if let onMarkThreadRead {
+            onMarkThreadRead(threadId)
+        } else if let thread = smsThreads.first(where: { $0.threadId == threadId }),
+                  let newest = ThreadReadWatermark(newestOf: thread.messages) {
+            // Previews and tests, with no plugin behind them.
+            readWatermarks[threadId] = readWatermarks[threadId].map { $0.merged(with: newest) } ?? newest
+            unreadMessageCount = unreadCount(in: smsThreads)
+        }
+    }
     func setVolume(_ val: Float) { onSetVolume?(val) }
     func playPauseMedia() { onMediaAction?("PlayPause") }
     func chooseMediaPlayer(_ player: String) { onChooseMediaPlayer?(player) }

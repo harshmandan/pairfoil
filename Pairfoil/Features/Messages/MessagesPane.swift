@@ -23,6 +23,9 @@ struct MessagesPane: View {
     @State private var isSyncing = true
     @State private var syncAttempt = 0
     @Environment(\.isSidebarCollapsed) private var isSidebarCollapsed
+    /// `.key` while this window is the key window of the active app: only
+    /// then is the open conversation being read.
+    @Environment(\.controlActiveState) private var controlActiveState
 
     private var filteredThreads: [SMSConversation] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -95,18 +98,47 @@ struct MessagesPane: View {
             .onAppear {
                 // Catches up on anything missed while the phone was away.
                 device.refreshMessages()
+                showRequestedThread()
                 if selectedThreadId == nil { selectedThreadId = device.smsThreads.first?.id }
                 if startsComposing { startComposing() }
+                markSelectedThreadRead()
             }
             .onChange(of: selectedThreadId) {
                 guard let selectedThreadId, selectedThreadId != Self.draftTag else { return }
                 // Choosing a conversation leaves the new message.
                 isComposing = false
                 device.openThread(selectedThreadId)
+                markSelectedThreadRead()
             }
-            .onChange(of: device.smsThreads) { selectPendingThread() }
+            .onChange(of: device.smsThreads) {
+                selectPendingThread()
+                showRequestedThread()
+                // A text that arrives in the open conversation is read as it lands.
+                markSelectedThreadRead()
+            }
+            .onChange(of: controlActiveState) { markSelectedThreadRead() }
+            .onChange(of: device.requestedThreadId) { showRequestedThread() }
             .onChange(of: device.composeRequests) { startComposing() }
         }
+    }
+
+    /// The open conversation counts as read on this Mac while the window is
+    /// in front, so its dot and the Dock's count clear, and stay clear after
+    /// the phone reconnects or Pairfoil restarts. Not while it's behind
+    /// another app's window or minimised: nobody is reading it.
+    private func markSelectedThreadRead() {
+        guard controlActiveState == .key, !isComposing, let selectedThread,
+              device.unreadCount(for: selectedThread) > 0 else { return }
+        device.markThreadRead(selectedThread.id)
+    }
+
+    /// Selects the conversation asked for from outside, leaving a new
+    /// message. Waits while the phone hasn't sent it yet.
+    private func showRequestedThread() {
+        guard let id = device.requestedThreadId, device.smsThreads.contains(where: { $0.id == id }) else { return }
+        device.requestedThreadId = nil
+        isComposing = false
+        selectedThreadId = id
     }
 
     private func startComposing() {
@@ -248,6 +280,9 @@ private struct ThreadRow: View {
     let device: DeviceViewModel
     let isSelected: Bool
 
+    /// Counting what was read on this Mac, not only on the phone.
+    private var isUnread: Bool { device.unreadCount(for: thread) > 0 }
+
     private var secondary: AnyShapeStyle {
         isSelected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary)
     }
@@ -267,9 +302,9 @@ private struct ThreadRow: View {
                         .fill(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.tint))
                         .frame(width: 8, height: 8)
                         .offset(x: -4)
-                        .opacity(thread.unreadCount > 0 ? 1 : 0)
+                        .opacity(isUnread ? 1 : 0)
                         .accessibilityLabel("Unread")
-                        .accessibilityHidden(thread.unreadCount == 0)
+                        .accessibilityHidden(!isUnread)
                 }
 
             VStack(alignment: .leading, spacing: 2) {

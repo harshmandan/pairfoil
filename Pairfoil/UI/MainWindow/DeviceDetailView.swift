@@ -16,6 +16,9 @@ struct DeviceDetailView: View {
     let onConnectByIP: () -> Void
 
     @State private var isDropTargeted = false
+    /// The notifications banner was closed. It stays closed; Settings ›
+    /// Permissions still shows the switch.
+    @AppStorage("pairfoil_notifications_banner_dismissed") private var isNotificationsBannerDismissed = false
 
     var body: some View {
         Group {
@@ -38,15 +41,7 @@ struct DeviceDetailView: View {
     }
 
     private var connectedContent: some View {
-        VStack(spacing: 0) {
-            if Permissions.shared.notifications == .off {
-                PermissionBanner(
-                    systemImage: "bell.slash.fill",
-                    message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
-                    action: Permissions.shared.turnOnNotifications
-                )
-            }
-
+        Group {
             switch section {
             case .overview: OverviewPane(device: device, onSelectSection: onSelectSection)
             case .messages: MessagesPane(device: device)
@@ -54,6 +49,20 @@ struct DeviceDetailView: View {
             case .files: FilesPane(device: device)
             case .photos: PhotosPane(device: device)
             case .commands: CommandsPane(device: device)
+            }
+        }
+        // The page fills the window, so a short one (an empty state) can't
+        // pull the banner down to its own middle.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Under the toolbar, not under the content passing beneath it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if Permissions.shared.notifications == .off, !isNotificationsBannerDismissed {
+                PermissionBanner(
+                    systemImage: "bell.slash.fill",
+                    message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
+                    action: Permissions.shared.turnOnNotifications,
+                    onDismiss: { isNotificationsBannerDismissed = true }
+                )
             }
         }
         // Files dropped anywhere on a connected device's page are sent to it.
@@ -109,6 +118,8 @@ struct PermissionBanner: View {
     let systemImage: String
     let message: LocalizedStringKey
     let action: () -> Void
+    /// Shows a close button; nil for a banner that can't be put away.
+    var onDismiss: (() -> Void)?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -120,6 +131,13 @@ struct PermissionBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Turn On…", action: action)
                 .controlSize(.small)
+            if let onDismiss {
+                Button("Hide", systemImage: "xmark", action: onDismiss)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("Hide this message")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

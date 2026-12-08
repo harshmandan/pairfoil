@@ -55,7 +55,7 @@ private nonisolated enum OpenFlag {
     static let truncate: UInt32 = 0x10
 }
 
-private nonisolated struct Attributes {
+nonisolated struct SFTPAttributes {
     var size: Int64?
     var permissions: UInt32?
     var modified: Date?
@@ -88,18 +88,26 @@ private nonisolated struct Attributes {
     }
 }
 
+/// Where SFTP requests go: the SSH session channel, or a fake server in tests.
+protocol SFTPChannel: Actor {
+    func write(_ data: Data) async throws
+    func close() async
+}
+
+extension SSHConnection: SFTPChannel {}
+
 actor SFTPClient {
     /// Bytes per READ or WRITE request, and how many are kept in flight.
     private static let chunkSize = 32 * 1024
     private static let pipelineDepth = 64
 
-    private let connection: SSHConnection
+    private let connection: any SFTPChannel
     private var nextRequestID: UInt32 = 0
     private var pending: [UInt32: Reply] = [:]
     private var closedError: Error?
     private var readerTask: Task<Void, Never>?
 
-    private init(connection: SSHConnection) {
+    private init(connection: any SFTPChannel) {
         self.connection = connection
     }
 
@@ -115,7 +123,12 @@ actor SFTPClient {
             await connection.close()
             throw error
         }
-        let client = SFTPClient(connection: connection)
+        return try await start(over: connection, receiving: stream)
+    }
+
+    /// Starts SFTP over an open channel. Tests pass an in-memory server here.
+    static func start(over channel: any SFTPChannel, receiving stream: AsyncThrowingStream<Data, Error>) async throws -> SFTPClient {
+        let client = SFTPClient(connection: channel)
         try await client.start(stream)
         return client
     }
@@ -237,7 +250,7 @@ actor SFTPClient {
     }
 
     /// Throws unless the reply is STATUS OK. EOF counts as OK when `eofIsOK`.
-    private static func checkStatus(_ reply: Data, eofIsOK: Bool = false) throws {
+    static func checkStatus(_ reply: Data, eofIsOK: Bool = false) throws {
         var reader = SSHReader(reply)
         guard try reader.byte() == Packet.status else { throw SFTPError.badMessage }
         _ = try reader.uint32()
@@ -284,7 +297,7 @@ actor SFTPClient {
                 for _ in 0..<(try reader.uint32()) {
                     let name = try reader.utf8()
                     _ = try reader.string() // long name
-                    let attributes = try Attributes(reader: &reader)
+                    let attributes = try SFTPAttributes(reader: &reader)
                     guard name != ".", name != ".." else { continue }
                     files.append(RemoteFile(
                         path: joinPath(path, name), name: name, isDirectory: attributes.isDirectory,
@@ -307,7 +320,7 @@ actor SFTPClient {
         if type == Packet.status { try Self.checkStatus(reply); throw SFTPError.badMessage }
         guard type == Packet.attributes else { throw SFTPError.badMessage }
         _ = try reader.uint32()
-        let attributes = try Attributes(reader: &reader)
+        let attributes = try SFTPAttributes(reader: &reader)
         let name = (path as NSString).lastPathComponent
         return RemoteFile(path: path, name: name, isDirectory: attributes.isDirectory,
                           size: attributes.size ?? 0, modified: attributes.modified)
@@ -415,7 +428,7 @@ actor SFTPClient {
             // Keep the Mac's modification date; a phone that refuses is fine.
             _ = try? await request(Packet.setStat) {
                 $0.string(path)
-                Attributes.write(modified: modified, to: &$0)
+                SFTPAttributes.write(modified: modified, to: &$0)
             }
         }
     }

@@ -64,6 +64,20 @@ actor SFTPTransport: PhoneFileTransport {
 
     static func hostKeyDefaultsKey(_ deviceId: String) -> String { "pairfoil_files_hostkey_\(deviceId)" }
 
+    /// Trust on first use: the first key the phone's server presents is
+    /// pinned under `pinKey`, and later sessions must present the same one.
+    nonisolated static func checkPinnedHostKey(_ key: SSHHostKey, pinKey: String,
+                                               defaults: UserDefaults = .standard) -> Bool {
+        if let pinned = defaults.string(forKey: pinKey) {
+            if pinned != key.fingerprint {
+                PairfoilLog("[Files] SFTP host key changed: expected \(pinned), got \(key.fingerprint)")
+            }
+            return pinned == key.fingerprint
+        }
+        defaults.set(key.fingerprint, forKey: pinKey)
+        return true
+    }
+
     private func session() async throws -> SFTPClient {
         if let client, !(await client.isClosed) { return client }
         if let connecting { return try await connecting.value }
@@ -75,17 +89,7 @@ actor SFTPTransport: PhoneFileTransport {
             let client = try await SFTPClient.connect(
                 host: credentials.address, port: credentials.port,
                 user: credentials.user, password: credentials.password,
-                checkHostKey: { key in
-                    let defaults = UserDefaults.standard
-                    if let pinned = defaults.string(forKey: pinKey) {
-                        if pinned != key.fingerprint {
-                            PairfoilLog("[Files] SFTP host key changed: expected \(pinned), got \(key.fingerprint)")
-                        }
-                        return pinned == key.fingerprint
-                    }
-                    defaults.set(key.fingerprint, forKey: pinKey)
-                    return true
-                }
+                checkHostKey: { Self.checkPinnedHostKey($0, pinKey: pinKey) }
             )
             return (client, credentials.volumes)
         }

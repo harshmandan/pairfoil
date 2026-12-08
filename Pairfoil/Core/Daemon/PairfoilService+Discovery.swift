@@ -94,6 +94,7 @@ extension PairfoilService {
     /// for the next scheduled announcement. Wi-Fi takes a few seconds to come
     /// back, hence more than one announcement.
     func announceAfterWake() {
+        DiscoveryActivityLog.shared.record(.wake)
         isSystemAsleep = false
         // A wake that leaves the displays off posts screensDidSleep again.
         areDisplaysAsleep = false
@@ -313,6 +314,7 @@ extension PairfoilService {
     func refreshTailscale() {
         let discovery = udpDiscovery
         Task.detached(priority: .utility) {
+            DiscoveryActivityLog.shared.record(.tailscalePoll)
             let enabled = TailscaleDiscovery.isEnabled
             let status = TailscaleDiscovery.currentStatus()
             let targets: Set<String>

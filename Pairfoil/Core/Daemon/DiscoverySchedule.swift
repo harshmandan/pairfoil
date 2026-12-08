@@ -69,3 +69,47 @@ nonisolated struct DiscoverySchedule: Equatable {
         !idle && (userLooking || !away(paired: paired, connected: connected).isEmpty)
     }
 }
+
+/// Counts discovery traffic and logs it once an hour, so how much Pairfoil
+/// wakes the network overnight can be measured. Logs lazily, with the next
+/// event after the hour is up, so counting never wakes anything by itself.
+nonisolated final class DiscoveryActivityLog: @unchecked Sendable {
+    static let shared = DiscoveryActivityLog()
+
+    enum Event: String, CaseIterable {
+        /// A round of announcements to known addresses and broadcast addresses.
+        case announceRound = "announce rounds"
+        /// One announcement to one address, as reaching out sends them.
+        case directAnnouncement = "direct announcements"
+        case browseStart = "mDNS browse starts"
+        case browseStop = "mDNS browse stops"
+        case mdnsResolve = "mDNS resolves"
+        case tailscalePoll = "tailscale polls"
+        case wake = "wakes"
+    }
+
+    private let lock = NSLock()
+    private var counts: [Event: Int] = [:]
+    private var since: Date
+    private let period: TimeInterval
+    private let log: (String) -> Void
+
+    init(period: TimeInterval = 3600, now: Date = .now, log: @escaping (String) -> Void = { PairfoilLog($0) }) {
+        self.period = period
+        self.since = now
+        self.log = log
+    }
+
+    func record(_ event: Event, now: Date = .now) {
+        let summary: String? = lock.withLock {
+            counts[event, default: 0] += 1
+            guard now.timeIntervalSince(since) >= period else { return nil }
+            let minutes = Int(now.timeIntervalSince(since) / 60)
+            let parts = Event.allCases.map { "\(counts[$0] ?? 0) \($0.rawValue)" }
+            counts = [:]
+            since = now
+            return "[Discovery] In the last \(minutes) min: " + parts.joined(separator: ", ")
+        }
+        if let summary { log(summary) }
+    }
+}

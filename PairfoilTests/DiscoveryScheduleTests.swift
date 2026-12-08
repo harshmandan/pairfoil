@@ -63,4 +63,24 @@ struct DiscoveryScheduleTests {
         #expect(!search(["a"], [], idle: true))
         #expect(!search([], [], looking: true, idle: true))
     }
+
+    @Test func activityIsLoggedOnceAnHourWithTheNextEvent() {
+        let start = Date(timeIntervalSince1970: 0)
+        var lines: [String] = []
+        let log = DiscoveryActivityLog(now: start) { lines.append($0) }
+        log.record(.announceRound, now: start.addingTimeInterval(10))
+        log.record(.tailscalePoll, now: start.addingTimeInterval(20))
+        log.record(.announceRound, now: start.addingTimeInterval(3599))
+        #expect(lines.isEmpty)
+        // The event that crosses the hour is counted in it.
+        log.record(.wake, now: start.addingTimeInterval(3700))
+        #expect(lines.count == 1)
+        #expect(lines.first?.contains("2 announce rounds") == true)
+        #expect(lines.first?.contains("1 tailscale polls") == true)
+        #expect(lines.first?.contains("1 wakes") == true)
+        #expect(lines.first?.contains("0 mDNS browse starts") == true)
+        // And the count starts again.
+        log.record(.wake, now: start.addingTimeInterval(3800))
+        #expect(lines.count == 1)
+    }
 }

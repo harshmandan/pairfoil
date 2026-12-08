@@ -112,6 +112,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
                   let data = try? DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket().serialize() else { return }
             PairfoilLog("[UDPDiscovery] Announcing to Tailscale peers: \(added.sorted().joined(separator: ", "))")
             for ip in added {
+                DiscoveryActivityLog.shared.record(.directAnnouncement)
                 self.sendDatagram(data: data, toIP: ip)
             }
         }
@@ -289,6 +290,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
             let last = self.lastDirectPresenceSent[host] ?? .distantPast
             guard !throttled || Date().timeIntervalSince(last) > 10 else { return }
             self.lastDirectPresenceSent[host] = Date()
+            DiscoveryActivityLog.shared.record(.directAnnouncement)
             self.sendDatagram(data: data, toIP: host)
         }
     }
@@ -322,6 +324,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
             targets.removeAll { belongsToConnectedDevice($0, connectedHosts: connected) }
         }
         guard !targets.isEmpty else { return }
+        DiscoveryActivityLog.shared.record(.announceRound)
 
         if Set(targets) != lastLoggedBroadcastTargets {
             lastLoggedBroadcastTargets = Set(targets)

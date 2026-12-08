@@ -59,6 +59,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
                 self.browser = nil
                 for connection in self.resolving.values { connection.cancel() }
                 self.resolving = [:]
+                DiscoveryActivityLog.shared.record(.browseStop)
                 PairfoilLog("[mDNS] Stopped browsing")
             }
         }
@@ -101,6 +102,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         }
         browser.start(queue: queue)
         self.browser = browser
+        DiscoveryActivityLog.shared.record(.browseStart)
         PairfoilLog("[mDNS] Browsing for \(Self.serviceType)")
     }
 
@@ -111,6 +113,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         (parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
         let connection = NWConnection(to: endpoint, using: parameters)
         resolving[deviceId] = connection
+        DiscoveryActivityLog.shared.record(.mdnsResolve)
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             switch state {

@@ -89,54 +89,46 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
         }
     }
 
-    func add(device: PairedDevice) {
-        let data = lock.withLock { () -> Snapshot? in
-            self.pairedDevices[device.deviceId] = device
-            return self.encodedDevices()
-        }
+    /// Changes the devices under the lock and saves them after releasing it,
+    /// as `encodedDevices` asks. `change` returns false when nothing changed.
+    private func modify(_ change: () -> Bool) {
+        let data = lock.withLock { change() ? encodedDevices() : nil }
         write(data)
         DispatchQueue.main.async {
             self.objectWillChange.send()
+        }
+    }
+
+    func add(device: PairedDevice) {
+        modify {
+            pairedDevices[device.deviceId] = device
+            return true
         }
     }
 
     /// Forgets a paired device. `reason` is logged so a lost pairing can always be traced.
     func remove(deviceId: String, reason: String) {
-        let data = lock.withLock { () -> Snapshot? in
-            let name = self.pairedDevices[deviceId]?.deviceName ?? "unknown"
+        modify {
+            let name = pairedDevices[deviceId]?.deviceName ?? "unknown"
             PairfoilLog("[TrustStore] Removing \(name) (\(deviceId)): \(reason)")
-            self.pairedDevices.removeValue(forKey: deviceId)
-            return self.encodedDevices()
-        }
-        write(data)
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
+            pairedDevices.removeValue(forKey: deviceId)
+            return true
         }
     }
 
     func updateLastSeen(deviceId: String) {
-        let data = lock.withLock { () -> Snapshot? in
-            guard var device = self.pairedDevices[deviceId] else { return nil }
-            device.lastSeenDate = Date()
-            self.pairedDevices[deviceId] = device
-            return self.encodedDevices()
-        }
-        write(data)
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
+        modify {
+            guard pairedDevices[deviceId] != nil else { return false }
+            pairedDevices[deviceId]?.lastSeenDate = Date()
+            return true
         }
     }
 
     func updateSetting(deviceId: String, _ setting: WritableKeyPath<PairedDevice, Bool>, to value: Bool) {
-        let data = lock.withLock { () -> Snapshot? in
-            guard var device = self.pairedDevices[deviceId] else { return nil }
-            device[keyPath: setting] = value
-            self.pairedDevices[deviceId] = device
-            return self.encodedDevices()
-        }
-        write(data)
-        DispatchQueue.main.async {
-            self.objectWillChange.send()
+        modify {
+            guard pairedDevices[deviceId] != nil else { return false }
+            pairedDevices[deviceId]?[keyPath: setting] = value
+            return true
         }
     }
 }

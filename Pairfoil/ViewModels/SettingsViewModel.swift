@@ -9,8 +9,6 @@ import SwiftUI
 import Combine
 import Observation
 import ServiceManagement
-import UserNotifications
-import ApplicationServices
 
 @Observable
 @MainActor

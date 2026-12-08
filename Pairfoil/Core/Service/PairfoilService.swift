@@ -7,8 +7,6 @@ import Foundation
 import AppKit
 import Combine
 import Network
-import SwiftUI
-import UserNotifications
 
 @MainActor
 final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscoveryDelegate, TCPListenerDelegate, DeviceConnectionDelegate {

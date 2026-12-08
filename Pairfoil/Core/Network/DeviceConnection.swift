@@ -6,7 +6,6 @@
 import Foundation
 import Security
 import Darwin
-import CryptoKit
 
 nonisolated private func kdeSSLRead(connection: SSLConnectionRef, data: UnsafeMutableRawPointer, dataLength: UnsafeMutablePointer<Int>) -> OSStatus {
     let fd = Int32(bitPattern: UInt32(UInt(bitPattern: connection)))

@@ -9,7 +9,6 @@ import SwiftUI
 import Observation
 import Combine
 import AppKit
-import UserNotifications
 
 struct PairRequestViewModel: Identifiable, Sendable {
     let id: String

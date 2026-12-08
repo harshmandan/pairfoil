@@ -5,8 +5,6 @@
 
 import Foundation
 import Security
-import Network
-import CryptoKit
 
 /// This Mac's identity. Read on every connection's thread, so it's not tied
 /// to the main actor; what can change after launch is behind a lock.

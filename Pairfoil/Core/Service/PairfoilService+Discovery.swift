@@ -6,9 +6,6 @@
 //
 
 import Foundation
-import AppKit
-import Network
-import UserNotifications
 
 extension PairfoilService {
     // MARK: - UDP Discovery Delegate

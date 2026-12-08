@@ -57,3 +57,100 @@ import Testing
         #expect(Self.alerts([("a", DeviceBatteryInfo(currentCharge: 3, isCharging: false))]) == [false])
     }
 }
+
+@Suite struct ChargeAlertTests {
+    private static func report(_ charge: Int, charging: Bool = true) -> DeviceBatteryInfo {
+        DeviceBatteryInfo(currentCharge: charge, isCharging: charging)
+    }
+
+    /// Which of `reports`, in order, would show the "charged" banner at `level`.
+    private static func alerts(_ reports: [(String, DeviceBatteryInfo)], level: Int = 80,
+                               from start: ChargeAlerts = .init()) -> [Bool] {
+        var alerts = start
+        return reports.map { alerts.shouldAlert(deviceId: $0.0, info: $0.1, level: level) }
+    }
+
+    @Test func alertsOnceWhenAChargingPhoneCrossesTheLevel() {
+        #expect(Self.alerts([
+            ("a", Self.report(78)),
+            ("a", Self.report(79)),
+            ("a", Self.report(80)),
+            ("a", Self.report(81)),
+            ("a", Self.report(81)),
+        ]) == [false, false, true, false, false])
+    }
+
+    @Test func aJumpPastTheLevelStillCounts() {
+        // Reports come when the charge changes, which can skip a percent.
+        #expect(Self.alerts([("a", Self.report(78)), ("a", Self.report(83))]) == [false, true])
+    }
+
+    @Test func notChargingIsNeverAnnounced() {
+        // Above the level but unplugged: nothing to tell.
+        #expect(Self.alerts([
+            ("a", Self.report(79, charging: false)),
+            ("a", Self.report(80, charging: false)),
+        ]) == [false, false])
+    }
+
+    @Test func pluggingInAboveTheLevelSaysNothing() {
+        #expect(Self.alerts([
+            ("a", Self.report(90, charging: false)),
+            ("a", Self.report(90)),
+            ("a", Self.report(91)),
+        ]) == [false, false, false])
+    }
+
+    @Test func theFirstReportIsNeverACrossing() {
+        // Right after Pairfoil starts, nothing is known about before.
+        #expect(Self.alerts([("a", Self.report(85))]) == [false])
+    }
+
+    @Test func reconnectingAboveTheLevelDoesNotAlert() {
+        var alerts = ChargeAlerts()
+        #expect(alerts.shouldAlert(deviceId: "a", info: Self.report(75), level: 80) == false)
+        alerts.disconnected(deviceId: "a")
+        // It charged past the level while away; on return it repeats its report.
+        #expect(Self.alerts([("a", Self.report(85)), ("a", Self.report(85))], from: alerts) == [false, false])
+    }
+
+    @Test func rearmsOnlyAfterDroppingBelowTheLevel() {
+        #expect(Self.alerts([
+            ("a", Self.report(79)),
+            ("a", Self.report(80)),            // alert
+            ("a", Self.report(82, charging: false)),
+            ("a", Self.report(82)),            // replugged above: no crossing
+            ("a", Self.report(78, charging: false)),
+            ("a", Self.report(78)),            // replugged below
+            ("a", Self.report(80)),            // alert again
+        ]) == [false, true, false, false, false, false, true])
+    }
+
+    @Test func fullyChargedAtAHundred() {
+        #expect(Self.alerts([("a", Self.report(99)), ("a", Self.report(100))], level: 100) == [false, true])
+        #expect(BatteryPlugin.chargedText(deviceName: "Pixel", level: 100).contains("fully charged"))
+        #expect(BatteryPlugin.chargedText(deviceName: "Pixel", level: 80).contains("80%"))
+    }
+
+    @Test func eachPhoneIsTrackedSeparately() {
+        #expect(Self.alerts([
+            ("a", Self.report(79)),
+            ("b", Self.report(85)),
+            ("a", Self.report(80)),
+            ("b", Self.report(86)),
+        ]) == [false, false, true, false])
+
+        var forgotten = ChargeAlerts()
+        _ = forgotten.shouldAlert(deviceId: "a", info: Self.report(79), level: 80)
+        forgotten.forget(deviceId: "a")
+        #expect(Self.alerts([("a", Self.report(80))], from: forgotten) == [false])
+    }
+
+    @Test func levelsKeepToTheStepsSettingsOffers() {
+        #expect(BatteryPlugin.clampedChargeLevel(80) == 80)
+        #expect(BatteryPlugin.clampedChargeLevel(82) == 80)
+        #expect(BatteryPlugin.clampedChargeLevel(83) == 85)
+        #expect(BatteryPlugin.clampedChargeLevel(10) == 50)
+        #expect(BatteryPlugin.clampedChargeLevel(150) == 100)
+    }
+}

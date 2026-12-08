@@ -22,6 +22,8 @@ struct GeneralSettings: View {
     @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
     @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
     @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
+    @AppStorage(BatteryPlugin.chargeAlertKey) private var alertsWhenCharged = false
+    @AppStorage(BatteryPlugin.chargeAlertLevelKey) private var chargeAlertLevel = BatteryPlugin.defaultChargeAlertLevel
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
     @AppStorage(LockDevicePlugin.settingKey) private var phoneCanLock = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
@@ -91,6 +93,20 @@ struct GeneralSettings: View {
                     Text("Warn when your phone's battery is low")
                     Text("Shows a notification when your phone says its battery is running low.")
                 }
+                Toggle(isOn: $alertsWhenCharged) {
+                    Text("Alert me when my phone reaches \(MenuBarIcon.batteryText(chargeAlertLevel)) while charging")
+                    Text("Shows one notification each time a charging phone gets there, for example to unplug it at 80% and spare the battery. At 100%, it says the phone is fully charged.")
+                }
+                Stepper(value: $chargeAlertLevel, in: BatteryPlugin.chargeAlertLevels, step: BatteryPlugin.chargeAlertStep) {
+                    HStack {
+                        Text("Charge level")
+                        Spacer()
+                        Text(MenuBarIcon.batteryText(chargeAlertLevel))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!alertsWhenCharged)
                 Toggle(isOn: $lockWhenPhoneLeaves) {
                     Text("Lock this Mac when your phone leaves")
                     Text("Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.")

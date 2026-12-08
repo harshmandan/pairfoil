@@ -141,6 +141,50 @@ import ScreenCaptureKit
         }
     }
 
+    /// The states with no phone to show: none paired, nearby only, pairing,
+    /// paired but away. Run alone with
+    /// -only-testing:PairfoilTests/UISnapshots/renderEmptyStates().
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderEmptyStates() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        // A demo model that has searched and stopped, so no spinner shows.
+        func model(nearby: [DeviceViewModel] = [], away: [DeviceViewModel] = []) -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.availableDevices = nearby
+            model.offlineDevices = away
+            model.lookingDuration = .zero
+            return model
+        }
+        let pairing = DeviceViewModel.mockAvailablePhone()
+        pairing.isAwaitingPairing = true
+        pairing.pairingVerificationKey = "54DC916E"
+
+        let popovers: [(String, PairfoilAppModel)] = [
+            ("none", model()),
+            ("nearby", model(nearby: [.mockAvailablePhone()])),
+            ("pairing", model(nearby: [pairing])),
+            ("away", model(away: [.mockOfflinePhone()])),
+        ]
+        for dark in [false, true] {
+            for (name, appModel) in popovers {
+                try await render(MenuBarView(appModel: appModel), size: CGSize(width: 340, height: 460), dark: dark,
+                                 titled: false, to: dir.appendingPathComponent("empty-menubar-\(name)-\(dark ? "dark" : "light").png"))
+            }
+        }
+        try await render(MainWindowView(appModel: model(nearby: [.mockAvailablePhone()])), size: CGSize(width: 1100, height: 760),
+                         dark: false, to: dir.appendingPathComponent("empty-main-nearby-light.png"))
+        try await render(DevicesSettings(viewModel: SettingsViewModel(isMock: true), page: .constant(nil), appModel: model()),
+                         size: CGSize(width: 600, height: 400), dark: false,
+                         to: dir.appendingPathComponent("empty-settings-devices-light.png"))
+        try await render(PairPhoneSheet(appModel: model(nearby: [.mockAvailablePhone(), pairing])),
+                         size: CGSize(width: 460, height: 420), dark: false, titled: false,
+                         to: dir.appendingPathComponent("empty-settings-pair-sheet-light.png"))
+        try await render(GeneralSettings(viewModel: SettingsViewModel(isMock: true)), size: CGSize(width: 600, height: 1900),
+                         dark: false, to: dir.appendingPathComponent("empty-settings-general-light.png"))
+    }
+
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
     private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, to url: URL) async throws {

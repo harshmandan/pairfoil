@@ -73,6 +73,20 @@ extension View {
         }
     }
 
+    /// A small text button for the one action a row is for (Pair): the
+    /// prominent glass on macOS 26, bordered-prominent before. System
+    /// styles, so it hovers, presses, dims and takes keyboard focus as any
+    /// other control. Left to the automatic style, a button in the menu
+    /// bar's panel drew as a flat capsule with no hover or pressed look.
+    @ViewBuilder
+    func glassProminentButton() -> some View {
+        if #available(macOS 26.0, *) {
+            self.buttonStyle(.glassProminent)
+        } else {
+            self.buttonStyle(.borderedProminent)
+        }
+    }
+
 }
 
 /// A round glass button with a symbol, and optionally a caption under it.
@@ -116,11 +130,17 @@ struct GlassCircleButton: View {
                     .buttonBorderShape(.circle)
             }
         } else {
-            Button(action: action) { label }
-                .buttonStyle(.plain)
-                .foregroundStyle(isProminent ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-                .background(isProminent ? AnyShapeStyle(.tint) : AnyShapeStyle(.regularMaterial), in: .circle)
-                .overlay(Circle().strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
+            // System bordered styles in a circle, not a plain button over a
+            // drawn circle: those showed no pressed or disabled look.
+            if isProminent {
+                Button(action: action) { label }
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+            } else {
+                Button(action: action) { label }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.circle)
+            }
         }
     }
 }

@@ -165,7 +165,9 @@ struct MainWindowView: View {
                 onSelectSection: { appModel.show($0, of: device.id) },
                 onConnectByIP: { appModel.isShowingConnectByIP = true }
             )
-        } else if appModel.allDevices.isEmpty {
+        } else if !appModel.hasPairedPhone {
+            // Also with phones nearby: the page lists them to pair, and
+            // it's where the window goes back to once the last is unpaired.
             OnboardingView(appModel: appModel) {
                 appModel.isShowingConnectByIP = true
             }
@@ -220,6 +222,15 @@ struct DeviceSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .overlay {
+            // An empty sidebar read as still loading; the page beside it
+            // says how to pair.
+            if appModel.allDevices.isEmpty {
+                Text("No Phones")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
         .toolbar {
             ToolbarItem {
                 Button("Connect by Address…", systemImage: "plus", action: onConnectByIP)

@@ -40,9 +40,9 @@ struct PairfoilCommands: Commands {
             if let gallery = visibleGallery {
                 Button("Refresh Photos") { gallery.refresh() }
                     .keyboardShortcut("r")
-                Button("Look for Devices") { appModel.refreshDiscovery() }
+                Button("Look for Phones") { appModel.lookForPhones() }
             } else {
-                Button("Look for Devices") { appModel.refreshDiscovery() }
+                Button("Look for Phones") { appModel.lookForPhones() }
                     .keyboardShortcut("r")
             }
 

@@ -15,6 +15,10 @@ struct DevicesSettings: View {
     @Bindable var viewModel: SettingsViewModel
     /// The phone whose page is open; nil for the list.
     @Binding var page: String?
+    /// Nearby phones and pairing, for Pair a Phone. The live model unless
+    /// demo data is given.
+    var appModel: PairfoilAppModel = .shared
+    @State private var isPairing = false
 
     var body: some View {
         // Read each time, not kept: the page must see the stored device as
@@ -23,6 +27,7 @@ struct DevicesSettings: View {
             DeviceSettingsPage(viewModel: viewModel, device: device) { self.page = nil }
         } else {
             list
+                .sheet(isPresented: $isPairing) { PairPhoneSheet(appModel: appModel) }
         }
     }
 
@@ -30,8 +35,12 @@ struct DevicesSettings: View {
         Form {
             Section {
                 if viewModel.pairedDevices.isEmpty {
-                    Text("No paired devices. Pair from KDE Connect on your phone, or from the Pairfoil window.")
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("No phones paired yet")
+                        Text(PairingHelp.howTo)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 ForEach(viewModel.pairedDevices) { device in
                     Button { page = device.deviceId } label: {
@@ -55,6 +64,12 @@ struct DevicesSettings: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Settings for \(device.deviceName)")
+                }
+                // Pairing from here too, not only from the menu bar and the
+                // window: Settings is where people look for it.
+                HStack {
+                    Spacer()
+                    Button(viewModel.pairedDevices.isEmpty ? "Pair a Phone…" : "Pair Another Phone…") { isPairing = true }
                 }
             } footer: {
                 Text("Each phone has its own switches: what it shows on this Mac, and what it may do here.")

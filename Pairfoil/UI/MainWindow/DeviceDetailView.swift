@@ -209,10 +209,12 @@ struct OfflineDeviceView: View {
                 .multilineTextAlignment(.center)
 
             HStack(spacing: 12) {
-                Button("Look Again") { appModel.refreshDiscovery() }
+                PhoneSearchButton(appModel: appModel, title: "Look Again")
                 Button("Connect by Address…", action: onConnectByIP)
+                    .controlSize(.small)
+                    .glassButton()
             }
-            .controlSize(.large)
+            .frame(minHeight: 28)
 
             Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                 .buttonStyle(.link)
@@ -275,8 +277,40 @@ struct OnboardingView: View {
             }
             .frame(width: 400, alignment: .leading)
 
+            // Phones that answered, to pair from here, as from the menu
+            // bar. The spinner turns only while a search runs.
+            if !appModel.availableDevices.isEmpty {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(appModel.availableDevices) { NearbyPhoneRow(device: $0) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(6)
+                } label: {
+                    Text("Nearby Phones")
+                }
+                .frame(width: 460)
+            }
+
+            VStack(spacing: 10) {
+                if !appModel.isLooking, appModel.availableDevices.isEmpty {
+                    Text("No phones found nearby yet.")
+                        .foregroundStyle(.secondary)
+                }
+                HStack(spacing: 12) {
+                    PhoneSearchButton(appModel: appModel)
+                    Button("Connect by Address…", action: onConnectByIP)
+                        .controlSize(.small)
+                        .glassButton()
+                }
+                .frame(minHeight: 28)
+                Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
+                    .buttonStyle(.link)
+            }
+
             // macOS asks for Local Network on its own as Pairfoil starts
-            // looking; this says why, and what's on, before anything else.
+            // looking; this says why, and what's on. Under the nearby
+            // phones, so pairing stays in view without scrolling.
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     MacPermissionRows()
@@ -287,20 +321,10 @@ struct OnboardingView: View {
                 Text("What Pairfoil uses on this Mac")
             }
             .frame(width: 460)
-
-            VStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                        .accessibilityHidden(true)
-                    Text("Looking for devices…")
-                        .foregroundStyle(.secondary)
-                }
-                Button("Phone not showing up? Connect by Address…", action: onConnectByIP)
-                    .buttonStyle(.link)
-                Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
-                    .buttonStyle(.link)
-            }
         }
+        // The window coming forward starts the service searching; the
+        // spinner shows for that while.
+        .onAppear { appModel.showLooking() }
     }
 
     private func step(_ number: Int, _ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View {

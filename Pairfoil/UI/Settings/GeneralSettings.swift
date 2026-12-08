@@ -42,7 +42,7 @@ struct GeneralSettings: View {
             batterySection
             callsAndMediaSection
             awaySection
-            PauseSection()
+            PauseSection(hasPairedPhone: !viewModel.pairedDevices.isEmpty)
 
             RestoreDefaultsSection(message: "Every setting in General goes back to how it came. Open at login, your phones' pairings and their own settings stay as they are.") {
                 SettingsReset.restore(.general)
@@ -228,6 +228,9 @@ private struct RingtoneRow: View {
 /// Pause Pairfoil, also in the menu bar: what it holds back, and the
 /// buttons to start or end it.
 private struct PauseSection: View {
+    /// With no phone paired there's nothing to pause, so the buttons are
+    /// off and say why. A pause already running can still be ended.
+    let hasPairedPhone: Bool
     private let pause = PairfoilPause.shared
 
     var body: some View {
@@ -242,11 +245,17 @@ private struct PauseSection: View {
                 }
             } else {
                 HStack {
-                    Text("Not paused")
+                    if hasPairedPhone {
+                        Text("Not paused")
+                    } else {
+                        Text("Pair a phone first. There's nothing to pause yet.")
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button("Pause for 1 Hour") { pause.pause(for: 3600) }
                     Button("Pause Until Tomorrow") { pause.pauseUntilTomorrow() }
                 }
+                .disabled(!hasPairedPhone)
             }
         } header: {
             Text("Pause Pairfoil")

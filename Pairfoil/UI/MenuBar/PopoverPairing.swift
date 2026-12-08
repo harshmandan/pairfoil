@@ -39,42 +39,62 @@ struct PopoverPairRequest: View {
                     } label: {
                         Text("Decline").frame(maxWidth: .infinity)
                     }
+                    .glassButton()
                     Button {
                         appModel.acceptIncomingPairRequest(request)
                     } label: {
                         Text("Pair").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .glassProminentButton()
                 }
             }
         }
     }
 }
 
-/// No phone connected: none paired yet, or the paired ones are away.
+/// No phone connected: none paired yet, or the paired ones are away. Says
+/// which, how to fix it, and offers the search and Connect by Address. A
+/// spinner shows only while a search runs, never for good.
 struct PopoverEmpty: View {
     let appModel: PairfoilAppModel
+    let connectByAddress: () -> Void
+
+    private var isAway: Bool { appModel.hasPairedPhone }
 
     var body: some View {
         PopoverCard {
-            HStack(spacing: 10) {
-                // The text beside it says it's looking.
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(appModel.offlineDevices.isEmpty ? "No Devices" : "Not Connected")
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isAway ? "Not Connected" : "No Phone Paired")
                         .font(.subheadline.weight(.medium))
-                    Text(appModel.offlineDevices.isEmpty
-                         ? "Open KDE Connect on your phone to pair."
-                         : "Looking for \(appModel.offlineDevices.map(\.name).formatted(.list(type: .or)))…")
+                        .accessibilityAddTraits(.isHeader)
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    PhoneSearchButton(appModel: appModel, title: isAway ? "Look Again" : "Look for Phones")
+                    Button("Connect by Address…", action: connectByAddress)
+                        .controlSize(.small)
+                        .glassButton()
+                    Spacer(minLength: 0)
+                }
             }
         }
+    }
+
+    private var detail: String {
+        if isAway {
+            let names = appModel.offlineDevices.map(\.name).formatted(.list(type: .or))
+            return String(localized: "Open KDE Connect on \(names) and check it's on the same Wi-Fi as this Mac.")
+        }
+        // Once a search has run and found nothing, say so, so the empty
+        // list below doesn't read as still loading.
+        if !appModel.isLooking, appModel.availableDevices.isEmpty {
+            return String(localized: "No phones found nearby. \(PairingHelp.howTo)")
+        }
+        return PairingHelp.howTo
     }
 }
 
@@ -89,27 +109,7 @@ struct PopoverNearby: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(appModel.availableDevices) { device in
-                    HStack(spacing: 10) {
-                        DeviceSymbol(type: device.deviceType, isActive: false)
-                            .frame(width: 20)
-                        Text(device.name)
-                            .lineLimit(1)
-                        Spacer()
-                        if device.isAwaitingPairing {
-                            ProgressView().controlSize(.small)
-                                .accessibilityLabel("Waiting for \(device.name)")
-                        } else {
-                            Button("Pair") { device.pair() }
-                                .controlSize(.small)
-                                .accessibilityLabel("Pair with \(device.name)")
-                        }
-                    }
-                    if device.isAwaitingPairing, let key = device.pairingVerificationKey {
-                        VerificationKeyView(key: key, deviceName: device.name, compact: true)
-                            .padding(.leading, 30)
-                    }
-                }
+                ForEach(appModel.availableDevices) { NearbyPhoneRow(device: $0) }
             }
         }
     }

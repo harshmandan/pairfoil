@@ -145,7 +145,8 @@ struct NotificationsSettings: View {
         Section {
             let devices = viewModel.pairedDevices
             if filterDevices.isEmpty {
-                Text("No filters.")
+                // Filters belong to a phone; with none, Add Filter can't show.
+                Text(devices.isEmpty ? "No filters. Pair a phone to add one." : "No filters.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(filterDevices, id: \.deviceId) { entry in

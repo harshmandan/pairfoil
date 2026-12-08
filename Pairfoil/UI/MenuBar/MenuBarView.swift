@@ -71,8 +71,11 @@ struct MenuBarView: View {
                 PopoverIdentityProblem(message: problem)
                     .staggeredEntrance(1)
             } else {
-                PopoverEmpty(appModel: appModel)
-                    .staggeredEntrance(1)
+                PopoverEmpty(appModel: appModel) {
+                    appModel.isShowingConnectByIP = true
+                    openMainWindow()
+                }
+                .staggeredEntrance(1)
             }
 
             if !appModel.availableDevices.isEmpty {
@@ -90,7 +93,7 @@ struct MenuBarView: View {
                         UpdateController.shared.showWindow()
                     }
                 }
-                PopoverPause()
+                PopoverPause(canPause: appModel.canPause)
                 PopoverKeepAwake()
                 MenuRow(title: "Open Pairfoil", systemImage: "macwindow") { openMainWindow() }
                 MenuRow(title: "Settings…", systemImage: "gearshape", shortcut: ",") {
@@ -146,7 +149,10 @@ struct MenuBarView: View {
         // Pairfoil's windows becomes key, the popover's included, so each
         // opening counts as the user looking. This one ran only on the
         // first opening, and doubled the service's.
-        .onAppear(perform: readClipboard)
+        .onAppear {
+            readClipboard()
+            showSearchIfEmpty()
+        }
         .readingWindow(into: popoverWindow)
         // The popover is kept between openings, so onAppear runs only once;
         // the clipboard is read again each time it's shown. Only when the
@@ -157,10 +163,18 @@ struct MenuBarView: View {
             readClipboard()
             // Each opening is a look at the phone; it throttles itself.
             if let device = appModel.primaryDevice { RecentPhotos.shared.refreshIfStale(device) }
+            showSearchIfEmpty()
             // The popover is kept between openings, and would open with
             // the row last chosen still highlighted.
             focus = .popover
         }
+    }
+
+    /// With no phone connected, opening the popover starts the service
+    /// searching (it counts as the user looking), so the empty card shows
+    /// its spinner for that while, then offers to look again.
+    private func showSearchIfEmpty() {
+        if appModel.primaryDevice == nil { appModel.showLooking() }
     }
 
     /// Moves the highlight to the next or previous menu row, from the top
@@ -231,6 +245,9 @@ private struct PopoverKeepAwake: View {
 /// Pausing Pairfoil for a while, or resuming it. A view of its own, so
 /// pausing redraws only these rows.
 private struct PopoverPause: View {
+    /// False with no phone paired: there's nothing to pause. A pause
+    /// already running can still be ended.
+    let canPause: Bool
     var pause = PairfoilPause.shared
 
     var body: some View {
@@ -239,7 +256,7 @@ private struct PopoverPause: View {
                     detail: "Paused until \(Self.endText(until))") {
                 pause.resume()
             }
-        } else {
+        } else if canPause {
             MenuRow(title: "Pause for 1 Hour", systemImage: "pause.circle") {
                 pause.pause(for: 3600)
             }

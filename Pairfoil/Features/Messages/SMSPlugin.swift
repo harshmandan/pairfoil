@@ -236,7 +236,6 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         if let targetThreadId = threadId {
             let optimisticMessage = SMSMessage(
                 id: UUID(),
-                event: 1,
                 body: text,
                 addresses: addresses,
                 date: Date(),

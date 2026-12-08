@@ -33,7 +33,6 @@ nonisolated struct SMSAttachment: Identifiable, Sendable, Equatable {
 
 nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     let id: UUID
-    let event: Int
     let body: String
     let addresses: [String]
     let date: Date
@@ -75,7 +74,6 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
 
     init(
         id: UUID = UUID(),
-        event: Int = 1,
         body: String,
         addresses: [String],
         date: Date,
@@ -86,7 +84,6 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         attachments: [SMSAttachment] = []
     ) {
         self.id = id
-        self.event = event
         self.body = body
         self.addresses = addresses
         self.date = date
@@ -99,7 +96,6 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
 
     nonisolated static func from(dictionary dict: [String: Any]) -> SMSMessage? {
         let body = (dict["body"] as? String) ?? ""
-        let event = integer(dict["event"]).map(Int.init) ?? 1
         let type = integer(dict["type"]).map(Int.init) ?? 1
         let threadId = integer(dict["thread_id"]) ?? 0
 
@@ -144,7 +140,6 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         }
 
         var message = SMSMessage(
-            event: event,
             body: body,
             addresses: addressList,
             date: date,

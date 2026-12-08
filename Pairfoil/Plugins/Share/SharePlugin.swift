@@ -21,13 +21,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// Files arriving together, by device, while they arrive.
     @Published private(set) var incomingBatches: [String: IncomingBatch] = [:]
 
-    nonisolated private let lock = NSLock()
-    // nonisolated(unsafe) is safe for these three: every access holds `lock`.
+    nonisolated let lock = NSLock()
+    // nonisolated(unsafe) is safe for these four: every access holds `lock`.
     nonisolated(unsafe) private var pendingIncomingItems: [Int64: TransferItem] = [:]
-    nonisolated(unsafe) private var activeUploaders: [UUID: PayloadUploader] = [:]
+    nonisolated(unsafe) var activeUploaders: [UUID: PayloadUploader] = [:]
     /// Downloads in progress, by the packet that announced them.
     nonisolated(unsafe) private var activeDownloads: [Int64: PayloadDownloader.Handle] = [:]
-    nonisolated private let sendQueue = DispatchQueue(label: "com.harshmandan.pairfoil.share.send", qos: .userInitiated)
+    /// Folders and packages being sent, by their row.
+    nonisolated(unsafe) var activeJobs: [UUID: SendJob] = [:]
+    nonisolated let sendQueue = DispatchQueue(label: "com.harshmandan.pairfoil.share.send", qos: .userInitiated)
 
     // MARK: - Packet Handling
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
@@ -98,7 +100,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Changes a listed transfer on the main queue, where the list is read.
-    nonisolated private func updateTransfer(_ id: UUID?, _ change: @escaping @Sendable (inout TransferItem) -> Void) {
+    nonisolated func updateTransfer(_ id: UUID?, _ change: @escaping @Sendable (inout TransferItem) -> Void) {
         DispatchQueue.main.async {
             guard let index = self.transfers.firstIndex(where: { $0.id == id }) else { return }
             change(&self.transfers[index])
@@ -109,7 +111,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// list doesn't grow for as long as Pairfoil runs.
     private static let transferHistoryLimit = 50
 
-    private func addTransfer(_ item: TransferItem) {
+    func addTransfer(_ item: TransferItem) {
         transfers.insert(item, at: 0)
         guard transfers.count > Self.transferHistoryLimit,
               let oldestFinished = transfers.lastIndex(where: { $0.status != .transferring }) else { return }
@@ -268,30 +270,100 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         // has a new connection.
         let service = PairfoilService.shared
         let currentConnection: @Sendable (String) -> DeviceConnection? = { service.connection(for: $0) }
-        sendQueue.async { [weak self] in
+        let sftp = service.sftpPlugin
+        let target = SendTarget(deviceId: deviceId, deviceName: deviceName, connection: connection,
+                                currentConnection: currentConnection,
+                                phoneStorage: {
+                                    // The per-device switch for the phone's file server.
+                                    guard service.isPluginEnabled(.sftp, for: deviceId) else { return nil }
+                                    return SFTPTransport(deviceId: deviceId, plugin: sftp)
+                                })
+        // Rows for packages, made now so a slow zip shows at once.
+        var packages: [(url: URL, item: TransferItem, job: SendJob)] = []
+        var others: [URL] = []
+        for url in urls {
+            if case .folder = Self.sendCheck(url), FolderWalk.isPackage(url.resolvingSymlinksInPath()) {
+                let item = TransferItem(deviceId: deviceId, deviceName: deviceName, filename: PackageZip.zipName(for: url),
+                                        totalBytes: 0, direction: .outgoing, status: .transferring, localURL: url,
+                                        isPreparing: true)
+                packages.append((url, item, register(item)))
+            } else {
+                others.append(url)
+            }
+        }
+        sendQueue.async { [weak self, packages, others] in
             guard let self else { return }
             // Announce the files as one batch, as the official desktop client
             // does: every packet carries the batch's file count and total size.
             // Without them, KDE Connect on Android treats each file as a
             // separate legacy transfer, and in a multi-file send it kept only
             // the last one.
-            var files: [(url: URL, file: URL, size: Int64)] = []
+            var files: [(url: URL, file: URL, name: String, size: Int64, row: UUID?)] = []
             var folders: [URL] = []
-            for url in urls {
+            for url in others {
                 switch Self.sendCheck(url) {
-                case .file(let file, let size): files.append((url, file, size))
+                case .file(let file, let size): files.append((url, file, url.lastPathComponent, size, nil))
                 case .folder: folders.append(url)
                 case .unreadable: PairfoilLog("[SharePlugin] Skipping unreadable file \(url.path)")
                 }
             }
-            if !folders.isEmpty {
-                DispatchQueue.main.async { self.refuseFolders(folders, deviceId: deviceId, deviceName: deviceName) }
+            // A package is one document to the person, and the phone has no
+            // use for its insides, so it goes as one zip with the other files.
+            var zips: [URL] = []
+            for package in packages {
+                guard let zip = self.zip(package.url, item: package.item, job: package.job) else { continue }
+                zips.append(zip)
+                let size = (try? FileManager.default.attributesOfItem(atPath: zip.path)[.size] as? NSNumber)?.int64Value ?? 0
+                files.append((package.url, zip, zip.lastPathComponent, size, package.item.id))
             }
-            let batch = Batch(numberOfFiles: files.count, totalPayloadSize: files.reduce(0) { $0 + $1.size })
-            for (url, file, _) in files {
-                self.sendSingleFileSynchronously(url: url, file: file, batch: batch, deviceId: deviceId, deviceName: deviceName,
-                                                 connection: connection, currentConnection: currentConnection)
+            let batch = ShareBatch(numberOfFiles: files.count, totalPayloadSize: files.reduce(0) { $0 + $1.size })
+            for file in files {
+                self.sendSingleFileSynchronously(url: file.url, file: file.file, name: file.name, existingRow: file.row,
+                                                 batch: batch, target: target)
             }
+            for zip in zips { try? FileManager.default.removeItem(at: zip.deletingLastPathComponent()) }
+            for folder in folders {
+                self.sendFolderSynchronously(folder, target: target)
+            }
+        }
+    }
+
+    /// Lists a row whose send can be cancelled as a whole.
+    func register(_ item: TransferItem) -> SendJob {
+        let job = SendJob()
+        lock.withLock { activeJobs[item.id] = job }
+        addTransfer(item)
+        return job
+    }
+
+    /// The row's send has finished, or moved on to a step that cancels another way.
+    nonisolated func unregister(_ id: UUID) {
+        lock.withLock { _ = activeJobs.removeValue(forKey: id) }
+    }
+
+    /// Zips a package for sending, or nil, with its row saying why, if it
+    /// couldn't be or was cancelled.
+    nonisolated private func zip(_ package: URL, item: TransferItem, job: SendJob) -> URL? {
+        do {
+            let zip = try PackageZip.zip(package.resolvingSymlinksInPath(), into: PackageZip.stagingFolder()) { process in
+                job.onCancel { if process.isRunning { process.terminate() } }
+            }
+            guard !job.isCancelled else {
+                try? FileManager.default.removeItem(at: zip.deletingLastPathComponent())
+                throw PackageZip.Failure.cancelled
+            }
+            // From here the file send's own uploader is what a cancel stops.
+            unregister(item.id)
+            return zip
+        } catch {
+            unregister(item.id)
+            PairfoilLog("[SharePlugin] Couldn't zip \(package.lastPathComponent): \(error)")
+            let cancelled = job.isCancelled
+            updateTransfer(item.id) {
+                $0.isPreparing = false
+                $0.status = cancelled ? .cancelled : .failed(error.localizedDescription)
+            }
+            return nil
         }
     }
 
@@ -299,8 +371,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     nonisolated enum SendCheck: Equatable {
         /// A regular file: the file itself (a symlink's target) and its size.
         case file(URL, size: Int64)
-        /// A folder or a package (an app, a Pages document): the phone would
-        /// get one broken file, since only single files can be sent.
+        /// A folder or a package (an app, a Pages document): a share packet
+        /// carries one file, so these are walked or zipped first.
         case folder
         case unreadable
     }
@@ -324,64 +396,56 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
-    /// Folders and packages aren't sent. Each shows as a failed transfer,
-    /// in the Files pane a drop on the window opens, and a notification
-    /// says so for a drop on the menu bar, where transfers aren't listed.
-    private func refuseFolders(_ folders: [URL], deviceId: String, deviceName: String) {
-        let reason = String(localized: "Folders and packages can't be sent. Send the files inside instead.")
-        for folder in folders {
-            addTransfer(TransferItem(deviceId: deviceId, deviceName: deviceName, filename: folder.lastPathComponent,
-                                     totalBytes: 0, direction: .outgoing, status: .failed(reason), localURL: folder))
-        }
-        let what = folders.count == 1 ? folders[0].lastPathComponent : String(localized: "\(folders.count) folders")
-        notify(title: String(localized: "Couldn't send \(what)"), body: reason)
-        PairfoilLog("[SharePlugin] Refused \(folders.count) folder(s) or package(s) for \(deviceName)")
+    /// Where a send goes, looked up again for each file where it can change.
+    nonisolated struct SendTarget: Sendable {
+        let deviceId: String
+        let deviceName: String
+        let connection: DeviceConnection
+        let currentConnection: @Sendable (String) -> DeviceConnection?
+        /// The phone's file server, when it's turned on for the device.
+        let phoneStorage: @Sendable () -> (any PhoneFileTransport)?
     }
 
-    /// The whole multi-file send, announced in every file's packet.
-    private struct Batch {
-        let numberOfFiles: Int
-        let totalPayloadSize: Int64
-    }
-
-    /// Sends `file` (the target, if `url` is a symlink) under `url`'s name,
-    /// the name the person dropped or picked.
-    nonisolated private func sendSingleFileSynchronously(url: URL, file: URL, batch: Batch, deviceId: String, deviceName: String,
-                                                         connection: DeviceConnection,
-                                                         currentConnection: (String) -> DeviceConnection?) {
+    /// Sends `file` (the target, if `url` is a symlink) as `name`, the name
+    /// the person dropped or picked. `existingRow` is a package's row, made
+    /// while it was zipped; other files get their row here.
+    nonisolated private func sendSingleFileSynchronously(url: URL, file: URL, name filename: String, existingRow: UUID?,
+                                                         batch: ShareBatch, target: SendTarget) {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
               let size = (attributes[.size] as? NSNumber)?.int64Value else {
             PairfoilLog("[SharePlugin] Failed to read attributes for file \(url.path)")
+            if let existingRow { updateTransfer(existingRow) { $0.status = .failed(String(localized: "The file can't be read.")) } }
             return
         }
 
-        let itemId = UUID()
-        let filename = url.lastPathComponent
-        let item = TransferItem(
-            id: itemId,
-            deviceId: deviceId,
-            deviceName: deviceName,
-            filename: filename,
-            totalBytes: size,
-            direction: .outgoing,
-            status: .transferring,
-            localURL: url
-        )
-
-        DispatchQueue.main.async {
-            self.addTransfer(item)
+        let itemId = existingRow ?? UUID()
+        if let existingRow {
+            updateTransfer(existingRow) {
+                $0.totalBytes = size
+                $0.isPreparing = false
+            }
+        } else {
+            let item = TransferItem(
+                id: itemId,
+                deviceId: target.deviceId,
+                deviceName: target.deviceName,
+                filename: filename,
+                totalBytes: size,
+                direction: .outgoing,
+                status: .transferring,
+                localURL: url
+            )
+            DispatchQueue.main.async {
+                self.addTransfer(item)
+            }
         }
 
-        // Announced on the device's current connection, and once more if the
-        // phone never picked it up: when it reconnects mid-send (switching
-        // from Wi-Fi to Tailscale, say), an announcement on the old connection
-        // is lost.
-        var result: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
-        for attempt in 1...2 {
-            let current = currentConnection(deviceId) ?? connection
-            result = upload(url: url, file: file, attributes: attributes, batch: batch, itemId: itemId, size: size, connection: current)
-            guard case .failure(PayloadError.connectionTimeout) = result, attempt == 1 else { break }
-            PairfoilLog("[SharePlugin] \(deviceName) didn't pick up \(filename); announcing it again")
+        let result = uploadAnnouncingAgain(file: file, name: filename, attributes: attributes, batch: batch, uploaderId: itemId,
+                                           target: target) { [weak self] progress in
+            self?.updateTransfer(itemId) {
+                $0.progress = progress
+                $0.transferredBytes = Int64(Double(size) * progress)
+            }
         }
 
         updateTransfer(itemId) { [result] in
@@ -398,11 +462,29 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
+    /// Announced on the device's current connection, and once more if the
+    /// phone never picked it up: when it reconnects mid-send (switching
+    /// from Wi-Fi to Tailscale, say), an announcement on the old connection
+    /// is lost.
+    nonisolated func uploadAnnouncingAgain(file: URL, name filename: String, attributes: [FileAttributeKey: Any], batch: ShareBatch,
+                                           uploaderId: UUID, target: SendTarget,
+                                           onProgress: @escaping @Sendable (Double) -> Void) -> Result<Void, Error> {
+        var result: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
+        for attempt in 1...2 {
+            let current = target.currentConnection(target.deviceId) ?? target.connection
+            result = upload(file: file, name: filename, attributes: attributes, batch: batch, itemId: uploaderId,
+                            connection: current, onProgress: onProgress)
+            guard case .failure(PayloadError.connectionTimeout) = result, attempt == 1 else { break }
+            PairfoilLog("[SharePlugin] \(target.deviceName) didn't pick up \(filename); announcing it again")
+        }
+        return result
+    }
+
     /// Offers one file on a payload port, announces it, and waits until the
     /// phone has fetched it or gave up.
-    nonisolated private func upload(url: URL, file: URL, attributes: [FileAttributeKey: Any], batch: Batch, itemId: UUID, size: Int64,
-                        connection: DeviceConnection) -> Result<Void, Error> {
-        let filename = url.lastPathComponent
+    nonisolated private func upload(file: URL, name filename: String, attributes: [FileAttributeKey: Any], batch: ShareBatch,
+                                    itemId: UUID, connection: DeviceConnection,
+                                    onProgress: @escaping @Sendable (Double) -> Void) -> Result<Void, Error> {
         let uploader = PayloadUploader()
         lock.withLock {
             self.activeUploaders[itemId] = uploader
@@ -422,14 +504,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             onReady: { offer in
                 let packet = NetworkPacket(
                     type: Self.shareRequestType,
-                    body: [
-                        "filename": filename,
-                        "creationTime": Int64(creationDate.timeIntervalSince1970 * 1000),
-                        "lastModified": Int64(modDate.timeIntervalSince1970 * 1000),
-                        "open": false,
-                        "numberOfFiles": batch.numberOfFiles,
-                        "totalPayloadSize": batch.totalPayloadSize
-                    ],
+                    body: Self.fileShareBody(filename: filename, created: creationDate, modified: modDate, batch: batch),
                     payloadSize: offer.size,
                     payloadTransferInfo: ["port": Int(offer.port)]
                 )
@@ -437,12 +512,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 connection.send(packet: packet)
                 PairfoilLog("[SharePlugin] Sent share request announcement for \(filename) on port \(offer.port)")
             },
-            onProgress: { [weak self] progress in
-                self?.updateTransfer(itemId) {
-                    $0.progress = progress
-                    $0.transferredBytes = Int64(Double(size) * progress)
-                }
-            },
+            onProgress: onProgress,
             onComplete: { [weak self] result in
                 self?.lock.withLock {
                     _ = self?.activeUploaders.removeValue(forKey: itemId)
@@ -472,6 +542,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// Stops a file being sent or received.
     func cancelTransfer(id: UUID) {
+        let job = lock.withLock { activeJobs.removeValue(forKey: id) }
+        job?.cancel()
         lock.withLock {
             if let uploader = activeUploaders.removeValue(forKey: id) {
                 uploader.cancel()
@@ -522,7 +594,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// A banner about something from a device names it in `userInfo`
     /// ("deviceId"), so unpairing the device can take the banner down.
-    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil) {
+    func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body

@@ -354,7 +354,7 @@ struct SendFileCheckTests {
         #expect(SharePlugin.sendCheck(file) == .file(file.resolvingSymlinksInPath(), size: 100_000))
     }
 
-    @Test func refusesFoldersAndPackages() throws {
+    @Test func seesFoldersAndPackagesAsFolders() throws {
         let folder = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let package = folder.appendingPathComponent("Report.pages", isDirectory: true)

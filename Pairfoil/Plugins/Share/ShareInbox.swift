@@ -91,9 +91,6 @@ final class ShareInbox {
         let total = shared.files.count + shared.links.count + shared.texts.count
         guard total > 0 else {
             PairfoilLog("[ShareInbox] Nothing sendable in \(entries.count) shared item(s)")
-            if shared.skippedFolders > 0 {
-                notify(title: String(localized: "Folders can't be sent"), body: String(localized: "Pairfoil sends files, not folders. Select the files inside instead."))
-            }
             return
         }
         guard let device = targetDevice(chosen: shared.deviceId) else { return }
@@ -103,7 +100,7 @@ final class ShareInbox {
         for link in shared.links { PairfoilService.shared.sendURL(link, to: device.id) }
         for text in shared.texts { PairfoilService.shared.sendText(text, to: device.id) }
 
-        notify(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count, skippedFolders: shared.skippedFolders))
+        notify(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count))
     }
 
     /// What the share extension handed over, still fresh enough to send.
@@ -111,7 +108,6 @@ final class ShareInbox {
         var files: [URL] = []
         var links: [URL] = []
         var texts: [String] = []
-        var skippedFolders = 0
         var deviceId: String?
     }
 
@@ -129,14 +125,9 @@ final class ShareInbox {
 
             switch kind {
             case "file":
-                guard let path = string(Key.path) else { continue }
-                var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { continue }
-                if isDirectory.boolValue {
-                    shared.skippedFolders += 1
-                } else {
-                    shared.files.append(URL(fileURLWithPath: path))
-                }
+                // Folders too: SharePlugin sends them whole, or zips a package.
+                guard let path = string(Key.path), FileManager.default.fileExists(atPath: path) else { continue }
+                shared.files.append(URL(fileURLWithPath: path))
             case "data":
                 if let data = item[Key.data],
                    let url = writeOutgoing(data, name: string(Key.name) ?? "Shared") {
@@ -183,15 +174,13 @@ final class ShareInbox {
         return device
     }
 
-    private func summary(files: [URL], links: Int, texts: Int, skippedFolders: Int) -> String {
+    private func summary(files: [URL], links: Int, texts: Int) -> String {
         var parts: [String] = []
         if files.count == 1 { parts.append(files[0].lastPathComponent) }
         if files.count > 1 { parts.append(String(localized: "\(files.count) files")) }
         if links > 0 { parts.append(links == 1 ? String(localized: "a link") : String(localized: "\(links) links")) }
         if texts > 0 { parts.append(texts == 1 ? String(localized: "some text") : String(localized: "\(texts) texts")) }
-        var body = parts.formatted(.list(type: .and))
-        if skippedFolders > 0 { body += String(localized: ". Folders were skipped.") }
-        return body
+        return parts.formatted(.list(type: .and))
     }
 
     private func writeOutgoing(_ data: Data, name: String) -> URL? {

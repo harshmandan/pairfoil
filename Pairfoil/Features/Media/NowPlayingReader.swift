@@ -56,7 +56,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     private var failures = 0
     private(set) var current: MacNowPlaying?
     /// The current track's artwork, read once per track.
-    private var artwork: (url: String, data: Data, mimeType: String)?
+    private var artwork: (url: String, data: Data)?
 
     private init() {
         // The reader is a separate process; it would outlive Pairfoil otherwise.
@@ -92,10 +92,10 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     }
 
     /// The artwork named `url`, if it's still the current track's.
-    func artwork(named url: String) -> (data: Data, mimeType: String)? {
+    func artwork(named url: String) -> Data? {
         queue.sync {
             guard let artwork, artwork.url == url else { return nil }
-            return (artwork.data, artwork.mimeType)
+            return artwork.data
         }
     }
 
@@ -255,14 +255,14 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
             guard let payload = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
                   let base64 = payload["artworkData"] as? String,
                   let raw = Data(base64Encoded: base64), !raw.isEmpty,
-                  let (data, mimeType) = Self.phoneReadable(raw) else { return }
+                  let (data, _) = Self.phoneReadable(raw) else { return }
             self.queue.async {
                 guard var state = self.current, state.trackKey == trackKey else { return }
                 // A name that changes with the image, so the phone never shows
                 // the previous track's art from its cache. KDE Connect on
                 // Android only asks the computer for file: and kdeconnect: URLs.
                 let url = "kdeconnect://artwork/\(data.hashValue.magnitude)"
-                self.artwork = (url, data, mimeType)
+                self.artwork = (url, data)
                 state.artworkURL = url
                 self.current = state
                 self.onChange?(state)

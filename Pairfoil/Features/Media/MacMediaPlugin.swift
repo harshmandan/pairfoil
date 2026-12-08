@@ -154,7 +154,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     private func sendArtwork(_ url: String, to connection: DeviceConnection) {
         guard let artwork = reader.artwork(named: url) else { return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-artwork-\(UUID().uuidString)")
-        guard (try? artwork.data.write(to: file)) != nil else { return }
+        guard (try? artwork.write(to: file)) != nil else { return }
 
         let id = UUID()
         let uploader = PayloadUploader()

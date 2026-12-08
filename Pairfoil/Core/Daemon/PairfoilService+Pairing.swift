@@ -87,7 +87,9 @@ extension PairfoilService {
             trigger: nil
         )
 
-        UNUserNotificationCenter.current().add(request) { error in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
             if let error = error {
                 PairfoilLog("[PairfoilService] Failed to post pairing notification: \(error)")
             }

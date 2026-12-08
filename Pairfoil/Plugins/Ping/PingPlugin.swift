@@ -28,7 +28,9 @@ final class PingPlugin: PairfoilPlugin {
             trigger: nil
         )
 
-        UNUserNotificationCenter.current().add(request) { error in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
             if let error = error {
                 PairfoilLog("[PingPlugin] Error delivering ping notification: \(error)")
             }

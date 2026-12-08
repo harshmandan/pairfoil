@@ -158,7 +158,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// or only those the phone is no longer showing.
     private func removeDeliveredBanners(deviceId: String, keepingListed: Bool) {
         let prefix = Self.identifier(deviceId: deviceId, id: "")
-        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable [weak self] delivered in
             let identifiers = delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
             guard !identifiers.isEmpty else { return }
             DispatchQueue.main.async { [weak self] in
@@ -447,7 +448,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         }
         let hash = packet.string(for: "payloadHash")
         let connectionId = ObjectIdentifier(connection)
-        Self.imageQueue.async {
+        Self.imageQueue.async { [weak self] in
             let png = NotificationImages.normalized(data)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.activeConnections[deviceId].map(ObjectIdentifier.init) == connectionId else { return }
@@ -491,7 +492,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// without a sound or a new banner. One that was cleared stays cleared.
     private func updateDeliveredBanner(_ item: PhoneNotification) {
         let identifier = Self.identifier(deviceId: item.deviceId, id: item.id)
-        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable [weak self] delivered in
             guard delivered.contains(where: { $0.request.identifier == identifier }) else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, let current = self.notifications[item.deviceId]?.first(where: { $0.id == item.id }) else { return }
@@ -569,7 +571,13 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     // UNUserNotificationCenterDelegate
-    func userNotificationCenter(
+    //
+    // UNUserNotificationCenter calls its delegate on its own callout queue,
+    // not the main thread. `willPresent` touches no state, so it answers on
+    // that queue. `didReceive` is the async variant: Swift's thunk runs it on
+    // the main actor and calls the completion handler when it returns, so
+    // the body needs no hops of its own.
+    nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
@@ -577,14 +585,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         completionHandler([.banner, .sound, .list])
     }
 
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         if response.notification.request.content.categoryIdentifier == UpdateController.notificationCategory {
-            Task { @MainActor in UpdateController.shared.showWindow() }
-            completionHandler()
+            UpdateController.shared.showWindow()
             return
         }
 
@@ -592,16 +595,10 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             let info = response.notification.request.content.userInfo
             let deviceId = info["deviceId"] as? String ?? ""
             let fingerprint = info["fingerprint"] as? String
-            DispatchQueue.main.async {
-                PairfoilService.shared.acceptIncomingPairRequest(deviceId: deviceId, fingerprint: fingerprint)
-            }
-            completionHandler()
+            PairfoilService.shared.acceptIncomingPairRequest(deviceId: deviceId, fingerprint: fingerprint)
             return
         } else if response.actionIdentifier == Self.pairRejectAction {
-            DispatchQueue.main.async {
-                PairfoilService.shared.rejectIncomingPairRequest()
-            }
-            completionHandler()
+            PairfoilService.shared.rejectIncomingPairRequest()
             return
         }
 
@@ -610,7 +607,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if let deviceId = userInfo["deviceId"] as? String {
                 TelephonyPlugin.muteRinger(deviceId: deviceId)
             }
-            completionHandler()
             return
         }
 
@@ -619,7 +615,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if let code = userInfo["code"] as? String, !code.isEmpty {
                 Self.copyToPasteboard(code)
             }
-            completionHandler()
             return
         }
 
@@ -631,18 +626,16 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                appName: userInfo["appName"] as? String ?? "",
                notificationId: id
            ) {
-            DispatchQueue.main.async {
-                guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
-                    PairfoilLog("[NotificationPlugin] Native WhatsApp is not installed")
-                    completionHandler()
-                    return
-                }
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.activates = true
-                NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
-                    if let error { PairfoilLog("[NotificationPlugin] Could not open native WhatsApp: \(error)") }
-                    completionHandler()
-                }
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+                PairfoilLog("[NotificationPlugin] Native WhatsApp is not installed")
+                return
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            } catch {
+                PairfoilLog("[NotificationPlugin] Could not open native WhatsApp: \(error)")
             }
             return
         }
@@ -651,19 +644,16 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         // can't be told which. Local, so it works once the phone has gone.
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let route = Self.messagesRoute(for: userInfo, body: response.notification.request.content.body) {
-            Task { @MainActor in
-                let deviceId = route.deviceId ?? PairfoilAppModel.shared.primaryDevice?.id
-                let threadId = deviceId.flatMap { deviceId in
-                    let service = PairfoilService.shared
-                    return SMSNotificationMatcher.threadId(
-                        title: route.title, text: route.text,
-                        threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
-                        contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
-                    )
-                }
-                PairfoilAppModel.shared.openMessages(deviceId: deviceId, threadId: threadId)
-                completionHandler()
+            let deviceId = route.deviceId ?? PairfoilAppModel.shared.primaryDevice?.id
+            let threadId = deviceId.flatMap { deviceId in
+                let service = PairfoilService.shared
+                return SMSNotificationMatcher.threadId(
+                    title: route.title, text: route.text,
+                    threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
+                    contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
+                )
             }
+            PairfoilAppModel.shared.openMessages(deviceId: deviceId, threadId: threadId)
             return
         }
 
@@ -674,7 +664,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if response is UNTextInputNotificationResponse {
                 Self.postReplyNotSent(appName: userInfo["appName"] as? String ?? "")
             }
-            completionHandler()
             return
         }
 
@@ -686,8 +675,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             dismiss(id: notifId, deviceId: deviceId, over: connection)
             PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
         }
-
-        completionHandler()
     }
 
     /// Who a text-message notification is from and what it says, or nil

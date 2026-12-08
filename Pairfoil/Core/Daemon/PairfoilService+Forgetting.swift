@@ -68,7 +68,8 @@ extension PairfoilService {
     /// notifications, calls and texts, pings, shared files and links, and
     /// its pairing request. They can hold what the phone showed.
     func removeBanners(of deviceId: String) {
-        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().getDeliveredNotifications { @Sendable delivered in
             let identifiers = delivered
                 .filter { Self.isBanner($0.request.identifier, userInfo: $0.request.content.userInfo, from: deviceId) }
                 .map(\.request.identifier)
@@ -76,7 +77,8 @@ extension PairfoilService {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
             }
         }
-        UNUserNotificationCenter.current().getPendingNotificationRequests { pending in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().getPendingNotificationRequests { @Sendable pending in
             let identifiers = pending
                 .filter { Self.isBanner($0.identifier, userInfo: $0.content.userInfo, from: deviceId) }
                 .map(\.identifier)

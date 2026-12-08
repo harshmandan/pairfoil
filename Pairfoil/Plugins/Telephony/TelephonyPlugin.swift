@@ -132,7 +132,8 @@ final class TelephonyPlugin: PairfoilPlugin {
         }
 
         let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request) { error in
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
             if let error {
                 PairfoilLog("[TelephonyPlugin] Failed to post notification: \(error)")
             }

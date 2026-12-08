@@ -172,9 +172,22 @@ nonisolated final class RPCServer: @unchecked Sendable {
               let program = try? reader.uint32(),
               let version = try? reader.uint32(),
               let procedure = try? reader.uint32(),
-              (try? reader.uint32()) != nil, (try? reader.opaque(maxLength: 400)) != nil, // credentials
+              let flavor = try? reader.uint32(), let credential = try? reader.opaque(maxLength: 400),
               (try? reader.uint32()) != nil, (try? reader.opaque(maxLength: 400)) != nil  // verifier
         else { return }
+
+        // Loopback alone lets every local process in, including other users'
+        // and sandboxed apps; only calls made on behalf of this user get through.
+        if let rejection = Self.authenticate(flavor: flavor, credential: credential, procedure: procedure) {
+            var reply = XDRWriter()
+            reply.uint32(xid)
+            reply.uint32(1) // REPLY
+            reply.uint32(1) // MSG_DENIED
+            reply.uint32(1) // AUTH_ERROR
+            reply.uint32(rejection.rawValue)
+            send(reply.data, on: connection)
+            return
+        }
 
         let call = RPCCall(xid: xid, program: program, version: version, procedure: procedure,
                            arguments: reader.rest)
@@ -200,6 +213,39 @@ nonisolated final class RPCServer: @unchecked Sendable {
             }
             self.send(reply.data, on: connection)
         }
+    }
+
+    /// Why a call's credentials were refused (auth_stat, RFC 5531).
+    enum AuthRejection: UInt32 {
+        case badCredential = 1
+        case tooWeak = 5
+    }
+
+    /// Checks a call's credentials: AUTH_SYS (AUTH_UNIX) from this user, or
+    /// from root. The kernel makes MNT and its own housekeeping calls as root
+    /// (uid 0, from a reserved port) even though mount_nfs runs as the user,
+    /// and root can read this user's files anyway, so letting it in gives
+    /// nothing away. The client states the uid itself, so this keeps out other
+    /// users and stray clients rather than a determined local attacker; the
+    /// secret export path (see PhoneNFSServer) is the other half.
+    ///
+    /// NULL is answered for anyone: it does nothing, and NFS clients ping it
+    /// with AUTH_NONE to see whether the server is up.
+    ///
+    /// No reserved-port check: with mount_nfs run as the user, only the
+    /// kernel's MNT calls come from a port below 1024; mount_nfs's own MNT and
+    /// all the NFS traffic come from ordinary ports. And since macOS 10.14 any
+    /// process may bind a low port, so it would break mounting and prove nothing.
+    static func authenticate(flavor: UInt32, credential: Data, procedure: UInt32,
+                             uid allowed: uid_t = getuid()) -> AuthRejection? {
+        if procedure == 0 { return nil }
+        guard flavor == 1 else { return .tooWeak } // 1 = AUTH_SYS
+        var body = XDRReader(credential)
+        guard (try? body.uint32()) != nil,              // stamp
+              (try? body.opaque(maxLength: 255)) != nil, // machine name
+              let uid = try? body.uint32()
+        else { return .badCredential }
+        return uid == allowed || uid == 0 ? nil : .badCredential
     }
 
     private func send(_ reply: Data, on connection: NWConnection) {

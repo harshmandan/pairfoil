@@ -36,6 +36,14 @@ private nonisolated struct NFSFailure: Error {
     let status: NFSStatus
 }
 
+/// Where the server's phone operations go: PhoneFilesRouter in the app, a
+/// stand-in phone in tests.
+protocol PhoneFileRouting: Actor {
+    func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T
+}
+
+extension PhoneFilesRouter: PhoneFileRouting {}
+
 actor PhoneNFSServer {
     private static let nfsProgram: UInt32 = 100003
     private static let mountProgram: UInt32 = 100005
@@ -49,8 +57,23 @@ actor PhoneNFSServer {
     private static let listingFresh: TimeInterval = 5
     private static let listingUsable: TimeInterval = 120
 
+    /// The one path MNT hands out the root for. It carries 128 random bits,
+    /// made fresh for each mount and given only to mount_nfs, so a process
+    /// that finds the port by scanning loopback can't mount the phone. It
+    /// isn't a password: `mount` lists every mount's source to any local user,
+    /// so the uid check in RPCServer is the other half.
     let exportPath: String
-    private let router: PhoneFilesRouter
+
+    /// "/<secret>/<name>": Finder names an NFS volume after the export path's
+    /// last component, so the name has to come last.
+    nonisolated static func makeExportPath(name: String) -> String {
+        // SystemRandomNumberGenerator is arc4random on Apple platforms: cryptographically secure.
+        var random = SystemRandomNumberGenerator()
+        let secret = (0..<2).map { _ in String(format: "%016llx", random.next() as UInt64) }.joined()
+        return "/" + secret + "/" + name
+    }
+
+    private let router: any PhoneFileRouting
     private let rpc: RPCServer
     private let fsid: UInt64
     private let session: UInt64 = .random(in: 1...UInt64.max)
@@ -116,15 +139,16 @@ actor PhoneNFSServer {
     /// the phone's folders, so view settings (such as turning off previews) stick.
     private let metadataDirectory: URL
 
-    init(name: String, deviceId: String, router: PhoneFilesRouter) {
-        exportPath = "/" + name
+    /// `metadataDirectory` is for tests; the app keeps metadata in Application Support.
+    init(name: String, deviceId: String, router: any PhoneFileRouting, metadataDirectory: URL? = nil) {
+        exportPath = Self.makeExportPath(name: name)
         self.router = router
         fsid = Self.stableHash(deviceId)
         stagingDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("PairfoilNFS-\(deviceId)", isDirectory: true)
         try? FileManager.default.removeItem(at: stagingDirectory)
         try? FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-        metadataDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        self.metadataDirectory = metadataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Pairfoil/Finder Metadata/\(deviceId)", isDirectory: true)
 
         let owner = WeakServer()
@@ -188,8 +212,8 @@ actor PhoneNFSServer {
         switch procedure {
         case 1: // MNT
             let path = try args.string()
-            guard path == exportPath || path == "/" else {
-                reply.uint32(2) // MNT3ERR_NOENT
+            guard path == exportPath else {
+                reply.uint32(13) // MNT3ERR_ACCES: the same answer whatever was guessed
                 return reply.data
             }
             reply.uint32(0)

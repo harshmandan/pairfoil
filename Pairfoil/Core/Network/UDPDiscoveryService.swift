@@ -217,8 +217,8 @@ final class UDPDiscoveryService: @unchecked Sendable {
     /// Android answers every announcement by opening a fresh connection, which
     /// would otherwise churn a healthy one every cycle. `sweepSubnet` also sends
     /// to every address on the local subnets; it's only for explicit requests.
-    func broadcastPresence(tcpPort: Int? = nil, routine: Bool = false, sweepSubnet: Bool = false) {
-        let packet = DeviceIdentity.shared.toDeviceInfo(tcpPort: tcpPort).toUdpDiscoveryPacket()
+    func broadcastPresence(routine: Bool = false, sweepSubnet: Bool = false) {
+        let packet = DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket()
         guard let data = try? packet.serialize() else { return }
 
         if !hasLoggedOutboundPacket {
@@ -237,8 +237,8 @@ final class UDPDiscoveryService: @unchecked Sendable {
 
     private var lastDirectPresenceSent: [String: Date] = [:]
 
-    func sendDirectPresence(to host: String, tcpPort: Int? = nil, throttled: Bool = true) {
-        let packet = DeviceIdentity.shared.toDeviceInfo(tcpPort: tcpPort).toUdpDiscoveryPacket()
+    func sendDirectPresence(to host: String, throttled: Bool = true) {
+        let packet = DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket()
         guard let data = try? packet.serialize() else { return }
 
         queue.async {

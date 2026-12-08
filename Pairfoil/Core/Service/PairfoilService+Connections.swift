@@ -132,17 +132,9 @@ extension PairfoilService {
             // directly to the peer so it can dial back. Upstream does the same on any
             // connection error, and it is what makes pairing work on networks where
             // inbound connections to one of the two devices are blocked.
-            if connection.isOutgoing, connection.peerDeviceInfo == nil {
-                if let deviceId = connection.targetDeviceId {
-                    PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
-                    self.reachOut(to: deviceId, host: connection.host)
-                } else {
-                    let listenPort = self.tcpListener.activePort == 0
-                        ? TCPListenerService.minPort
-                        : self.tcpListener.activePort
-                    PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection on port \(listenPort)")
-                    self.udpDiscovery.sendDirectPresence(to: connection.host, tcpPort: Int(listenPort))
-                }
+            if connection.isOutgoing, connection.peerDeviceInfo == nil, let deviceId = connection.targetDeviceId {
+                PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
+                self.reachOut(to: deviceId, host: connection.host)
             }
         }
     }

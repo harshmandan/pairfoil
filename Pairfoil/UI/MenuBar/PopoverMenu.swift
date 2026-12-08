@@ -1,0 +1,305 @@
+//
+//  PopoverMenu.swift
+//  Pairfoil
+//
+//  The popover's menu pieces, after macOS's own menu bar menus (Control
+//  Center's Sound menu): rows that highlight edge to edge on hover, round
+//  icons that turn blue when on, small grey section labels, thin
+//  separators, and plain text rows at the foot. No bordered buttons: in a
+//  menu, the row is the control.
+//
+
+import AppKit
+import SwiftUI
+
+/// Sizes shared by every row, so the popover reads as one menu.
+enum PopoverMetrics {
+    /// From the popover's edge to the highlight, and from the highlight to
+    /// the row's content: together Control Center's 16 pt inset.
+    static let highlightInset: CGFloat = 6
+    static let contentInset: CGFloat = 10
+    static var textInset: CGFloat { highlightInset + contentInset }
+    /// A round icon, as Control Center's device rows have.
+    static let iconSize: CGFloat = 26
+    static let iconRowHeight: CGFloat = 30
+    static let textRowHeight: CGFloat = 22
+    static let titleFont = Font.system(size: 13)
+    static let detailFont = Font.system(size: 11)
+    static let labelFont = Font.system(size: 11, weight: .semibold)
+}
+
+/// What sits at a row's leading edge.
+enum MenuRowIcon {
+    /// A plain text row, as the menu's last items are.
+    case none
+    /// A round icon: grey, or blue with a white glyph when `isOn`.
+    case round(String, isOn: Bool = false)
+    /// A picture in a rounded square the size of a round icon (album art).
+    case picture(NSImage?, placeholder: String)
+}
+
+/// A round icon as Control Center draws them: a grey circle, or a blue one
+/// with a white glyph for what's on or active.
+struct RoundIcon: View {
+    let systemImage: String
+    var isOn = false
+    var size: CGFloat = PopoverMetrics.iconSize
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: size * 0.46, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .frame(width: size, height: size)
+            .background {
+                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.1)))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A small grey label over a group of rows ("Phone", "Nearby"), with an
+/// optional detail at the trailing edge ("3 unread").
+struct PopoverSectionLabel: View {
+    let title: String
+    var detail: String?
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 8)
+            if let detail {
+                Text(detail).monospacedDigit()
+            }
+        }
+        .font(PopoverMetrics.labelFont)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, PopoverMetrics.textInset)
+        .padding(.top, 8)
+        .padding(.bottom, 1)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The thin line between a menu's groups.
+struct PopoverSeparator: View {
+    var body: some View {
+        Divider()
+            .padding(.horizontal, PopoverMetrics.textInset)
+            .padding(.vertical, 5)
+    }
+}
+
+/// A menu item: the whole row highlights on hover or keyboard focus and
+/// chooses on click or Return. An icon, a title with an optional grey line
+/// under it, and at the trailing edge a detail, the key equivalent, or
+/// controls of its own (`trailing`), which sit outside the row's button so
+/// they take their own clicks.
+struct MenuRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String?
+    var icon: MenuRowIcon = .none
+    /// The menu's title row: the name in bold, as Control Center's
+    /// module headers are.
+    var isHeader = false
+    /// A count or state at the trailing edge ("3", "Paused until 14:20").
+    var detail: String?
+    /// The key pressed with Command, shown as a menu shows it.
+    var shortcut: Character?
+    /// What the arrow keys know the row by; the title unless titles repeat.
+    var focusID: String?
+    /// Read out after the title: "On", "Off", a code.
+    var accessibilityValue: String?
+    let action: () -> Void
+    let trailing: Trailing
+
+    init(title: String, subtitle: String? = nil, icon: MenuRowIcon = .none, isHeader: Bool = false,
+         detail: String? = nil, shortcut: Character? = nil, focusID: String? = nil,
+         accessibilityValue: String? = nil, action: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.isHeader = isHeader
+        self.detail = detail
+        self.shortcut = shortcut
+        self.focusID = focusID
+        self.accessibilityValue = accessibilityValue
+        self.action = action
+        self.trailing = trailing()
+    }
+
+    @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    /// The popover's focus, which the arrow keys move from row to row.
+    @Environment(\.popoverFocus) private var popoverFocus
+    /// Focus outside a popover, where nothing moves it but Tab.
+    @FocusState private var hasOwnFocus: Bool
+
+    private var id: String { focusID ?? title }
+
+    private var isFocused: Bool {
+        popoverFocus.map { $0.wrappedValue == .row(id) } ?? hasOwnFocus
+    }
+
+    /// Focus is drawn as hover is, so keyboard users see where they are.
+    private var isHighlighted: Bool { isEnabled && (isHovering || isFocused) }
+
+    private var hasIcon: Bool {
+        if case .none = icon { return false }
+        return true
+    }
+
+    private var trailingText: String? {
+        detail ?? shortcut.map { "⌘\(String($0).uppercased())" }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: action) {
+                HStack(spacing: 9) {
+                    leadingIcon
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(title)
+                            .font(isHeader ? PopoverMetrics.titleFont.weight(.semibold) : PopoverMetrics.titleFont)
+                            .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                            .lineLimit(1)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(PopoverMetrics.detailFont)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if let trailingText {
+                        Text(trailingText)
+                            .font(PopoverMetrics.titleFont)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            // On the button, which is what the key equivalent presses.
+            .modifier(OptionalShortcut(key: shortcut))
+            // The title and its line, not the "⌘Q" drawn for the eye:
+            // VoiceOver read the glyphs, and announces the shortcut itself.
+            .accessibilityLabel(Text(verbatim: [title, subtitle].compactMap { $0 }.joined(separator: ", ")))
+            .accessibilityValue(Text(verbatim: accessibilityValue ?? detail ?? ""))
+            trailing
+        }
+        .padding(.horizontal, PopoverMetrics.contentInset)
+        .padding(.vertical, hasIcon ? 2 : 3)
+        .frame(minHeight: hasIcon ? PopoverMetrics.iconRowHeight : PopoverMetrics.textRowHeight)
+        .background {
+            RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
+                .fill(isHighlighted ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear))
+        }
+        .padding(.horizontal, PopoverMetrics.highlightInset)
+        .contentShape(.rect)
+        // The whole row takes focus, as a menu item does, so the arrow
+        // keys can move to it.
+        .focusable(isEnabled)
+        .modifier(MenuRowFocus(popoverFocus: popoverFocus, ownFocus: $hasOwnFocus, title: id))
+        .focusEffectDisabled()
+        // Return chooses the focused row, as in a menu.
+        .onKeyPress(.return) {
+            guard isEnabled else { return .ignored }
+            action()
+            return .handled
+        }
+        .onHover { isHovering = $0 }
+        // In order down the popover, for the arrow keys to follow.
+        .preference(key: MenuRowOrder.self, value: isEnabled ? [id] : [])
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var leadingIcon: some View {
+        switch icon {
+        case .none:
+            EmptyView()
+        case .round(let symbol, let isOn):
+            RoundIcon(systemImage: symbol, isOn: isOn)
+                .opacity(isEnabled ? 1 : 0.5)
+        case .picture(let image, let placeholder):
+            Group {
+                if let image {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: placeholder)
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.primary.opacity(0.1))
+                }
+            }
+            .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+            .clipShape(.rect(cornerRadius: 5, style: .continuous))
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+extension MenuRow where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil, icon: MenuRowIcon = .none, isHeader: Bool = false,
+         detail: String? = nil, shortcut: Character? = nil, focusID: String? = nil,
+         accessibilityValue: String? = nil, action: @escaping () -> Void) {
+        self.init(title: title, subtitle: subtitle, icon: icon, isHeader: isHeader, detail: detail, shortcut: shortcut,
+                  focusID: focusID, accessibilityValue: accessibilityValue, action: action) { EmptyView() }
+    }
+}
+
+/// Where keyboard focus is in the popover: on the popover itself, which
+/// shows nothing, or on a menu row, named by its title.
+enum PopoverFocus: Hashable {
+    case popover
+    case row(String)
+}
+
+extension EnvironmentValues {
+    /// Set by the popover, so its menu rows share one focus that the arrow
+    /// keys can move.
+    @Entry var popoverFocus: FocusState<PopoverFocus?>.Binding? = nil
+}
+
+/// The titles of the menu rows on show, top to bottom. Preferences are
+/// gathered in the order the views are laid out, so the arrow keys follow
+/// whichever rows the popover has at the moment.
+struct MenuRowOrder: PreferenceKey {
+    static var defaultValue: [String] { [] }
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value += nextValue()
+    }
+}
+
+private struct MenuRowFocus: ViewModifier {
+    let popoverFocus: FocusState<PopoverFocus?>.Binding?
+    let ownFocus: FocusState<Bool>.Binding
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let popoverFocus {
+            content.focused(popoverFocus, equals: .row(title))
+        } else {
+            content.focused(ownFocus)
+        }
+    }
+}
+
+struct OptionalShortcut: ViewModifier {
+    let key: Character?
+
+    func body(content: Content) -> some View {
+        if let key {
+            content.keyboardShortcut(KeyEquivalent(key), modifiers: .command)
+        } else {
+            content
+        }
+    }
+}

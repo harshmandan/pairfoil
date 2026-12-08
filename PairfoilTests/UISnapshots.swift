@@ -161,15 +161,29 @@ import ScreenCaptureKit
         pairing.isAwaitingPairing = true
         pairing.pairingVerificationKey = "54DC916E"
 
-        let popovers: [(String, PairfoilAppModel)] = [
-            ("none", model()),
-            ("nearby", model(nearby: [.mockAvailablePhone()])),
-            ("pairing", model(nearby: [pairing])),
-            ("away", model(away: [.mockOfflinePhone()])),
+        let looking = model()
+        looking.lookingDuration = .seconds(60)
+        let single = PairfoilAppModel.mockEmpty()
+        single.connectedDevices = [.mockConnectedPhone()]
+        single.devicesChanged()
+        single.recountWaiting()
+        let request = PairfoilAppModel.mockPairRequest()
+        request.availableDevices = [pairing]
+        request.lookingDuration = .zero
+
+        let popovers: [(String, PairfoilAppModel, CGFloat)] = [
+            ("none", model(), 360),
+            ("looking", looking, 360),
+            ("nearby", model(nearby: [.mockAvailablePhone()]), 420),
+            ("pairing", model(nearby: [pairing]), 420),
+            ("away", model(away: [.mockOfflinePhone()]), 360),
+            ("connected", single, 900),
+            ("several", PairfoilAppModel.mock(), 980),
+            ("request", request, 1100),
         ]
         for dark in [false, true] {
-            for (name, appModel) in popovers {
-                try await render(MenuBarView(appModel: appModel), size: CGSize(width: 340, height: 460), dark: dark,
+            for (name, appModel, height) in popovers {
+                try await render(MenuBarView(appModel: appModel), size: CGSize(width: 340, height: height), dark: dark,
                                  titled: false, to: dir.appendingPathComponent("empty-menubar-\(name)-\(dark ? "dark" : "light").png"))
             }
         }

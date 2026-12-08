@@ -30,9 +30,6 @@ enum Metrics {
 
     /// The popover's width: fixed, as a menu's is.
     static let popoverWidth: CGFloat = 340
-    /// How far the popover's notification and message rows are indented:
-    /// past the icon column of the menu row above, so their titles line up.
-    static let popoverRowIndent: CGFloat = 36
 }
 
 // MARK: - Devices

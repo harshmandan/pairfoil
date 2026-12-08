@@ -30,11 +30,12 @@ struct PopoverRecentPhotos: View {
                 if photos.waitsForLocalNetwork(device) {
                     HStack {
                         Text("Photos load when your phone is on the same network.")
-                            .font(.callout)
+                            .font(PopoverMetrics.detailFont)
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 4)
                         Button("Load Anyway") { photos.loadRemotely(device) }
-                            .controlSize(.small)
+                            .buttonStyle(.borderless)
+                            .font(PopoverMetrics.detailFont)
                             .help("Load photos over Tailscale, which may use your phone's mobile data")
                     }
                 } else if let photo = previewing, feed.photos.contains(photo) {
@@ -57,20 +58,23 @@ struct PopoverRecentPhotos: View {
                         .lineLimit(2)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, PopoverMetrics.textInset)
             .task(id: device.id) { photos.refreshIfStale(device) }
         }
     }
 
     private func header(_ feed: RecentPhotos.Feed) -> some View {
         HStack {
+            // Set as the menu's other section labels, with its two small
+            // text buttons where they put a count.
             Text("Recent Photos")
-                .font(.caption.weight(.semibold))
+                .font(PopoverMetrics.labelFont)
                 .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button("Show All", action: showAll)
                 .buttonStyle(.borderless)
-                .font(.caption)
+                .font(PopoverMetrics.labelFont)
                 .help("Open the phone's photos in the Pairfoil window")
             if feed.isRefreshing {
                 ProgressView()
@@ -79,7 +83,7 @@ struct PopoverRecentPhotos: View {
                 Button("Refresh", systemImage: "arrow.clockwise") { photos.refresh(device) }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .font(PopoverMetrics.labelFont)
                     .help("Look for new photos")
             }
         }

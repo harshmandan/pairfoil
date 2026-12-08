@@ -35,38 +35,44 @@ struct MenuBarView: View {
     }
 
     var body: some View {
-        // Spacing groups the sections. The one divider sets the app's own rows
-        // apart, as a menu does, and sits as close to its neighbours as a
-        // menu's separator: the rows either side have padding of their own.
-        VStack(alignment: .leading, spacing: 4) {
-          VStack(alignment: .leading, spacing: 12) {
+        // Laid out as macOS's own menu bar menus are (Control Center's
+        // Sound menu): the phone as a header row, groups under small grey
+        // labels with thin separators between them, rows that highlight
+        // edge to edge, and plain text rows for the app at the foot.
+        VStack(alignment: .leading, spacing: 0) {
             // Each section is a view of its own that reads only what it
             // shows, so a transfer's progress or a new notification redraws
             // that section and not the whole popover, which is kept, and so
             // kept redrawing, while it's closed.
             if let request = appModel.incomingPairRequest {
-                PopoverPairRequest(request: request, appModel: appModel)
-                    .staggeredEntrance(0)
+                Group {
+                    PopoverPairRequest(request: request, appModel: appModel)
+                    PopoverSeparator()
+                }
+                .staggeredEntrance(0)
             }
 
             if let device = appModel.primaryDevice {
-                PopoverDeviceHeader(device: device, appModel: appModel)
-                    .staggeredEntrance(1)
-                PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
-                    .staggeredEntrance(1)
-                VStack(alignment: .leading, spacing: 2) {
+                Group {
+                    PopoverDeviceHeader(device: device, appModel: appModel) { open(.overview, on: device) }
+                    PopoverVolume(device: device)
+                    PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
+                        .padding(.top, 8)
+                }
+                .staggeredEntrance(1)
+                Group {
+                    PopoverSeparator()
                     PopoverNotifications(device: device) { open($0, on: device) }
                     PopoverUnreadMessages(device: device, appModel: appModel,
                                           open: { open($0, on: device) }, closePopover: closePopover)
                     PopoverTransferRow(device: device) { open($0, on: device) }
+                    if device.hasNowPlaying {
+                        PopoverNowPlaying(device: device) { open(.overview, on: device) }
+                    }
+                    PopoverRecentPhotos(device: device) { open(.photos, on: device) }
+                        .padding(.top, 4)
                 }
                 .staggeredEntrance(2)
-                if device.hasNowPlaying {
-                    PopoverNowPlaying(device: device)
-                        .staggeredEntrance(2)
-                }
-                PopoverRecentPhotos(device: device) { open(.photos, on: device) }
-                    .staggeredEntrance(2)
             } else if let problem = appModel.identityProblem {
                 PopoverIdentityProblem(message: problem)
                     .staggeredEntrance(1)
@@ -74,37 +80,42 @@ struct MenuBarView: View {
                 PopoverEmpty(appModel: appModel) {
                     appModel.isShowingConnectByIP = true
                     openMainWindow()
+                } open: {
+                    if let away = appModel.offlineDevices.first { open(.overview, on: away) } else { openMainWindow() }
                 }
                 .staggeredEntrance(1)
             }
 
             if !appModel.availableDevices.isEmpty {
-                PopoverNearby(appModel: appModel)
-                    .staggeredEntrance(3)
-            }
-          }
-
-            Divider()
-
-            VStack(spacing: 0) {
-                if let release = UpdateController.shared.availableRelease {
-                    MenuRow(title: "Update to Pairfoil \(release.version.description)…", systemImage: "arrow.down.circle") {
-                        closePopover()
-                        UpdateController.shared.showWindow()
-                    }
+                Group {
+                    PopoverSeparator()
+                    PopoverNearby(appModel: appModel)
                 }
-                PopoverPause(canPause: appModel.canPause)
-                PopoverKeepAwake()
-                MenuRow(title: "Open Pairfoil", systemImage: "macwindow") { openMainWindow() }
-                MenuRow(title: "Settings…", systemImage: "gearshape", shortcut: ",") {
+                .staggeredEntrance(3)
+            }
+
+            PopoverSeparator()
+
+            if let release = UpdateController.shared.availableRelease {
+                MenuRow(title: String(localized: "Update to Pairfoil \(release.version.description)…")) {
                     closePopover()
-                    openSettings()
-                    NSApp.activate()
+                    UpdateController.shared.showWindow()
                 }
-                MenuRow(title: "Quit Pairfoil", systemImage: "power", shortcut: "q") { NSApp.terminate(nil) }
             }
+            PopoverPause(canPause: appModel.canPause)
+            PopoverKeepAwake()
+            if appModel.canPause || PairfoilPause.shared.isPaused || KeepAwake.shared.isOn {
+                PopoverSeparator()
+            }
+            MenuRow(title: String(localized: "Open Pairfoil")) { openMainWindow() }
+            MenuRow(title: String(localized: "Pairfoil Settings…"), shortcut: ",") {
+                closePopover()
+                openSettings()
+                NSApp.activate()
+            }
+            MenuRow(title: String(localized: "Quit Pairfoil"), shortcut: "q") { NSApp.terminate(nil) }
         }
-        .padding(12)
+        .padding(.vertical, 10)
         .frame(width: Metrics.popoverWidth)
         // An empty view behind the popover takes focus each time it opens
         // (see didBecomeKey below), so that no row is highlighted then and
@@ -132,7 +143,7 @@ struct MenuBarView: View {
         } isTargeted: { isDropTargeted = $0 }
         .overlay {
             if isDropTargeted, let device = appModel.primaryDevice {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
                     .overlay {
                         Label("Send to \(device.name)", systemImage: "square.and.arrow.up")
@@ -235,7 +246,7 @@ private struct PopoverKeepAwake: View {
 
     var body: some View {
         if keepAwake.isOn {
-            MenuRow(title: "Let This Mac Sleep", systemImage: "cup.and.saucer", detail: "Kept awake") {
+            MenuRow(title: String(localized: "Let This Mac Sleep"), detail: String(localized: "Kept awake")) {
                 keepAwake.turnOff()
             }
         }
@@ -252,15 +263,15 @@ private struct PopoverPause: View {
 
     var body: some View {
         if let until = pause.until {
-            MenuRow(title: "Resume Pairfoil", systemImage: "play.circle",
-                    detail: "Paused until \(Self.endText(until))") {
+            MenuRow(title: String(localized: "Resume Pairfoil"),
+                    detail: String(localized: "Until \(Self.endText(until))")) {
                 pause.resume()
             }
         } else if canPause {
-            MenuRow(title: "Pause for 1 Hour", systemImage: "pause.circle") {
+            MenuRow(title: String(localized: "Pause for 1 Hour")) {
                 pause.pause(for: 3600)
             }
-            MenuRow(title: "Pause Until Tomorrow", systemImage: "moon") {
+            MenuRow(title: String(localized: "Pause Until Tomorrow")) {
                 pause.pauseUntilTomorrow()
             }
         }

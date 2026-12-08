@@ -12,21 +12,26 @@ struct PopoverIdentityProblem: View {
     let message: String
 
     var body: some View {
-        PopoverCard {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
-                    .imageScale(.large)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Can't Connect")
-                        .font(.subheadline.weight(.medium))
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+        // Laid out as a header row, but not one: there's nothing to choose.
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+                .background(Circle().fill(.orange))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Can't Connect")
+                    .font(PopoverMetrics.titleFont.weight(.semibold))
+                Text(message)
+                    .font(PopoverMetrics.detailFont)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, PopoverMetrics.textInset)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }

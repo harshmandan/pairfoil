@@ -2,7 +2,8 @@
 //  DoNotDisturbControls.swift
 //  Pairfoil
 //
-//  Switching the phone's Do Not Disturb from the overview and the popover.
+//  Switching the phone's Do Not Disturb from the overview. The popover's
+//  row is in PopoverDevice.
 //  Shown only once the phone has reported it, which needs KDE Connect's
 //  proposed Do Not Disturb plugin on the phone (see DoNotDisturbPlugin).
 //
@@ -40,22 +41,6 @@ struct DoNotDisturbButton: View {
                 device.setPhoneDoNotDisturb(!state.isEnabled)
             }
             .foregroundStyle(state.isEnabled ? AnyShapeStyle(.indigo) : AnyShapeStyle(.primary))
-            .disabled(!state.canControl)
-            .help(device.doNotDisturbHelp(state))
-            .accessibilityValue(state.isEnabled ? Text("On") : Text("Off"))
-        }
-    }
-}
-
-/// The popover's tile.
-struct DoNotDisturbTile: View {
-    let device: DeviceViewModel
-
-    var body: some View {
-        if let state = device.shownDoNotDisturb {
-            ActionTile(title: String(localized: "Do Not Disturb"), systemImage: state.isEnabled ? "moon.fill" : "moon") {
-                device.setPhoneDoNotDisturb(!state.isEnabled)
-            }
             .disabled(!state.canControl)
             .help(device.doNotDisturbHelp(state))
             .accessibilityValue(state.isEnabled ? Text("On") : Text("Off"))

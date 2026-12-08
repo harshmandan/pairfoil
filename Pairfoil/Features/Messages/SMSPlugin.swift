@@ -313,15 +313,12 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         }
     }
 
-    /// Adds a message the phone reported, or replaces the copy already there.
+    /// Adds messages the phone reported, or replaces the copies already there.
     /// Messages are matched by the phone's own ID, so two real texts with the
     /// same words a second apart both stay. One Pairfoil added while sending
     /// is replaced when the phone reports it.
-    static func merging(_ message: SMSMessage, into messages: [SMSMessage]) -> [SMSMessage] {
-        merging([message], into: messages)
-    }
-
-    /// Merges a batch into a thread, oldest first. Messages are found by key
+    ///
+    /// The batch is merged oldest first. Messages are found by key
     /// through an index built once, and the thread is sorted once at the end,
     /// so a large page costs about as much as its length, not its square.
     static func merging(_ incoming: [SMSMessage], into messages: [SMSMessage]) -> [SMSMessage] {

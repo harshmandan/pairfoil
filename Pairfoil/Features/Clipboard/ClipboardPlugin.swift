@@ -188,9 +188,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendab
         }
 
         DispatchQueue.main.async {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(content, forType: .string)
-            self.lastChangeCount = NSPasteboard.general.changeCount
+            self.write(content)
             PairfoilLog("[ClipboardPlugin] Synced clipboard (\(content.count) characters) from \(connection.peerDeviceInfo?.deviceName ?? "Device")")
         }
     }
@@ -202,11 +200,14 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendab
         lastReceivedContent = text
         lastSentContent = text
         lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
-        DispatchQueue.main.async {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            self.lastChangeCount = NSPasteboard.general.changeCount
-        }
+        DispatchQueue.main.async { self.write(text) }
+    }
+
+    /// Puts text on this Mac's clipboard without it counting as a new copy.
+    private func write(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        lastChangeCount = NSPasteboard.general.changeCount
     }
 
     private func remember(_ content: String, from deviceId: String) {
@@ -239,9 +240,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendab
     /// without sending it to the devices again.
     func copyReceived(_ content: String) {
         lastSentContent = content
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(content, forType: .string)
-        lastChangeCount = NSPasteboard.general.changeCount
+        write(content)
     }
 
     /// Sends text to one device, as Send Clipboard does.
@@ -251,10 +250,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendab
     }
 
     func broadcastClipboard(content: String) {
-        let packet = NetworkPacket(
-            type: PacketType.clipboard,
-            body: ["content": content]
-        )
+        let packet = NetworkPacket(type: PacketType.clipboard, body: ["content": content])
         for connection in activeConnections where Self.sendsCopies(to: connection) {
             connection.send(packet: packet)
         }

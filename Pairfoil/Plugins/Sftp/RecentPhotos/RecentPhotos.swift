@@ -67,6 +67,30 @@ final class RecentPhotos {
 
     func feed(for deviceId: String) -> Feed { feeds[deviceId] ?? Feed() }
 
+    #if DEBUG
+    /// Demo photos for one phone, in the menu bar strip and the Photos
+    /// page, with thumbnails drawn here, for screenshots and previews.
+    func showDemo(for deviceId: String, count: Int = 60) {
+        let cache = PhotoCache(root: storage.recentPhotosRoot, deviceId: deviceId)
+        let now = Date()
+        var photos: [PhonePhoto] = []
+        var thumbnails: [PhonePhoto: URL] = [:]
+        for index in 0..<count {
+            let photo = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/PXL_\(20261208 - index / 6)_\(index).jpg",
+                                   size: 3_000_000, modified: now.addingTimeInterval(-Double(index) * 5400))
+            let url = cache.thumbnailURL(for: photo)
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? DemoPhoto.jpeg(seed: index).write(to: url)
+            }
+            photos.append(photo)
+            thumbnails[photo] = url
+        }
+        feeds[deviceId] = Feed(photos: Array(photos.prefix(12)), thumbnails: thumbnails, lastRefresh: now)
+        gallery(for: deviceId).showDemo(photos)
+    }
+    #endif
+
     /// Whether the phone's photos may be read now: the setting is on, the
     /// phone is connected, and its Filesystem plugin is on.
     func isAvailable(on device: DeviceViewModel) -> Bool {

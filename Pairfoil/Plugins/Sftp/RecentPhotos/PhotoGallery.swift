@@ -67,6 +67,27 @@ final class PhotoGallery {
     /// Where each photo is in `photos`, so a cell coming into view finds
     /// its place without a search through thousands.
     @ObservationIgnored private var positions: [PhonePhoto: Int] = [:]
+    /// Demo photos for screenshots: nothing is listed from a phone.
+    @ObservationIgnored private var isDemo = false
+
+    #if DEBUG
+    /// Fills the gallery with `photos`, spread over its albums, for
+    /// screenshots and previews.
+    func showDemo(_ photos: [PhonePhoto]) {
+        isDemo = true
+        let folders = albums.filter { $0 != .all }.map(\.id)
+        guard !folders.isEmpty else { return }
+        byFolder = [:]
+        folderAlbum = [:]
+        for (index, photo) in photos.enumerated() {
+            let folder = folders[index % folders.count]
+            byFolder[folder, default: []].append(photo)
+            folderAlbum[folder] = folder
+        }
+        lastRefresh = Date()
+        rebuild()
+    }
+    #endif
 
     init(deviceId: String, library: PhotoLibrary) {
         self.deviceId = deviceId
@@ -87,7 +108,7 @@ final class PhotoGallery {
     /// Looks for new photos in every chosen folder: a stat each, and a new
     /// listing only of those whose date moved. Runs until done or `stop`.
     func refresh() {
-        guard isVisible, refreshTask == nil else { return }
+        guard isVisible, refreshTask == nil, !isDemo else { return }
         refreshTask = Task { [weak self] in
             await self?.run()
             self?.refreshTask = nil

@@ -256,9 +256,10 @@ import ScreenCaptureKit
         ]
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
-            for (name, make, height, hovered) in popovers {
-                try await render(MenuBarView(appModel: make()).environment(\.forcedHighlight, hovered),
-                                 size: CGSize(width: 340, height: height), dark: dark, titled: false,
+            for (name, make, _, hovered) in popovers {
+                let menu = MenuBarView(appModel: make()).environment(\.forcedHighlight, hovered)
+                let size = MenuCapture.size(of: menu, dark: dark)
+                try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                                  to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
             }
 
@@ -279,6 +280,70 @@ import ScreenCaptureKit
             try await render(MainWindowView(appModel: .mock(), initialSection: .overview),
                              size: CGSize(width: 1100, height: 720), dark: dark,
                              to: dir.appendingPathComponent("catalogue-window-5-paired-\(look).png"))
+        }
+    }
+
+    /// Every other screen for the design canvas: each page of a phone,
+    /// writing a message, the menu bar with Recent Photos, every Settings
+    /// tab, the sheets and the small windows. Light and dark. Run alone
+    /// with -only-testing:PairfoilTests/UISnapshots/renderCatalogueScreens().
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderCatalogueScreens() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let defaults = UserDefaults.standard
+        let photosWereOn = defaults.bool(forKey: RecentPhotos.settingKey)
+        defaults.set(true, forKey: RecentPhotos.settingKey)
+        defer { defaults.set(photosWereOn, forKey: RecentPhotos.settingKey) }
+        PhoneFilesController.shared.showDemoDrive(for: "mock_phone")
+        RecentPhotos.shared.showDemo(for: "mock_phone")
+        func file(_ name: String, _ look: String) -> URL { dir.appendingPathComponent("catalogue-\(name)-\(look).png") }
+
+        for dark in [false, true] {
+            let look = dark ? "dark" : "light"
+            for (index, section) in DeviceSection.allCases.enumerated() {
+                try await render(MainWindowView(appModel: .mock(), initialSection: section),
+                                 size: CGSize(width: 1100, height: 720), dark: dark,
+                                 to: file("phone-\(index + 1)-\(section.rawValue)", look))
+            }
+            if let phone = PairfoilAppModel.mock().connectedDevices.first(where: { $0.id == "mock_phone" }) {
+                try await render(MessagesPane(device: phone, startsComposing: true), size: CGSize(width: 820, height: 560),
+                                 dark: dark, to: file("phone-7-new-message", look))
+            }
+            let offline = PairfoilAppModel.mock()
+            offline.selectedDeviceId = "mock_offline"
+            try await render(MainWindowView(appModel: offline), size: CGSize(width: 1100, height: 720), dark: dark,
+                             to: file("phone-8-away", look))
+
+            let withPhotos = MenuBarView(appModel: .mock())
+            try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
+                             dark: dark, titled: false, to: file("menubar-15-recent-photos", look))
+
+            let tabs: [(String, AnyView, CGFloat)] = [
+                ("1-general", AnyView(GeneralSettings(viewModel: .mock())), 1900),
+                ("2-devices", AnyView(DevicesSettings(viewModel: .mock(), page: .constant(nil))), 500),
+                ("3-device-page", AnyView(DevicesSettings(viewModel: .mock(), page: .constant("mock_phone"))), 2700),
+                ("4-notifications", AnyView(NotificationsSettings(viewModel: .mock())), 1100),
+                ("5-files", AnyView(FilesSettings(viewModel: .mock())), 600),
+                ("6-network", AnyView(NetworkSettings(viewModel: .mock())), 1000),
+                ("7-permissions", AnyView(PermissionsSettings(viewModel: .mock())), 800),
+                ("8-about", AnyView(AboutSettings()), 700),
+            ]
+            for (name, view, height) in tabs {
+                try await render(view, size: CGSize(width: 600, height: height), dark: dark, to: file("settings-\(name)", look))
+            }
+            try await render(SettingsView(viewModel: .mock(), initialTab: .devices, initialDevice: "mock_phone"),
+                             size: CGSize(width: 600, height: 540), dark: dark, to: file("settings-9-window", look))
+
+            let request = PairfoilAppModel.mockPairRequest().incomingPairRequest!
+            try await render(PairRequestSheet(request: request, onAccept: {}, onDecline: {}), size: CGSize(width: 420, height: 440),
+                             dark: dark, titled: false, to: file("sheet-1-pair-request", look))
+            try await render(ConnectByIPSheet { _ in true }, size: CGSize(width: 400, height: 200),
+                             dark: dark, titled: false, to: file("sheet-2-connect-by-address", look))
+            try await render(DiagnosticsView {}, size: CGSize(width: 520, height: 560),
+                             dark: dark, titled: false, to: file("sheet-3-cant-find-phone", look))
+            try await render(RingingView(deviceName: "Pixel 9 Pro") {}, size: CGSize(width: 340, height: 230), dark: dark,
+                             titled: false, to: file("sheet-4-ringing", look))
         }
     }
 
@@ -337,4 +402,54 @@ import ScreenCaptureKit
         configuration.ignoreShadowsSingleWindow = true
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
+}
+
+/// A menu bar menu as it shows on screen: the menu's own material over a
+/// desktop, with the rounded corners and hairline edge macOS draws. The
+/// app gets these from MenuBarExtra's window, which a capture lacks, so
+/// without them a light menu came out flat white.
+private struct MenuCapture<Menu: View>: View {
+    let menu: Menu
+    let dark: Bool
+    static var inset: CGFloat { 40 }
+
+    @MainActor static func size(of menu: Menu, dark: Bool) -> CGSize {
+        let host = NSHostingView(rootView: menu.frame(width: Metrics.popoverWidth))
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let fitting = host.fittingSize
+        return CGSize(width: Metrics.popoverWidth + inset * 2, height: fitting.height + inset * 2)
+    }
+
+    var body: some View {
+        ZStack {
+            // Stands in for the desktop the menu blurs.
+            LinearGradient(colors: dark
+                           ? [Color(red: 0.10, green: 0.14, blue: 0.30), Color(red: 0.28, green: 0.12, blue: 0.32)]
+                           : [Color(red: 0.62, green: 0.78, blue: 0.95), Color(red: 0.93, green: 0.76, blue: 0.84)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            menu
+                .frame(width: Metrics.popoverWidth)
+                .background(MenuMaterial())
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+        }
+    }
+}
+
+private struct MenuMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .menu
+        // Within the window: the backdrop above is what it blurs, as the
+        // real menu blurs the desktop.
+        view.blendingMode = .withinWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }

@@ -109,7 +109,8 @@ extension PairfoilService {
                 guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
                 udpDiscovery.broadcastPresence(routine: true)
             }
-            refreshTailscale()
+            // The poll's first run came at wake, likely before the network.
+            if isSearching { refreshTailscale() }
         }
     }
 
@@ -202,6 +203,29 @@ extension PairfoilService {
             // The next device to leave starts again at the shortest wait.
             discoverySchedule.reset(.deviceLeft)
         }
+
+        let search = DiscoverySchedule.shouldSearch(
+            paired: paired, connected: connected,
+            userLooking: Date.now.timeIntervalSince(lastUserLook) < DiscoverySchedule.lookingWindow, idle: isIdle)
+        guard search != isSearching else { return }
+        isSearching = search
+        PairfoilLog("[PairfoilService] \(search ? "Looking" : "Stopped looking") for devices over mDNS and Tailscale")
+        mdnsDiscovery.setBrowsing(search)
+        setTailscalePolling(search)
+    }
+
+    /// Opening the popover or a window, or Look for Devices: search for new
+    /// devices for a while, even with every paired one connected.
+    func userIsLooking() {
+        lastUserLook = .now
+        lookingExpiryTask?.cancel()
+        lookingExpiryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DiscoverySchedule.lookingWindow + 1), tolerance: .seconds(10))
+            guard !Task.isCancelled else { return }
+            self?.updateDiscoveryActivity()
+        }
+        discoverySchedule.reset(.userLooked)
+        restartAnnouncements()
     }
 
     /// The redial after a disconnect is what brings a phone back that only
@@ -265,7 +289,12 @@ extension PairfoilService {
 
     // MARK: - Tailscale
 
-    func startTailscaleDiscovery() {
+    /// Runs `tailscale status` every minute while a phone may be found that
+    /// way (see updateDiscoveryActivity), starting with one straight away.
+    func setTailscalePolling(_ poll: Bool) {
+        tailscaleTimer?.cancel()
+        tailscaleTimer = nil
+        guard poll else { return }
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
         // Peers come and go as phones sleep or switch networks; a minute keeps
         // reconnection quick without spawning the CLI constantly.

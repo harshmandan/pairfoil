@@ -19,6 +19,9 @@ nonisolated struct DiscoverySchedule: Equatable {
     /// short enough that one that comes back without announcing itself
     /// (KDE Connect on Android announces when it joins a network) is found.
     static let maxInterval: TimeInterval = 15 * 60
+    /// How long opening the popover, a window or "Look for Devices" keeps
+    /// the mDNS browse and the Tailscale poll running for a new device.
+    static let lookingWindow: TimeInterval = 2 * 60
 
     /// The wait before routine announcement number `round`, from 0: 45 s,
     /// then doubling up to 15 min.
@@ -56,5 +59,13 @@ nonisolated struct DiscoverySchedule: Equatable {
     /// while the Mac sleeps or its displays are off.
     static func shouldAnnounce(paired: Set<String>, connected: Set<String>, idle: Bool) -> Bool {
         !idle && !away(paired: paired, connected: connected).isEmpty
+    }
+
+    /// The mDNS browse and the Tailscale poll: while a paired device is away,
+    /// or the user is looking for a new one. Once every paired device is
+    /// connected neither has anything to add. The mDNS registration, which
+    /// lets phones find this Mac, isn't covered by this and stays on.
+    static func shouldSearch(paired: Set<String>, connected: Set<String>, userLooking: Bool, idle: Bool) -> Bool {
+        !idle && (userLooking || !away(paired: paired, connected: connected).isEmpty)
     }
 }

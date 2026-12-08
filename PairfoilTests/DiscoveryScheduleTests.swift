@@ -43,4 +43,24 @@ struct DiscoveryScheduleTests {
         // Asleep or displays off: never.
         #expect(!DiscoverySchedule.shouldAnnounce(paired: ["a"], connected: [], idle: true))
     }
+
+    @Test func browsesAndPollsWhileAPairedDeviceIsAwayOrTheUserIsLooking() {
+        func search(_ paired: Set<String>, _ connected: Set<String>, looking: Bool = false, idle: Bool = false) -> Bool {
+            DiscoverySchedule.shouldSearch(paired: paired, connected: connected, userLooking: looking, idle: idle)
+        }
+        // Every paired device connected: nothing to find.
+        #expect(!search(["a", "b"], ["a", "b"]))
+        // One away, or all of them.
+        #expect(search(["a", "b"], ["b"]))
+        #expect(search(["a"], []))
+        // Nothing paired: only while the user is looking for a new device.
+        #expect(!search([], []))
+        #expect(search([], [], looking: true))
+        #expect(search(["a"], ["a"], looking: true))
+        // A connection to an unpaired device doesn't count as a paired one.
+        #expect(search(["a"], ["x"]))
+        // Asleep or displays off: never.
+        #expect(!search(["a"], [], idle: true))
+        #expect(!search([], [], looking: true, idle: true))
+    }
 }

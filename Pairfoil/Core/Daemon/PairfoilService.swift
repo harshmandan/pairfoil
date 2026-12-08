@@ -80,6 +80,10 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// The displays are off: nobody is using the Mac.
     var areDisplaysAsleep = false
     var lastUserLook = Date.distantPast
+    /// The mDNS browse and the Tailscale poll are running.
+    var isSearching = false
+    /// Ends the user's looking window.
+    var lookingExpiryTask: Task<Void, Never>?
     var redialTasks: [String: Task<Void, Never>] = [:]
     var pathMonitor: NWPathMonitor?
     var reachOutTasks: [String: Task<Void, Never>] = [:]
@@ -158,9 +162,11 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         pairedDevicesObserver = trustStore.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateDiscoveryActivity() }
         }
-        startTailscaleDiscovery()
         observeActivity()
         updateDiscoveryActivity()
+        // Tailscale is polled only while looking for a device; read it once
+        // anyway, for Settings to show.
+        if !isSearching { refreshTailscale() }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
@@ -206,15 +212,15 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// on Android answers any announcement by opening a new connection and
     /// dropping its current one.
     func refreshDiscovery(thorough: Bool = true) {
-        lastUserLook = .now
-        discoverySchedule.reset(.userLooked)
-        restartAnnouncements()
+        let wasSearching = isSearching
+        userIsLooking()
         if thorough {
             udpDiscovery.broadcastPresence()
         } else {
             udpDiscovery.broadcastPresence(routine: true)
         }
-        refreshTailscale()
+        // Starting the search polls Tailscale by itself.
+        if wasSearching { refreshTailscale() }
     }
 
     /// Adds a peer by IPv4 address or host name (including Tailscale MagicDNS

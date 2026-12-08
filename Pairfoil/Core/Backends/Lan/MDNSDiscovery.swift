@@ -25,6 +25,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
     private var isRunning = false
     private var identity: DeviceInfo?
     private var browser: NWBrowser?
+    private var wantsBrowsing = false
     private var resolving: [String: NWConnection] = [:]
     private var registration: DNSServiceRef?
     private var pathMonitor: NWPathMonitor?
@@ -40,8 +41,26 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             self.identity = identity
             self.subnets = Self.localSubnets()
             self.startMonitoringPath()
-            self.startBrowsing()
             self.advertise(identity)
+        }
+    }
+
+    /// Browsing wakes this Mac for mDNS traffic on the network, so it runs
+    /// only while PairfoilService is looking for a phone. Advertising, which
+    /// is how phones find this Mac, isn't affected.
+    func setBrowsing(_ browse: Bool) {
+        queue.async {
+            guard self.isRunning, browse != self.wantsBrowsing else { return }
+            self.wantsBrowsing = browse
+            if browse {
+                self.startBrowsing()
+            } else {
+                self.browser?.cancel()
+                self.browser = nil
+                for connection in self.resolving.values { connection.cancel() }
+                self.resolving = [:]
+                PairfoilLog("[mDNS] Stopped browsing")
+            }
         }
     }
 
@@ -62,7 +81,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             guard case .failed(let error) = state else { return }
             PairfoilLog("[mDNS] Browsing failed: \(error); retrying in 10 s")
             self?.queue.asyncAfter(deadline: .now() + 10) {
-                guard let self, self.isRunning else { return }
+                guard let self, self.isRunning, self.wantsBrowsing else { return }
                 self.browser?.cancel()
                 self.startBrowsing()
             }

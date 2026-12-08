@@ -183,8 +183,10 @@ struct EdgeBlurBar<Content: View>: View {
                 Rectangle()
                     .fill(.bar)
                     .mask {
+                        // Solid under nearly all of the bar, fading only at
+                        // its inner edge: a longer fade let text show through.
                         LinearGradient(stops: [.init(color: .black, location: 0),
-                                               .init(color: .black, location: 0.6),
+                                               .init(color: .black, location: 0.85),
                                                .init(color: .clear, location: 1)],
                                        startPoint: edge == .top ? .top : .bottom,
                                        endPoint: edge == .top ? .bottom : .top)

@@ -17,11 +17,15 @@ struct ConversationView: View {
     /// The message field's height, which grows with its text, so the last
     /// message always clears it.
     @State private var composerHeight: CGFloat = 56
+    /// The header's height, so the first message starts below it: a fixed
+    /// guess was shorter than the avatar and name, and the top bubble ran
+    /// under them.
+    @State private var headerHeight: CGFloat = 120
 
     var body: some View {
         // The header and the message field float over the conversation; the
         // header has the soft edge blur behind it, the field nothing.
-        MessageList(thread: thread, device: device, topRoom: 86, bottomRoom: composerHeight)
+        MessageList(thread: thread, device: device, topRoom: headerHeight, bottomRoom: composerHeight)
             .overlay(alignment: .top) {
                 EdgeBlurBar(edge: .top) {
                     ConversationHeader(thread: thread, device: device)
@@ -30,6 +34,7 @@ struct ConversationView: View {
                         .padding(.top, 8)
                         .padding(.bottom, 14)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
             }
             .overlay(alignment: .bottom) {
                 // Nothing behind the message field, hovered or not: it floats,

@@ -213,8 +213,6 @@ struct DeviceSidebar: View {
             // nearby devices out of its list of yours.
         }
         .listStyle(.sidebar)
-        // Sidebar icons in the accent colour, as macOS 27 draws them again.
-        .listItemTint(.preferred(.accentColor))
         .overlay {
             // An empty sidebar read as still loading; the page beside it
             // says how to pair.
@@ -275,7 +273,14 @@ private struct DeviceSidebarRow: View {
             DisclosureGroup(isExpanded: $isExpanded) {
                 // A page whose plugin is turned off for the device isn't listed.
                 ForEach(Self.childSections.filter { device.shows($0) && ($0 != .photos || showsPhotos) }) { section in
-                    Label(section.title, systemImage: section.systemImage)
+                    Label {
+                        Text(section.title)
+                    } icon: {
+                        // In the accent colour, as macOS 27 draws sidebar
+                        // icons again.
+                        Image(systemName: section.systemImage)
+                            .foregroundStyle(.tint)
+                    }
                         .badge(badgeCount(for: section))
                         // The badge is a bare number; said with what it counts.
                         .accessibilityValue(spokenBadge(for: section))

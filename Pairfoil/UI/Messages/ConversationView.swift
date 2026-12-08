@@ -387,32 +387,45 @@ enum MessageDate {
     /// The stamp over a stretch of conversation: the day in bold, then the
     /// time, as in Messages ("Today 3:19 PM").
     static func stamp(_ date: Date) -> Text {
-        let calendar = Calendar.current
-        let day: String
-        if calendar.isDateInToday(date) {
-            day = "Today"
-        } else if calendar.isDateInYesterday(date) {
-            day = "Yesterday"
-        } else if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            day = date.formatted(.dateTime.weekday(.wide))
-        } else {
-            day = date.formatted(date: .abbreviated, time: .omitted)
+        let day: String = switch Self.day(of: date) {
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .abbreviated, time: .omitted)
         }
         return Text(day).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened))
     }
 
     /// Time for today, weekday within a week, short date otherwise (like Messages).
-    static func short(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
+    static func short(_ date: Date, now: Date = .now) -> String {
+        switch day(of: date, now: now) {
+        case .today: date.formatted(date: .omitted, time: .shortened)
+        case .yesterday: "Yesterday"
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .numeric, time: .omitted)
         }
-        if calendar.isDateInYesterday(date) {
-            return "Yesterday"
+    }
+
+    enum Day: Equatable {
+        case today, yesterday
+        /// Two to six days ago, named by its weekday.
+        case thisWeek
+        /// A week or more ago, or in the future.
+        case earlier
+    }
+
+    /// Which day `date` falls on, counted in calendar days back from `now`.
+    /// Counting elapsed 24-hour periods instead put last Monday 10:00 at
+    /// 6 days before Monday 09:00, so it was labelled "Monday", which reads
+    /// as today.
+    static func day(of date: Date, now: Date = .now, calendar: Calendar = .current) -> Day {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                           to: calendar.startOfDay(for: now)).day ?? .min
+        return switch days {
+        case 0: .today
+        case 1: .yesterday
+        case 2...6: .thisWeek
+        default: .earlier
         }
-        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        return date.formatted(date: .numeric, time: .omitted)
     }
 }

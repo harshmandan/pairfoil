@@ -14,6 +14,10 @@ final class PairfoilUITests: XCTestCase {
 
         // In UI tests it is usually best to stop immediately when a failure occurs.
         continueAfterFailure = false
+        // UI tests launch Pairfoil in front and take focus, so they only run
+        // when asked: TEST_RUNNER_PAIRFOIL_UI_TESTS=1 xcodebuild test ...
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PAIRFOIL_UI_TESTS"] != nil,
+                          "Set PAIRFOIL_UI_TESTS to run UI tests; they take focus.")
 
         // In UI tests it’s important to set the initial state - such as interface orientation - required for your tests before they run. The setUp method is a good place to do this.
     }

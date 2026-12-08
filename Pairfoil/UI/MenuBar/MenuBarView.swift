@@ -118,6 +118,11 @@ struct MenuBarView: View {
         }
         .padding(.vertical, 10)
         .frame(width: Metrics.popoverWidth)
+        // Always at its full height. The popover is kept between openings,
+        // and its window kept an older, shorter height: rows with two-line
+        // notifications were then squeezed and their text ran into the
+        // next row.
+        .fixedSize(horizontal: false, vertical: true)
         // An empty view behind the popover takes focus each time it opens
         // (see didBecomeKey below), so that no row is highlighted then and
         // the arrow keys have somewhere to start from. Not through

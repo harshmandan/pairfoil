@@ -24,7 +24,8 @@ struct PayloadEdgeCaseTests {
 
     /// Serves `file` and downloads it, announcing `announcedSize`.
     private func transfer(_ file: URL, announcedSize: @escaping @Sendable (Int64) -> Int64,
-                          cancelAfterFirstChunk: Bool = false) async -> Result<Data, Error> {
+                          cancelAfterFirstChunk: Bool = false,
+                          dropConnectionAfterFirstChunk: Bool = false) async -> Result<Data, Error> {
         let uploader = PayloadUploader()
         let once = Once()
         let handleBox = HandleBox()
@@ -47,7 +48,9 @@ struct PayloadEdgeCaseTests {
                         })
                     }
                 },
-                onProgress: { _ in },
+                // Cancelling the sender resets the connection, as a network
+                // drop does.
+                onProgress: { _ in if dropConnectionAfterFirstChunk { uploader.cancel() } },
                 onComplete: { _ in }
             )
         }
@@ -60,6 +63,16 @@ struct PayloadEdgeCaseTests {
         defer { try? FileManager.default.removeItem(at: file) }
         let received = try await transfer(file, announcedSize: { _ in -1 }).get()
         #expect(received == (try Data(contentsOf: file)))
+    }
+
+    @Test func failsAFileOfUnknownSizeWhenTheConnectionDrops() async throws {
+        let file = try temporaryFile(bytes: 8 * 1024 * 1024)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let result = await transfer(file, announcedSize: { _ in -1 }, dropConnectionAfterFirstChunk: true)
+        guard case .failure = result else {
+            Issue.record("expected a failure, got \((try? result.get())?.count ?? -1) bytes")
+            return
+        }
     }
 
     @Test func makesAnEmptyFileWithoutATransfer() async throws {

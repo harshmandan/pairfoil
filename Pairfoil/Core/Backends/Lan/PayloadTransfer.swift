@@ -526,7 +526,13 @@ nonisolated enum PayloadDownloader {
             }
             guard isComplete || receiveError != nil else { continue }
             if !isSizeKnown {
-                // The end of a file of unknown size, however the phone closed.
+                // With no size to check against, only a clean close says the
+                // file is whole. A reset or other error can come at any point,
+                // so the bytes so far are a truncated file, not the file.
+                guard isComplete, receiveError == nil else {
+                    PairfoilLog("[PayloadDownloader] Connection failed after \(received) bytes (size not announced): \(receiveError.map { "\($0)" } ?? "no error")")
+                    return .failure(PayloadError.peerClosedEarly(expected: size, received: received))
+                }
                 PairfoilLog("[PayloadDownloader] Received \(received) bytes (size not announced) from \(host):\(port)")
                 return .success(destination)
             }

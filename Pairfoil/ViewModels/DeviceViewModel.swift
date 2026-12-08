@@ -26,18 +26,17 @@ final class DeviceViewModel: Identifiable, Hashable {
     var lastSeen: Date?
 
     var batteryPercent: Int?
-    var isCharging: Bool
+    var isCharging = false
     var networkType: String?
-    var cellularSignalStrength: Int?
     /// The phone's SIMs, when it has reported them.
     var sims: [PhoneSIM] = []
 
-    var volume: Float
-    var isMuted: Bool
+    var volume: Float = 0.5
+    var isMuted = false
     var nowPlayingTitle: String?
     var nowPlayingArtist: String?
     var nowPlayingAlbum: String?
-    var nowPlayingIsPlaying: Bool
+    var nowPlayingIsPlaying = false
     /// The phone's media apps, and the one shown.
     var mediaPlayers: [String] = []
     var currentMediaPlayer: String?
@@ -45,7 +44,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     private(set) var albumArt: NSImage?
     @ObservationIgnored private var albumArtData: Data?
 
-    var transfers: [TransferItem]
+    var transfers: [TransferItem] = []
     var smsThreads: [SMSConversation]
     /// Unread texts across threads, counted once when threads change.
     var unreadMessageCount = 0
@@ -53,8 +52,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     var readWatermarks: [Int64: ThreadReadWatermark] = [:]
     /// The phone's contacts, for names and photos instead of numbers.
     var contacts = ContactBook()
-    var commands: [RemoteCommand]
-    var notifications: [PhoneNotification]
+    var commands: [RemoteCommand] = []
+    var notifications: [PhoneNotification] = []
     /// The last few things the device sent to this Mac's clipboard, newest first.
     var receivedClipboard: [String] = []
     /// Each app's status-bar glyph from the phone, by package (or app name
@@ -108,42 +107,14 @@ final class DeviceViewModel: Identifiable, Hashable {
         name: String,
         deviceType: DeviceType = .phone,
         status: DeviceStatus = .connected,
-        lastSeen: Date? = nil,
-        batteryPercent: Int? = nil,
-        isCharging: Bool = false,
-        networkType: String? = nil,
-        cellularSignalStrength: Int? = nil,
-        volume: Float = 0.5,
-        isMuted: Bool = false,
-        nowPlayingTitle: String? = nil,
-        nowPlayingArtist: String? = nil,
-        nowPlayingAlbum: String? = nil,
-        nowPlayingIsPlaying: Bool = false,
-        transfers: [TransferItem] = [],
-        smsThreads: [SMSConversation] = [],
-        commands: [RemoteCommand] = [],
-        notifications: [PhoneNotification] = []
+        smsThreads: [SMSConversation] = []
     ) {
         self.id = id
         self.name = name
         self.deviceType = deviceType
         self.status = status
-        self.lastSeen = lastSeen
-        self.batteryPercent = batteryPercent
-        self.isCharging = isCharging
-        self.networkType = networkType
-        self.cellularSignalStrength = cellularSignalStrength
-        self.volume = volume
-        self.isMuted = isMuted
-        self.nowPlayingTitle = nowPlayingTitle
-        self.nowPlayingArtist = nowPlayingArtist
-        self.nowPlayingAlbum = nowPlayingAlbum
-        self.nowPlayingIsPlaying = nowPlayingIsPlaying
-        self.transfers = transfers
         self.smsThreads = smsThreads
         self.unreadMessageCount = smsThreads.reduce(0) { $0 + $1.unreadCount }
-        self.commands = commands
-        self.notifications = notifications
     }
 
     nonisolated static func == (lhs: DeviceViewModel, rhs: DeviceViewModel) -> Bool {
@@ -352,33 +323,26 @@ extension DeviceViewModel {
             SMSMessage(body: "Sending you the photos from Saturday", addresses: ["Sam Chen"], date: now.addingTimeInterval(-3600 * 30), type: 1, threadId: 103, read: true)
         ])
 
-        let phone = DeviceViewModel(
-            id: "mock_phone",
-            name: "Pixel 9 Pro",
-            deviceType: .phone,
-            status: .connected,
-            batteryPercent: 82,
-            isCharging: true,
-            networkType: "5G",
-            cellularSignalStrength: 3,
-            volume: 0.6,
-            nowPlayingTitle: "Midnight City",
-            nowPlayingArtist: "M83",
-            nowPlayingAlbum: "Hurry Up, We're Dreaming",
-            nowPlayingIsPlaying: true,
-            transfers: [
-                TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "IMG_2041.HEIC", totalBytes: 3_420_000, transferredBytes: 2_100_000, direction: .incoming, status: .transferring, progress: 0.61),
-                TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Quarterly Report.pdf", totalBytes: 15_420_000, transferredBytes: 15_420_000, direction: .outgoing, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-900)),
-                TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Boarding Pass.pdf", totalBytes: 820_000, transferredBytes: 820_000, direction: .incoming, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-4000))
-            ],
-            smsThreads: [alex, mom, sam],
-            commands: RemoteCommand.defaultCommands,
-            notifications: [
-                PhoneNotification(id: "n0", deviceId: "mock_phone", appName: "Messages", title: "Northwind", text: "739104 is your Northwind sign-in code. It expires in 10 minutes.", date: now.addingTimeInterval(-30), replyId: nil, isDismissable: true, code: "739104"),
-                PhoneNotification(id: "n1", deviceId: "mock_phone", appName: "WhatsApp", title: "Alex Smith", text: "Are we meeting at 4 PM today?", date: now.addingTimeInterval(-120), replyId: "r1", isDismissable: true, actions: ["Mark as read", "Mute"]),
-                PhoneNotification(id: "n2", deviceId: "mock_phone", appName: "Gmail", title: "Your order has shipped", text: "Arriving Thursday. Track your package for live updates.", date: now.addingTimeInterval(-1800), replyId: nil, isDismissable: true)
-            ]
-        )
+        let phone = DeviceViewModel(id: "mock_phone", name: "Pixel 9 Pro", smsThreads: [alex, mom, sam])
+        phone.batteryPercent = 82
+        phone.isCharging = true
+        phone.networkType = "5G"
+        phone.volume = 0.6
+        phone.nowPlayingTitle = "Midnight City"
+        phone.nowPlayingArtist = "M83"
+        phone.nowPlayingAlbum = "Hurry Up, We're Dreaming"
+        phone.nowPlayingIsPlaying = true
+        phone.transfers = [
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "IMG_2041.HEIC", totalBytes: 3_420_000, transferredBytes: 2_100_000, direction: .incoming, status: .transferring, progress: 0.61),
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Quarterly Report.pdf", totalBytes: 15_420_000, transferredBytes: 15_420_000, direction: .outgoing, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-900)),
+            TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Boarding Pass.pdf", totalBytes: 820_000, transferredBytes: 820_000, direction: .incoming, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-4000))
+        ]
+        phone.commands = RemoteCommand.defaultCommands
+        phone.notifications = [
+            PhoneNotification(id: "n0", deviceId: "mock_phone", appName: "Messages", title: "Northwind", text: "739104 is your Northwind sign-in code. It expires in 10 minutes.", date: now.addingTimeInterval(-30), replyId: nil, isDismissable: true, code: "739104"),
+            PhoneNotification(id: "n1", deviceId: "mock_phone", appName: "WhatsApp", title: "Alex Smith", text: "Are we meeting at 4 PM today?", date: now.addingTimeInterval(-120), replyId: "r1", isDismissable: true, actions: ["Mark as read", "Mute"]),
+            PhoneNotification(id: "n2", deviceId: "mock_phone", appName: "Gmail", title: "Your order has shipped", text: "Arriving Thursday. Track your package for live updates.", date: now.addingTimeInterval(-1800), replyId: nil, isDismissable: true)
+        ]
         phone.canSetVolume = true
         phone.sims = [PhoneSIM(id: 1, number: 1, networkType: "5G"), PhoneSIM(id: 2, number: 2, networkType: "4G")]
         phone.receivedClipboard = ["Gate B14, boarding 18:40", "https://maps.example.com/trailhead"]
@@ -386,7 +350,10 @@ extension DeviceViewModel {
     }
 
     static func mockConnectedTablet() -> DeviceViewModel {
-        DeviceViewModel(id: "mock_tablet", name: "Galaxy Tab S9", deviceType: .tablet, status: .connected, batteryPercent: 47, networkType: "Wi-Fi")
+        let tablet = DeviceViewModel(id: "mock_tablet", name: "Galaxy Tab S9", deviceType: .tablet)
+        tablet.batteryPercent = 47
+        tablet.networkType = "Wi-Fi"
+        return tablet
     }
 
     static func mockAvailablePhone() -> DeviceViewModel {
@@ -394,7 +361,9 @@ extension DeviceViewModel {
     }
 
     static func mockOfflinePhone() -> DeviceViewModel {
-        DeviceViewModel(id: "mock_offline", name: "OnePlus 12", deviceType: .phone, status: .offline, lastSeen: Date().addingTimeInterval(-3600 * 5))
+        let phone = DeviceViewModel(id: "mock_offline", name: "OnePlus 12", status: .offline)
+        phone.lastSeen = Date().addingTimeInterval(-3600 * 5)
+        return phone
     }
 }
 #endif

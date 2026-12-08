@@ -31,7 +31,7 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     let body: String
     let addresses: [String]
     let date: Date
-    /// 1 = incoming/received, 2 = outgoing/sent, 3 = draft
+    /// Android's message box; see `isOutgoing`.
     let type: Int
     let threadId: Int64
     let read: Bool
@@ -58,11 +58,19 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     /// a hair below them.
     var milliseconds: Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-    /// Android's message box: 1 inbox, 2 sent, 4 outbox, 5 failed, 6
-    /// queued. Everything but the inbox was written on the phone.
+    /// Android's message box: 1 inbox, 2 sent, 3 draft, 4 outbox, 5 failed,
+    /// 6 queued. Everything but the inbox was written on the phone, drafts
+    /// included: a draft was never received, so it's never unread and isn't
+    /// drawn as if someone else wrote it.
     var isOutgoing: Bool {
-        [2, 4, 5, 6].contains(type)
+        [2, 3, 4, 5, 6].contains(type)
     }
+
+    /// The phone couldn't send it. Shown as such rather than as sent.
+    var isFailed: Bool { type == 5 }
+
+    /// Written on the phone and never sent.
+    var isDraft: Bool { type == 3 }
 
     /// Who sent an incoming message. The phone lists the sender first;
     /// outgoing messages list only recipients.

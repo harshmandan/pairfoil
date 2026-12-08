@@ -292,6 +292,8 @@ struct MessageBubble: View {
     var senderName: String? = nil
 
     private var alignment: Alignment { message.isOutgoing ? .trailing : .leading }
+    /// Sent (or sending, or failed) texts fill with the accent colour.
+    private var isFilled: Bool { message.isOutgoing && !message.isDraft }
 
     var body: some View {
         VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
@@ -311,11 +313,29 @@ struct MessageBubble: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .foregroundStyle(message.isOutgoing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     .background(
-                        message.isOutgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                        isFilled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
                         in: .rect(cornerRadius: 17, style: .continuous)
                     )
+                    // A draft is outlined, not filled: nobody has seen it.
+                    .overlay {
+                        if message.isDraft {
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
+                    }
+            }
+            // As in Messages: a text that didn't go out says so under it,
+            // rather than looking sent.
+            if message.isFailed {
+                Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else if message.isDraft {
+                Text("Draft")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .help(message.date.formatted(date: .abbreviated, time: .shortened))

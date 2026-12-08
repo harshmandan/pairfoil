@@ -416,11 +416,12 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             if let key = message.phoneKey {
                 if let index = indexByKey[key] {
                     replace(at: index, with: message)
-                } else if message.isOutgoing, let index = messages.firstIndex(where: {
+                } else if message.isOutgoing, !message.isDraft, let index = messages.firstIndex(where: {
                     $0.phoneId == nil && $0.isOutgoing && $0.body == message.body
                         && abs($0.date.timeIntervalSince(message.date)) < 120
                 }) {
-                    // The copy added while sending, now reported by the phone.
+                    // The copy added while sending, now reported by the phone,
+                    // possibly as failed. A draft with the same words isn't it.
                     replace(at: index, with: message)
                     indexByKey[key] = index
                 } else {

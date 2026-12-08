@@ -61,6 +61,8 @@ final class PairfoilAppModel {
     @ObservationIgnored var routeStore: UserDefaults?
     nonisolated static let routeKey = "pairfoil_main_route"
     var isShowingConnectByIP = false
+    /// The "Can't find your phone?" panel.
+    var isShowingDiagnostics = false
     /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
     var identityProblem: String?
     /// Opens or brings forward the main window, from outside a view (a

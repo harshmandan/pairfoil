@@ -29,6 +29,7 @@ extension PairfoilService {
     nonisolated func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo) {
         Task { @MainActor in
             self.discoveredDeviceEndpoints[deviceInfo.deviceId] = (host, port)
+            DiscoveryEvents.shared.record(.identity(deviceId: deviceInfo.deviceId, name: deviceInfo.deviceName), host: host)
 
             self.lastDiscovered[deviceInfo.deviceId] = Date()
             self.pruneDiscoveredDevices()
@@ -59,6 +60,7 @@ extension PairfoilService {
     /// Unpaired devices get one announcement, as KDE Connect desktop does.
     nonisolated func didFindDevice(deviceId: String, host: String) {
         Task { @MainActor in
+            DiscoveryEvents.shared.record(.bonjour(deviceId: deviceId), host: host)
             if self.trustStore.isTrusted(deviceId: deviceId) {
                 self.reachOut(to: deviceId, host: host)
             } else if !self.isDeviceConnected(deviceId: deviceId) {

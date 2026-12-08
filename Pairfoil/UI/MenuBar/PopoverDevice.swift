@@ -1,5 +1,5 @@
 //
-//  MenuBarView+Device.swift
+//  PopoverDevice.swift
 //  Pairfoil
 //
 //  The popover's top: the phone, how it's connected and its battery, a
@@ -8,8 +8,11 @@
 
 import SwiftUI
 
-extension MenuBarView {
-    func deviceCard(_ device: DeviceViewModel) -> some View {
+struct PopoverDeviceHeader: View {
+    let device: DeviceViewModel
+    @Bindable var appModel: PairfoilAppModel
+
+    var body: some View {
         HStack(spacing: 12) {
             Image(systemName: device.deviceType.systemImageName)
                 .font(.system(size: 26, weight: .light))
@@ -73,11 +76,16 @@ extension MenuBarView {
         .fixedSize()
         .accessibilityLabel("Choose device")
     }
+}
 
-    // MARK: Actions
+/// What you do to the phone: one row of small tiles, each with its name.
+struct PopoverActions: View {
+    let device: DeviceViewModel
+    /// What Send Clipboard would send; nil or empty when nothing is copied.
+    let clipboardPreview: String?
+    let closePopover: () -> Void
 
-    /// What you do to the phone: one row of small tiles, each with its name.
-    func actions(_ device: DeviceViewModel) -> some View {
+    var body: some View {
         HStack(spacing: 8) {
             ForEach([DeviceAction.findPhone, .sendFiles, .sendClipboard], id: \.self) { action in
                 if action.isAvailable(on: device) {
@@ -85,11 +93,18 @@ extension MenuBarView {
                         closePopover()
                         action.perform(on: device)
                     }
-                    .help(help(for: action, on: device))
+                    .help(help(for: action))
                     .disabled(action == .sendClipboard && (clipboardPreview?.isEmpty ?? true))
                 }
             }
         }
         .padding(.horizontal, 6)
+    }
+
+    /// Send Clipboard says what it would send, so there's no guessing which
+    /// way it goes.
+    private func help(for action: DeviceAction) -> String {
+        guard action == .sendClipboard else { return action.help(for: device) }
+        return clipboardPreview.flatMap { $0.isEmpty ? nil : "Send “\($0)” to \(device.name)" } ?? "Nothing copied on this Mac"
     }
 }

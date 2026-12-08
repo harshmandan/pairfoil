@@ -1,0 +1,48 @@
+//
+//  UIStateTests.swift
+//  PairfoilTests
+//
+//  State the views read, kept in the view models so the views that show it
+//  redraw only when it changes.
+//
+
+import Foundation
+import Testing
+@testable import Pairfoil
+
+@MainActor
+struct UIStateTests {
+    @Test func countsWhatsWaitingAcrossConnectedPhones() throws {
+        let model = PairfoilAppModel.mock()
+        let phone = try #require(model.connectedDevices.first { $0.id == "mock_phone" })
+        let expected = phone.notifications.count + phone.unreadMessageCount
+        #expect(expected > 0)
+        #expect(model.waitingCount == expected)
+
+        phone.notifications = []
+        model.recountWaiting()
+        #expect(model.waitingCount == phone.unreadMessageCount)
+    }
+
+    @Test func keepsTheRunningTransferApartFromTheList() {
+        let phone = DeviceViewModel(id: "p", name: "Phone")
+        #expect(phone.activeTransferCount == 0)
+        #expect(phone.activeTransfer == nil)
+
+        var running = TransferItem(deviceId: "p", deviceName: "Phone", filename: "a.jpg", totalBytes: 100,
+                                   transferredBytes: 10, direction: .incoming, status: .transferring, progress: 0.1)
+        let done = TransferItem(deviceId: "p", deviceName: "Phone", filename: "b.pdf", totalBytes: 100,
+                                transferredBytes: 100, direction: .outgoing, status: .completed, progress: 1)
+        phone.transfers = [done, running]
+        #expect(phone.activeTransferCount == 1)
+        #expect(phone.activeTransfer?.filename == "a.jpg")
+
+        running.progress = 0.5
+        phone.transfers = [done, running]
+        #expect(phone.activeTransfer?.progress == 0.5)
+
+        phone.transfers = [done]
+        #expect(phone.activeTransferCount == 0)
+        #expect(phone.activeTransfer == nil)
+    }
+}

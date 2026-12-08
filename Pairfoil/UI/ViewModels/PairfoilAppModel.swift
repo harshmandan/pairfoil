@@ -71,10 +71,11 @@ final class PairfoilAppModel {
     }
 
     /// Notifications and unread texts on connected phones: the Dock badge
-    /// and the menu bar icon both show it.
-    var waitingCount: Int {
-        connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
-    }
+    /// and the menu bar icon both show it. Stored, and set only when it
+    /// changes: as a computed sum, every view reading it observed every
+    /// phone's whole notification list, so the app's scenes and the main
+    /// window were rebuilt by any notification changing.
+    private(set) var waitingCount = 0
 
     init(isMock: Bool = false) {
         self.isMockMode = isMock
@@ -285,6 +286,15 @@ final class PairfoilAppModel {
             }
             update(dev, \.canSetVolume, hasPlayer)
         }
+        recountWaiting()
+    }
+
+    /// Sets `waitingCount`, and the Dock badge with it, when the count moved.
+    func recountWaiting() {
+        let count = connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
+        guard count != waitingCount else { return }
+        waitingCount = count
+        DockPresence.setBadge(count)
     }
 
     private func update<Value: Equatable>(_ device: DeviceViewModel, _ keyPath: ReferenceWritableKeyPath<DeviceViewModel, Value>, _ value: Value) {
@@ -380,6 +390,7 @@ extension PairfoilAppModel {
         model.availableDevices = [.mockAvailablePhone()]
         model.offlineDevices = [.mockOfflinePhone()]
         model.selectedDeviceId = "mock_phone"
+        model.recountWaiting()
         return model
     }
 

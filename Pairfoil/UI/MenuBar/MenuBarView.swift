@@ -18,11 +18,7 @@ struct MenuBarView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isDropTargeted = false
     /// What Send Clipboard would send, read when the popover opens.
-    @State var clipboardPreview: String?
-    @AppStorage(MenuBarMessages.settingKey) var showsUnreadMessages = false
-    @AppStorage(MenuBarMessages.hidePreviewsKey) var hidesMessagePreviews = false
-    /// The conversation whose reply field is open, if any.
-    @State var replyingThreadId: Int64?
+    @State private var clipboardPreview: String?
 
     init(appModel: PairfoilAppModel) {
         self.appModel = appModel
@@ -34,32 +30,41 @@ struct MenuBarView: View {
         // menu's separator: the rows either side have padding of their own.
         VStack(alignment: .leading, spacing: 4) {
           VStack(alignment: .leading, spacing: 12) {
+            // Each section is a view of its own that reads only what it
+            // shows, so a transfer's progress or a new notification redraws
+            // that section and not the whole popover, which is kept, and so
+            // kept redrawing, while it's closed.
             if let request = appModel.incomingPairRequest {
-                pairRequestCard(request)
+                PopoverPairRequest(request: request, appModel: appModel)
                     .staggeredEntrance(0)
             }
 
             if let device = appModel.primaryDevice {
-                deviceCard(device)
+                PopoverDeviceHeader(device: device, appModel: appModel)
                     .staggeredEntrance(1)
-                actions(device)
+                PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
                     .staggeredEntrance(1)
-                activity(device)
-                    .staggeredEntrance(2)
+                VStack(alignment: .leading, spacing: 2) {
+                    PopoverNotifications(device: device) { open($0, on: device) }
+                    PopoverUnreadMessages(device: device, appModel: appModel,
+                                          open: { open($0, on: device) }, closePopover: closePopover)
+                    PopoverTransferRow(device: device) { open($0, on: device) }
+                }
+                .staggeredEntrance(2)
                 if device.hasNowPlaying {
-                    nowPlayingCard(device)
+                    PopoverNowPlaying(device: device)
                         .staggeredEntrance(2)
                 }
             } else if let problem = appModel.identityProblem {
-                identityProblemCard(problem)
+                PopoverIdentityProblem(message: problem)
                     .staggeredEntrance(1)
             } else {
-                emptyCard
+                PopoverEmpty(appModel: appModel)
                     .staggeredEntrance(1)
             }
 
             if !appModel.availableDevices.isEmpty {
-                nearbyCard
+                PopoverNearby(appModel: appModel)
                     .staggeredEntrance(3)
             }
           }
@@ -122,24 +127,7 @@ struct MenuBarView: View {
         if preview != clipboardPreview { clipboardPreview = preview }
     }
 
-    /// Send Clipboard says what it would send, so there's no guessing which
-    /// way it goes.
-    func help(for action: DeviceAction, on device: DeviceViewModel) -> String {
-        guard action == .sendClipboard else { return action.help(for: device) }
-        return clipboardPreview.flatMap { $0.isEmpty ? nil : "Send “\($0)” to \(device.name)" } ?? "Nothing copied on this Mac"
-    }
-
-    func replyingThreadBinding(_ threadId: Int64) -> Binding<Bool> {
-        Binding(get: { replyingThreadId == threadId },
-                set: { replyingThreadId = $0 ? threadId : (replyingThreadId == threadId ? nil : replyingThreadId) })
-    }
-
-    func draftBinding(device: DeviceViewModel, threadId: Int64) -> Binding<String> {
-        Binding(get: { appModel.quickReplyDraft(deviceId: device.id, threadId: threadId) },
-                set: { appModel.setQuickReplyDraft($0, deviceId: device.id, threadId: threadId) })
-    }
-
-    func open(_ section: DeviceSection, on device: DeviceViewModel) {
+    private func open(_ section: DeviceSection, on device: DeviceViewModel) {
         appModel.sectionRequest = SectionRequest(deviceId: device.id, section: section)
         openMainWindow()
     }

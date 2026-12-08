@@ -114,7 +114,6 @@ struct MainWindowView: View {
             DockPresence.windowOpened()
         }
         .onDisappear { DockPresence.windowClosed() }
-        .onChange(of: appModel.waitingCount, initial: true) { DockPresence.setBadge(appModel.waitingCount) }
         .onChange(of: appModel.sectionRequest) { applySectionRequest() }
         .onChange(of: selection) {
             if let id = selection?.deviceId, id != appModel.selectedDeviceId {
@@ -195,30 +194,16 @@ struct DeviceSidebar: View {
     /// IDs of the devices the user has folded, comma-separated.
     @AppStorage(PairfoilService.foldedDevicesKey) private var foldedDevices = ""
 
-    /// The sections under a device. Its own row is the overview.
-    private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
-
     var body: some View {
         List(selection: $selection) {
             if !appModel.pairedDevices.isEmpty {
                 Section("My Devices") {
+                    // A row per device, each its own view: a transfer's
+                    // progress or a new notification redraws that row, not
+                    // every device's.
                     ForEach(appModel.pairedDevices) { device in
-                        if device.isConnected {
-                            DisclosureGroup(isExpanded: isExpanded(device.id)) {
-                                ForEach(Self.childSections) { section in
-                                    Label(section.title, systemImage: section.systemImage)
-                                        .badge(badgeCount(for: section, device: device))
-                                        .tag(SidebarItem.section(device.id, section))
-                                }
-                            } label: {
-                                DeviceLabel(device: device, pending: isFolded(device.id) ? pendingCount(for: device) : 0)
-                            }
-                            .tag(SidebarItem.device(device.id))
-                            .contextMenu { contextMenu(for: device) }
-                        } else {
-                            DeviceLabel(device: device, pending: 0)
-                                .tag(SidebarItem.device(device.id))
-                                .contextMenu { contextMenu(for: device) }
+                        DeviceSidebarRow(device: device, isExpanded: isExpanded(device.id)) {
+                            deviceToUnpair = device
                         }
                     }
                 }
@@ -229,9 +214,7 @@ struct DeviceSidebar: View {
             if !appModel.availableDevices.isEmpty {
                 Section("Nearby") {
                     ForEach(appModel.availableDevices) { device in
-                        Label(device.name, systemImage: device.deviceType.systemImageName)
-                            .badge(Text(device.isAwaitingPairing ? "Waiting…" : ""))
-                            .tag(SidebarItem.device(device.id))
+                        NearbySidebarRow(device: device)
                     }
                 }
             }
@@ -268,11 +251,40 @@ struct DeviceSidebar: View {
     private func isExpanded(_ id: String) -> Binding<Bool> {
         Binding(get: { !isFolded(id) }, set: { setFolded(!$0, id) })
     }
+}
 
-    // MARK: Counts
+/// One paired device in the sidebar: its row, and while it's connected its
+/// sections under it with what's waiting in each.
+private struct DeviceSidebarRow: View {
+    let device: DeviceViewModel
+    @Binding var isExpanded: Bool
+    let onUnpair: () -> Void
+
+    /// The sections under a device. Its own row is the overview.
+    private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
+
+    var body: some View {
+        if device.isConnected {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                ForEach(Self.childSections) { section in
+                    Label(section.title, systemImage: section.systemImage)
+                        .badge(badgeCount(for: section))
+                        .tag(SidebarItem.section(device.id, section))
+                }
+            } label: {
+                DeviceLabel(device: device, pending: isExpanded ? 0 : pendingCount)
+            }
+            .tag(SidebarItem.device(device.id))
+            .contextMenu { contextMenu }
+        } else {
+            DeviceLabel(device: device, pending: 0)
+                .tag(SidebarItem.device(device.id))
+                .contextMenu { contextMenu }
+        }
+    }
 
     /// What's waiting in a section: unread texts, notifications, files on the move.
-    private func badgeCount(for section: DeviceSection, device: DeviceViewModel) -> Int {
+    private func badgeCount(for section: DeviceSection) -> Int {
         switch section {
         case .notifications: device.notifications.count
         case .messages: device.unreadMessageCount
@@ -281,20 +293,31 @@ struct DeviceSidebar: View {
         }
     }
 
-    /// Everything waiting on a device, for its row while it's folded.
-    private func pendingCount(for device: DeviceViewModel) -> Int {
-        Self.childSections.reduce(0) { $0 + badgeCount(for: $1, device: device) }
+    /// Everything waiting on the device, for its row while it's folded.
+    private var pendingCount: Int {
+        Self.childSections.reduce(0) { $0 + badgeCount(for: $1) }
     }
 
     @ViewBuilder
-    private func contextMenu(for device: DeviceViewModel) -> some View {
+    private var contextMenu: some View {
         if device.isConnected {
             ForEach([DeviceAction.findPhone, .sendFiles], id: \.self) { action in
                 Button(action.menuTitle(for: device), systemImage: action.systemImage) { action.perform(on: device) }
             }
             Divider()
         }
-        Button("Unpair…", systemImage: "link.badge.minus", role: .destructive) { deviceToUnpair = device }
+        Button("Unpair…", systemImage: "link.badge.minus", role: .destructive, action: onUnpair)
+    }
+}
+
+/// A nearby, unpaired device in the sidebar.
+private struct NearbySidebarRow: View {
+    let device: DeviceViewModel
+
+    var body: some View {
+        Label(device.name, systemImage: device.deviceType.systemImageName)
+            .badge(Text(device.isAwaitingPairing ? "Waiting…" : ""))
+            .tag(SidebarItem.device(device.id))
     }
 }
 

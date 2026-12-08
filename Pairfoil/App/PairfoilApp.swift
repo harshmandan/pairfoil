@@ -82,14 +82,15 @@ struct PairfoilApp: App {
     }
 
     var body: some Scene {
+        // In the body because only the app can capture `openWindow`. It's
+        // guarded, and the body reads nothing that changes often.
         let _ = installWindowOpener()
 
         MenuBarExtra {
             MenuBarView(appModel: appModel)
                 .pairfoilMotionPreference()
         } label: {
-            Image(nsImage: MenuBarIcon.image(count: appModel.waitingCount,
-                                             isConnected: !appModel.connectedDevices.isEmpty))
+            MenuBarLabel(appModel: appModel)
         }
         .menuBarExtraStyle(.window)
 

@@ -62,21 +62,8 @@ struct OverviewPane: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
-                PanelHeader("Files") {
-                    if device.transfers.count > 3 {
-                        Button("Show All") { onSelectSection(.files) }
-                            .buttonStyle(.link)
-                    }
-                }
-                TransfersCard(device: device, limit: 3)
-
-                Text("Files from \(device.name) are saved in Downloads.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
-            }
-            .overviewRow(top: 18)
+            FilesPanel(device: device) { onSelectSection(.files) }
+                .overviewRow(top: 18)
 
             RemoteInputRow()
                 .overviewRow()
@@ -155,6 +142,33 @@ private extension View {
             .listRowInsets(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+}
+
+// MARK: - Files
+
+/// The latest transfers. A view of its own because only it reads the
+/// transfers, which change many times a second while one runs: in the
+/// overview's body, every tick redrew the header and the notifications too.
+private struct FilesPanel: View {
+    let device: DeviceViewModel
+    let onShowAll: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader("Files") {
+                if device.transfers.count > 3 {
+                    Button("Show All", action: onShowAll)
+                        .buttonStyle(.link)
+                }
+            }
+            TransfersCard(device: device, limit: 3)
+
+            Text("Files from \(device.name) are saved in Downloads.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+        }
     }
 }
 

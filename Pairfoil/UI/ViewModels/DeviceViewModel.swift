@@ -43,7 +43,20 @@ final class DeviceViewModel: Identifiable, Hashable {
     private(set) var albumArt: NSImage?
     @ObservationIgnored private var albumArtData: Data?
 
-    var transfers: [TransferItem] = []
+    /// Replaced on every progress tick of a transfer, about 20 times a
+    /// second. Only the views that draw transfers read it; the counts and the
+    /// running transfer below are kept apart and change far less often.
+    var transfers: [TransferItem] = [] {
+        didSet {
+            let active = transfers.filter { $0.status == .transferring }
+            if activeTransferCount != active.count { activeTransferCount = active.count }
+            if activeTransfer != active.first { activeTransfer = active.first }
+        }
+    }
+    /// Files on the move, for the sidebar's badge.
+    private(set) var activeTransferCount = 0
+    /// The first file on the move, for the menu bar's progress row.
+    private(set) var activeTransfer: TransferItem?
     var smsThreads: [SMSConversation] {
         didSet {
             summaryInputsRevision &+= 1
@@ -142,10 +155,6 @@ final class DeviceViewModel: Identifiable, Hashable {
 
     var hasNowPlaying: Bool {
         !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    var activeTransferCount: Int {
-        transfers.filter { $0.status == .transferring }.count
     }
 
     /// One-line status used under the device name in lists.

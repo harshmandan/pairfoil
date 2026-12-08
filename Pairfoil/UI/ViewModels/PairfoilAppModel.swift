@@ -39,7 +39,27 @@ final class PairfoilAppModel {
     /// It was five copies kept in step by the window, which could lose a
     /// section depending on which copy changed first, and forgot the
     /// section whenever the window closed.
-    var route: SidebarItem?
+    ///
+    /// It's kept between launches, so the window opens where it was left.
+    var route: SidebarItem? {
+        didSet {
+            guard route != oldValue, !isFallingBack else { return }
+            // Somewhere chosen, by the user or for them: where to open next
+            // time, and the end of waiting to go back anywhere else.
+            heldRoute = nil
+            saveRoute()
+        }
+    }
+    /// Where the window should go once its device is back: the route saved
+    /// at the last launch, or the section a device was on when it
+    /// disconnected. Meanwhile the window shows the device itself.
+    @ObservationIgnored private var heldRoute: SidebarItem?
+    /// True while the route is moved for the user, not by them, so the move
+    /// isn't saved as their choice.
+    @ObservationIgnored private var isFallingBack = false
+    /// Where the route is kept between launches. None for demo data.
+    @ObservationIgnored var routeStore: UserDefaults?
+    nonisolated static let routeKey = "pairfoil_main_route"
     var isShowingConnectByIP = false
     /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
     var identityProblem: String?
@@ -99,6 +119,8 @@ final class PairfoilAppModel {
     init(isMock: Bool = false) {
         self.isMockMode = isMock
         if !isMock {
+            routeStore = .standard
+            restoreSavedRoute()
             setupLiveSubscriptions()
             rebuildDeviceLists()
         }
@@ -243,13 +265,59 @@ final class PairfoilAppModel {
             connected: connectedIds
         )
 
+        settleRoute(connectedIds: connectedIds)
+    }
+
+    // MARK: - Route
+
+    /// Takes up the route saved at the last launch. It's applied once the
+    /// device lists say whether its device is still around.
+    func restoreSavedRoute() {
+        heldRoute = routeStore?.string(forKey: Self.routeKey).flatMap(SidebarItem.init(storedValue:))
+    }
+
+    /// Keeps the route on a device that exists, after the device lists
+    /// change.
+    func settleRoute(connectedIds: Set<String>) {
         // A device that drops loses its section rows; the window falls back
-        // to the device itself.
-        if case .section(let id, _) = route, !connectedIds.contains(id) {
-            route = .device(id)
+        // to the device itself, and returns to the section when the device
+        // reconnects, unless the user has gone elsewhere meanwhile.
+        if let route, route.section != .overview, !connectedIds.contains(route.deviceId) {
+            heldRoute = route
+            fallBack(to: .device(route.deviceId))
+        }
+        if let held = heldRoute {
+            if connectedIds.contains(held.deviceId) || (held.section == .overview && allDevices.contains { $0.id == held.deviceId }) {
+                fallBack(to: held)
+                heldRoute = nil
+            } else if allDevices.contains(where: { $0.id == held.deviceId }) {
+                fallBack(to: .device(held.deviceId))
+            } else {
+                // Unpaired, or a nearby device that's no longer around:
+                // nothing to wait for.
+                heldRoute = nil
+            }
         }
         if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
             selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
+        }
+    }
+
+    /// Moves the route without saving it, so the saved route stays the
+    /// user's last choice.
+    private func fallBack(to target: SidebarItem) {
+        guard route != target else { return }
+        isFallingBack = true
+        route = target
+        isFallingBack = false
+    }
+
+    private func saveRoute() {
+        guard let routeStore else { return }
+        if let route {
+            routeStore.set(route.storedValue, forKey: Self.routeKey)
+        } else {
+            routeStore.removeObject(forKey: Self.routeKey)
         }
     }
 

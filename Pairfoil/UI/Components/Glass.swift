@@ -25,7 +25,7 @@ extension View {
 
     /// A card in the content layer. Liquid Glass belongs to controls and
     /// navigation, so content gets a quiet fill instead, like a grouped form.
-    func contentCard(radius: CGFloat = 16) -> some View {
+    func contentCard(radius: CGFloat = Metrics.Radius.card) -> some View {
         background(Color(nsColor: .quaternarySystemFill), in: .rect(cornerRadius: radius, style: .continuous))
     }
 
@@ -135,8 +135,8 @@ struct GroupCardBackground: View {
 
     var body: some View {
         UnevenRoundedRectangle(
-            topLeadingRadius: isFirst ? 16 : 0, bottomLeadingRadius: isLast ? 16 : 0,
-            bottomTrailingRadius: isLast ? 16 : 0, topTrailingRadius: isFirst ? 16 : 0,
+            topLeadingRadius: isFirst ? Metrics.Radius.card : 0, bottomLeadingRadius: isLast ? Metrics.Radius.card : 0,
+            bottomTrailingRadius: isLast ? Metrics.Radius.card : 0, topTrailingRadius: isFirst ? Metrics.Radius.card : 0,
             style: .continuous
         )
         .fill(Color(nsColor: .quaternarySystemFill))
@@ -295,6 +295,24 @@ extension View {
         padding(.horizontal, 16)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What a glass section says while it has nothing to list, in the place
+/// its first row would be.
+struct EmptyStateRow: View {
+    let text: LocalizedStringKey
+    let systemImage: String
+
+    init(_ text: LocalizedStringKey, systemImage: String) {
+        self.text = text
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .foregroundStyle(.secondary)
+            .glassRow()
     }
 }
 

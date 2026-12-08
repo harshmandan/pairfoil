@@ -24,6 +24,11 @@ struct MenuBarView: View {
     /// The pasteboard's change count when it was last read. Not observed:
     /// it only decides whether to read again.
     @State private var clipboardRead = ClipboardRead()
+    /// Keyboard focus: on the popover itself when it opens, so no row is
+    /// highlighted until an arrow key is pressed, as in a menu.
+    @FocusState private var focus: PopoverFocus?
+    /// The menu rows on show, top to bottom.
+    @State private var rowOrder: [String] = []
 
     init(appModel: PairfoilAppModel) {
         self.appModel = appModel
@@ -93,7 +98,25 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: Metrics.popoverWidth)
+        // An empty view behind the popover takes focus each time it opens
+        // (see didBecomeKey below), so that no row is highlighted then and
+        // the arrow keys have somewhere to start from. Not through
+        // defaultFocus: that kept focus pinned here, and the arrows
+        // couldn't move it.
+        .background {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focus, equals: .popover)
+                .accessibilityHidden(true)
+        }
+        .environment(\.popoverFocus, $focus)
+        .onPreferenceChange(MenuRowOrder.self) { order in
+            MainActor.assumeIsolated { rowOrder = order }
+        }
+        .onKeyPress(.downArrow) { moveFocus(by: 1) }
+        .onKeyPress(.upArrow) { moveFocus(by: -1) }
         .dropDestination(for: URL.self) { urls, _ in
             guard let device = appModel.primaryDevice else { return false }
             let files = urls.filter(\.isFileURL)
@@ -126,8 +149,25 @@ struct MenuBarView: View {
         // popover is: it was read whenever any window became key, the main
         // window, Settings and open panels included.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if popoverWindow.isSender(of: note) { readClipboard() }
+            guard popoverWindow.isSender(of: note) else { return }
+            readClipboard()
+            // The popover is kept between openings, and would open with
+            // the row last chosen still highlighted.
+            focus = .popover
         }
+    }
+
+    /// Moves the highlight to the next or previous menu row, from the top
+    /// or bottom if none is highlighted, wrapping around as a menu does.
+    /// Arrow keys meant for a reply field, or anything else that has
+    /// focus, are left alone.
+    private func moveFocus(by step: Int) -> KeyPress.Result {
+        guard let focus, !rowOrder.isEmpty else { return .ignored }
+        var current: Int?
+        if case .row(let title) = focus { current = rowOrder.firstIndex(of: title) }
+        let next = current.map { ($0 + step + rowOrder.count) % rowOrder.count } ?? (step > 0 ? 0 : rowOrder.count - 1)
+        self.focus = .row(rowOrder[next])
+        return .handled
     }
 
     /// Reads what's copied, unless nothing was copied since the last read:
@@ -151,11 +191,12 @@ struct MenuBarView: View {
         NSApp.activate()
     }
 
-    /// A menu closes when you choose from it. The popover is the key window
-    /// at the moment of the click, so it's closed directly if the dismiss
-    /// action leaves it up.
+    /// A menu closes when you choose from it. The dismiss action doesn't
+    /// always close a MenuBarExtra, so the popover's own window is closed if
+    /// it's still up. Not the key window: by then that can be another one,
+    /// such as the main window the click just opened.
     func closePopover() {
-        let popover = NSApp.keyWindow
+        let popover = popoverWindow.window
         dismiss()
         DispatchQueue.main.async {
             if popover?.isVisible == true { popover?.close() }

@@ -2,11 +2,199 @@
 //  NotificationViews.swift
 //  Pairfoil
 //
-//  Pieces of a phone notification shown on several surfaces: its app's icon, its chat text, hidden text, and its actions.
+//  Pieces of a phone notification shown on several surfaces: its header
+//  line, its content, its app's icon, its chat text, hidden text, its
+//  actions, and the reply field.
 //
 
 import SwiftUI
 import AppKit
+
+extension PhoneNotification {
+    /// What a notification is called where there's one line for it: its
+    /// title, or its app's name when the title is empty.
+    var displayTitle: String { title.isEmpty ? appName : title }
+}
+
+/// The top line of a notification: an icon and a name, with how long ago
+/// it came on the right.
+struct NotificationHeaderLine: View {
+    enum Leading {
+        /// The app's glyph and name, small, for a list that mixes apps.
+        case app(glyph: Data?)
+        /// Who it's from, as the row's title, for a list already grouped
+        /// by app: the sender's picture, or Android's own icon for a system
+        /// notification.
+        case sender
+    }
+
+    let notification: PhoneNotification
+    let leading: Leading
+
+    /// A picture of who it's from, never the app's glyph: that sits with
+    /// the app's name.
+    private var photo: NSImage? {
+        guard !notification.imageIsGlyph, let data = notification.imageData else { return nil }
+        return NotificationAppIcon.image(data)
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            switch leading {
+            case .app(let glyph):
+                NotificationAppIcon(appName: notification.appName, glyph: glyph, size: 18)
+                Text(notification.appName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            case .sender:
+                HStack(spacing: 8) {
+                    if let photo {
+                        Image(nsImage: photo)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 28, height: 28)
+                            .clipShape(.circle)
+                            .accessibilityHidden(true)
+                    } else if notification.isFromSystem, notification.imageIsGlyph {
+                        // Android's own icon for this notification: battery, Wi-Fi.
+                        NotificationAppIcon(appName: notification.appName, glyph: notification.imageData, size: 28)
+                    }
+                    Text(notification.displayTitle)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                }
+            }
+            Spacer()
+            // Keeps itself up to date: a quiet list said "now" for an hour.
+            RelativeTimeText(notification.date)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// What a notification says: its title where the header line doesn't
+/// carry it, then its text, a chat's messages, or the note that Android
+/// hid them.
+struct NotificationContent: View {
+    let notification: PhoneNotification
+    /// The title on its own line, under a header line that names the app.
+    var showsTitle = false
+    /// How many lines the text gets before it's cut.
+    var lineLimit: Int
+    /// Long text can be opened in full with Show More. Without it, line
+    /// breaks become spaces: a short preview of text that breaks early
+    /// would stop halfway across the card.
+    var isExpandable = false
+    @State private var isExpanded = false
+
+    /// A long message is cut to a few lines until asked for, so one
+    /// notification can't push the rest of the page out of sight.
+    private var isLong: Bool {
+        notification.text.count > 280 || notification.text.filter(\.isNewline).count > 3
+    }
+
+    private var limit: Int? {
+        guard isExpandable else { return lineLimit }
+        return isLong && !isExpanded ? lineLimit : nil
+    }
+
+    var body: some View {
+        if showsTitle {
+            Text(notification.title)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+        }
+        if notification.isRedacted {
+            RedactedText()
+        } else if !notification.conversation.isEmpty {
+            ConversationText(notification: notification)
+                .lineLimit(limit)
+        } else if !notification.text.isEmpty {
+            // The message is the content, so it isn't greyed out.
+            if isExpandable {
+                Text(notification.text)
+                    .textSelection(.enabled)
+                    .lineLimit(limit)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(notification.text.joinedLines)
+                    .lineLimit(limit)
+            }
+        }
+        // Long text is never empty, so this follows either kind of message.
+        if isExpandable, isLong, !notification.isRedacted {
+            Button(isExpanded ? "Show Less" : "Show More") {
+                withAnimation { isExpanded.toggle() }
+            }
+            .buttonStyle(.link)
+            .font(.callout)
+        }
+    }
+}
+
+/// A one-line reply under a notification or a text. Return sends and
+/// Escape backs out only while this field has focus: each open field used
+/// to claim Return and Escape for the whole window, so with two open the
+/// keys went to whichever field SwiftUI picked.
+struct InlineReplyField: View {
+    let placeholder: String
+    @Binding var text: String
+    /// The popover's: small, an icon for Send, and no Cancel, since its row
+    /// has its own.
+    var isCompact = false
+    /// Gets the text without its surrounding spaces; never called with none.
+    let onSend: (String) -> Void
+    let onCancel: () -> Void
+    @FocusState private var isFocused: Bool
+
+    private var canSend: Bool { !text.isBlank }
+
+    var body: some View {
+        HStack(spacing: isCompact ? 6 : 8) {
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .onSubmit(send)
+                .onExitCommand(perform: escape)
+            if isCompact {
+                Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .font(.title3)
+                    .disabled(!canSend)
+                    .help("Send")
+            } else {
+                Button("Cancel", action: onCancel)
+                // Drawn as the default button it was, without claiming
+                // Return for the whole window.
+                Button("Send", action: send)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSend)
+            }
+        }
+        .controlSize(isCompact ? .small : .regular)
+        .onAppear { isFocused = true }
+    }
+
+    private func send() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onSend(trimmed)
+    }
+
+    /// Clears what's typed first, then closes the field. Only once no reply
+    /// is open does Escape reach the popover or the window: it used to
+    /// close the popover over a half-typed reply.
+    private func escape() {
+        if !text.isEmpty {
+            text = ""
+        } else {
+            isFocused = false
+            onCancel()
+        }
+    }
+}
 
 /// A chat's recent messages, each sender's name in bold where it changes,
 /// as the phone shows them. The first sender is the row's title.

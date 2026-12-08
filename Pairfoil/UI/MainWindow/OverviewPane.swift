@@ -15,6 +15,8 @@ struct OverviewPane: View {
     /// Set for a while after asking the phone to ring. The phone can't be
     /// told to stop, and doesn't say when it has; someone taps it.
     @State private var isRinging = false
+    /// The notification whose reply field is open, one at a time.
+    @State private var replyingTo: PhoneNotification.ID?
 
     var body: some View {
         // A list, so the notifications here swipe away as they do on their
@@ -40,7 +42,7 @@ struct OverviewPane: View {
                     // No insets: the inset list style keeps the row in from the
                     // sides, so the row is exactly the card and a swipe
                     // uncovers Dismiss right at the card's edge.
-                    NotificationPreviewRow(item: item, device: device)
+                    NotificationPreviewRow(item: item, device: device, isReplying: Binding($replyingTo, is: item.id))
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
                         // Part of the row, not its background, so a swipe
@@ -332,7 +334,7 @@ private struct NowPlayingPanel: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 56)
-                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 .accessibilityHidden(true)
         } else {
@@ -340,7 +342,7 @@ private struct NowPlayingPanel: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .frame(width: 56, height: 56)
-                .background(.quaternary, in: .rect(cornerRadius: 10, style: .continuous))
+                .background(.quaternary, in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                 .accessibilityHidden(true)
         }
     }
@@ -351,39 +353,32 @@ private struct NowPlayingPanel: View {
 private struct NotificationPreviewRow: View {
     let item: PhoneNotification
     let device: DeviceViewModel
-
+    /// Whether this row's reply field is the open one; the pane keeps
+    /// which, so only one is ever open.
+    @Binding var isReplying: Bool
+    @State private var reply = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .center, spacing: 6) {
-                NotificationAppIcon(appName: item.appName,
-                                    glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item),
-                                    size: 18)
-                Text(item.appName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                RelativeTimeText(item.date)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(item.title)
-                .fontWeight(.semibold)
-                .lineLimit(1)
-            if item.isRedacted {
-                RedactedText()
-            } else if !item.conversation.isEmpty {
-                ConversationText(notification: item)
-                    .lineLimit(2)
-            } else if !item.text.isEmpty {
-                // The message is the content, so it's not greyed out. Its line
-                // breaks are spaces here: a two-line preview of text that
-                // breaks early would stop halfway across the card.
-                Text(item.text.joinedLines)
-                    .lineLimit(2)
-            }
-            NotificationQuickActions(notification: item, device: device)
+            NotificationHeaderLine(
+                notification: item,
+                leading: .app(glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item)))
+            NotificationContent(notification: item, showsTitle: true, lineLimit: 2)
+            // Replying here as on the Notifications page, rather than
+            // making the reply the one thing that needs another page.
+            if isReplying {
+                InlineReplyField(placeholder: "Reply to \(item.displayTitle)", text: $reply) { text in
+                    device.reply(to: item, text: text)
+                    reply = ""
+                    isReplying = false
+                } onCancel: {
+                    isReplying = false
+                }
                 .padding(.top, 4)
+            } else {
+                NotificationQuickActions(notification: item, device: device) { isReplying = true }
+                    .padding(.top, 4)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)

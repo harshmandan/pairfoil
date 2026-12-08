@@ -111,7 +111,7 @@ final class TelephonyPlugin: PairfoilPlugin {
         if CallCard.isEnabled, event == "ringing" || event == "talking" || event == "missedCall" {
             let caller = CallCard.Caller(
                 name: who, isContact: name != nil, number: name != nil ? number : nil,
-                photo: photo.flatMap(NSImage.init(data:)),
+                photo: photo,
                 deviceName: connection.peerDeviceInfo?.deviceName ?? "your phone"
             )
             switch event {

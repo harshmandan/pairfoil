@@ -57,6 +57,20 @@ enum SidebarItem: Hashable {
     init(deviceId: String, section: DeviceSection) {
         self = section == .overview ? .device(deviceId) : .section(deviceId, section)
     }
+
+    /// "messages:<device ID>", for keeping between launches. The section
+    /// comes first since a device ID is the phone's to choose.
+    var storedValue: String { "\(section.rawValue):\(deviceId)" }
+
+    /// The item `storedValue` came from; nil for anything else, such as a
+    /// section a later version no longer has.
+    init?(storedValue: String) {
+        guard let colon = storedValue.firstIndex(of: ":"),
+              let section = DeviceSection(rawValue: String(storedValue[..<colon])) else { return nil }
+        let deviceId = String(storedValue[storedValue.index(after: colon)...])
+        guard !deviceId.isEmpty else { return nil }
+        self.init(deviceId: deviceId, section: section)
+    }
 }
 
 extension EnvironmentValues {

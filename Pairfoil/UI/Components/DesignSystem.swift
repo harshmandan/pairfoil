@@ -10,6 +10,31 @@
 import SwiftUI
 import AppKit
 
+// MARK: - Metrics
+
+/// Sizes several views share, named so that a card or a bubble is rounded
+/// the same wherever it's drawn, and changing one changes them all. Sizes
+/// used in one place stay there.
+enum Metrics {
+    enum Radius {
+        /// Cards on a page, and a run of list rows drawn as one card.
+        static let card: CGFloat = 16
+        /// Message bubbles: a touch rounder than cards, as in Messages.
+        static let bubble: CGFloat = 17
+        /// Small rounded boxes inside a page or popover: album art, the
+        /// verification key, a selected conversation, an action tile.
+        static let tile: CGFloat = 10
+        /// A popover row's highlight, as an NSMenu item's.
+        static let menuItem: CGFloat = 6
+    }
+
+    /// The popover's width: fixed, as a menu's is.
+    static let popoverWidth: CGFloat = 340
+    /// How far the popover's notification and message rows are indented:
+    /// past the icon column of the menu row above, so their titles line up.
+    static let popoverRowIndent: CGFloat = 36
+}
+
 // MARK: - Devices
 
 /// A device's SF Symbol at the surrounding text or sidebar size. Accent when
@@ -82,6 +107,9 @@ struct InitialsAvatar: View {
     /// A business's sender ID ("AD-HDFCBK-S"), not a person: initials made
     /// from it would suggest someone.
     var isSenderID = false
+    /// The name isn't a person's, such as "Unknown number" for a caller
+    /// with none: the silhouette, as for a number, rather than its initials.
+    var isUnnamed = false
 
     private var image: NSImage? {
         photo.flatMap { ImageCache.image($0, maxPixels: Int(size * 2)) }
@@ -99,7 +127,7 @@ struct InitialsAvatar: View {
     }
 
     private var isPhoneNumber: Bool {
-        name.first?.isNumber == true || name.hasPrefix("+")
+        isUnnamed || name.first?.isNumber == true || name.hasPrefix("+")
     }
 
     var body: some View {

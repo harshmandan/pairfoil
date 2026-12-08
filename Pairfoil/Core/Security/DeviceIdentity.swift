@@ -20,9 +20,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
     }
     private var name: String
     let certificateFingerprint: String
-    let certificatePEM: String
     let secIdentity: SecIdentity
-    let secCertificate: SecCertificate
 
     /// TCP port we advertise in identity packets. Updated by the listener once it
     /// has bound, since 1716 may be taken and it then walks up to 1764.
@@ -114,8 +112,6 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         self.deviceId = id!
         self.name = name
         self.secIdentity = identity
-        self.secCertificate = certRef
-        self.certificatePEM = (try? String(contentsOf: paths.cert, encoding: .utf8)) ?? ""
         self.certificateFingerprint = SocketTLS.fingerprint(of: certRef).uppercased()
     }
 

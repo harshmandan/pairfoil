@@ -696,8 +696,7 @@ final class DeviceConnection: @unchecked Sendable {
             deviceId: info.deviceId,
             deviceName: info.deviceName,
             deviceType: info.deviceType,
-            certificateFingerprint: fingerprint,
-            certificatePEM: nil
+            certificateFingerprint: fingerprint
         )
         TrustStore.shared.add(device: pairedDevice)
         delegate?.deviceConnection(self, didUpdatePairState: .paired)

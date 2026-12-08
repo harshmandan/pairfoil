@@ -76,16 +76,11 @@ struct MainWindowView: View {
     @State private var selection: SidebarItem?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
 
-    init(appModel: PairfoilAppModel) {
-        self.init(appModel: appModel, initialSection: .overview)
-    }
-
-    init(appModel: PairfoilAppModel, initialSection: DeviceSection) {
+    init(appModel: PairfoilAppModel, initialSection: DeviceSection = .overview) {
         self.appModel = appModel
         _selection = State(initialValue: appModel.selectedDeviceId.map { SidebarItem(deviceId: $0, section: initialSection) })
     }
 
-    /// Phone notifications and unread texts, across connected devices.
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             DeviceSidebar(appModel: appModel, selection: $selection) {

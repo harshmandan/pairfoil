@@ -9,10 +9,6 @@ import UserNotifications
 struct SettingsView: View {
     @Bindable var viewModel: SettingsViewModel
 
-    init(viewModel: SettingsViewModel) {
-        self.viewModel = viewModel
-    }
-
     var body: some View {
         TabView {
             Tab("General", systemImage: "gear") {
@@ -142,15 +138,14 @@ enum PairfoilCredits {
     /// Credits for the standard About panel.
     static var aboutPanelCredits: NSAttributedString {
         let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
-        let text = NSMutableAttributedString(string: "Based on ", attributes: [.font: small])
-        text.append(NSAttributedString(string: "Tether", attributes: [.link: originalURL, .font: small]))
-        text.append(NSAttributedString(string: " by ", attributes: [.font: small]))
-        text.append(NSAttributedString(string: author, attributes: [.link: authorURL, .font: small]))
-        text.append(NSAttributedString(string: ". Thank you.\n", attributes: [.font: small]))
-        text.append(NSAttributedString(
-            string: "github.com/harshmandan/pairfoil",
-            attributes: [.link: sourceURL, .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)]
-        ))
+        let text = NSMutableAttributedString()
+        let parts: [(String, URL?)] = [("Based on ", nil), ("Tether", originalURL), (" by ", nil), (author, authorURL),
+                                       (". Thank you.\n", nil), ("github.com/harshmandan/pairfoil", sourceURL)]
+        for (string, link) in parts {
+            var attributes: [NSAttributedString.Key: Any] = [.font: small]
+            attributes[.link] = link
+            text.append(NSAttributedString(string: string, attributes: attributes))
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))

@@ -88,13 +88,14 @@ struct MainWindowView: View {
     var initialSection: DeviceSection?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @State private var connectAfterDiagnostics = false
+    @State private var isPairing = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             // Bound straight to the model's route, the one place that says
             // where the window points.
             DeviceSidebar(appModel: appModel, selection: $appModel.route) {
-                appModel.isShowingConnectByIP = true
+                isPairing = true
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
         } detail: {
@@ -109,6 +110,8 @@ struct MainWindowView: View {
                 }
         }
         .frame(minWidth: 760, minHeight: 520)
+        // The same sheet as Settings › Devices, so pairing starts one way.
+        .sheet(isPresented: $isPairing) { PairPhoneSheet(appModel: appModel) }
         .sheet(isPresented: $appModel.isShowingConnectByIP) {
             ConnectByIPSheet { await appModel.addManualPeer(address: $0) }
         }
@@ -168,9 +171,7 @@ struct MainWindowView: View {
         } else if !appModel.hasPairedPhone {
             // Also with phones nearby: the page lists them to pair, and
             // it's where the window goes back to once the last is unpaired.
-            OnboardingView(appModel: appModel) {
-                appModel.isShowingConnectByIP = true
-            }
+            OnboardingView(appModel: appModel)
         } else {
             ContentUnavailableView("No Device Selected", systemImage: "iphone.gen3", description: Text("Choose a device in the sidebar."))
         }
@@ -190,7 +191,7 @@ struct MainWindowView: View {
 struct DeviceSidebar: View {
     let appModel: PairfoilAppModel
     @Binding var selection: SidebarItem?
-    let onConnectByIP: () -> Void
+    let onPair: () -> Void
 
     @State private var deviceToUnpair: DeviceViewModel?
     /// IDs of the devices the user has folded, comma-separated.
@@ -211,21 +212,15 @@ struct DeviceSidebar: View {
                 }
             }
 
-            // Discovery runs in the background; the section appears once
-            // an unpaired device has been found.
-            if !appModel.availableDevices.isEmpty {
-                Section("Nearby") {
-                    ForEach(appModel.availableDevices) { device in
-                        NearbySidebarRow(device: device)
-                    }
-                }
-            }
+            // Phones not yet paired aren't listed here: they're found and
+            // paired from + (or the first-run page), as Bluetooth keeps
+            // nearby devices out of its list of yours.
         }
         .listStyle(.sidebar)
         .overlay {
             // An empty sidebar read as still loading; the page beside it
             // says how to pair.
-            if appModel.allDevices.isEmpty {
+            if appModel.pairedDevices.isEmpty {
                 Text("No Phones")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -233,8 +228,8 @@ struct DeviceSidebar: View {
         }
         .toolbar {
             ToolbarItem {
-                Button("Connect by Address…", systemImage: "plus", action: onConnectByIP)
-                    .help("Connect to a device by its address")
+                Button("Pair a Phone…", systemImage: "plus", action: onPair)
+                    .help("Pair a phone")
             }
         }
         .onChange(of: selection) {
@@ -336,18 +331,6 @@ private struct DeviceSidebarRow: View {
             Divider()
         }
         Button("Unpair…", systemImage: "link.badge.minus", role: .destructive, action: onUnpair)
-    }
-}
-
-/// A nearby, unpaired device in the sidebar.
-private struct NearbySidebarRow: View {
-    let device: DeviceViewModel
-
-    var body: some View {
-        Label(device.name, systemImage: device.deviceType.systemImageName)
-            // No badge at all unless waiting: an empty one was still a badge.
-            .badge(device.isAwaitingPairing ? Text("Waiting…") : nil)
-            .tag(SidebarItem.device(device.id))
     }
 }
 

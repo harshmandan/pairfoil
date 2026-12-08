@@ -2,10 +2,9 @@
 //  PairingViews.swift
 //  Pairfoil
 //
-//  The pieces every "no phone yet" state is built from: a nearby phone
-//  with its Pair button, the search button that turns into a spinner only
-//  while a search runs, and the one-line how-to for pairing from the
-//  phone. The menu bar, the first-run page and Settings › Devices share
+//  The pieces every "no phone yet" state is built from: the nearby phones
+//  list, the search button that turns into a spinner only while a search
+//  runs, and the one-line how-to for pairing from the phone. The menu bar, the first-run page and Settings › Devices share
 //  them, so pairing looks and works the same wherever it starts.
 //
 
@@ -23,17 +22,77 @@ enum PairingHelp {
     }
 }
 
-/// One nearby, unpaired phone: its name and a Pair button, or while this
-/// Mac's request waits for an answer, a spinner and the code to compare.
-/// The wait ends by itself (DeviceViewModel.pairingTimeout).
+/// Nearby phones as System Settings › Bluetooth lists nearby devices: a
+/// bold header with a spinner at its end while searching, then a grouped
+/// list, one row per phone, whose Pair button shows on hover. It searches
+/// for as long as it's on screen, as Bluetooth does, so there's no search
+/// button to find.
+struct NearbyPhonesSection: View {
+    let appModel: PairfoilAppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Nearby Phones")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if appModel.isLooking {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Looking for phones")
+                }
+            }
+            .padding(.horizontal, 4)
+
+            GroupBox {
+                VStack(spacing: 0) {
+                    if appModel.availableDevices.isEmpty {
+                        Text("No phones found yet. Open KDE Connect on your phone, on the same Wi-Fi as this Mac.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: NearbyPhoneRow.height, alignment: .leading)
+                            .padding(.horizontal, 6)
+                    }
+                    ForEach(Array(appModel.availableDevices.enumerated()), id: \.element.id) { index, device in
+                        if index > 0 { Divider() }
+                        NearbyPhoneRow(device: device)
+                    }
+                }
+            }
+        }
+        .task {
+            // Bluetooth's list searches while it's on screen; the spinner
+            // stays for as long, and stops when the page goes.
+            while !Task.isCancelled {
+                appModel.lookForPhones()
+                try? await Task.sleep(for: appModel.lookingDuration)
+            }
+        }
+    }
+}
+
+/// One nearby, unpaired phone: its name, and a Pair button that shows on
+/// hover or keyboard focus. While this Mac's request waits for an answer,
+/// a spinner and the code to compare. The wait ends by itself
+/// (DeviceViewModel.pairingTimeout).
 struct NearbyPhoneRow: View {
     let device: DeviceViewModel
+    static let height: CGFloat = 40
+
+    @State private var isHovering = false
+    @FocusState private var isButtonFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                DeviceSymbol(type: device.deviceType, isActive: false)
-                    .frame(width: 20)
+                // The tinted square System Settings gives each device.
+                Image(systemName: device.deviceType.systemImageName)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(.tint, in: .rect(cornerRadius: 6, style: .continuous))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(device.name)
                         .lineLimit(1)
@@ -50,16 +109,22 @@ struct NearbyPhoneRow: View {
                         .accessibilityLabel("Waiting for \(device.name)")
                 } else {
                     Button("Pair") { device.pair() }
-                        .controlSize(.small)
-                        .glassProminentButton()
+                        .focused($isButtonFocused)
+                        // Hidden, not removed, so VoiceOver still finds it.
+                        .opacity(isHovering || isButtonFocused ? 1 : 0)
                         .accessibilityLabel("Pair with \(device.name)")
                 }
             }
+            .frame(minHeight: Self.height)
             if device.isAwaitingPairing, let key = device.pairingVerificationKey {
                 VerificationKeyView(key: key, deviceName: device.name, compact: true)
-                    .padding(.leading, 30)
+                    .padding(.leading, 36)
+                    .padding(.bottom, 8)
             }
         }
+        .padding(.horizontal, 6)
+        .contentShape(.rect)
+        .onHover { isHovering = $0 }
     }
 }
 
@@ -125,28 +190,10 @@ struct PairPhoneSheet: View {
                     .foregroundStyle(.green)
             }
 
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    if appModel.availableDevices.isEmpty {
-                        Text(appModel.isLooking
-                             ? "Looking for phones with KDE Connect open…"
-                             : "No phones found nearby. Open KDE Connect on your phone, on the same Wi-Fi as this Mac, then look again.")
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(appModel.availableDevices) { NearbyPhoneRow(device: $0) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(6)
-            } label: {
-                Text("Nearby")
-            }
+            NearbyPhonesSection(appModel: appModel)
 
             HStack {
-                PhoneSearchButton(appModel: appModel)
                 Button("Connect by Address…") { isConnectingByAddress = true }
-                    .controlSize(.small)
-                    .glassButton()
                 Spacer()
                 Button(newlyPaired.isEmpty ? "Cancel" : "Done") { dismiss() }
                     .keyboardShortcut(newlyPaired.isEmpty ? .cancelAction : .defaultAction)
@@ -154,10 +201,7 @@ struct PairPhoneSheet: View {
         }
         .padding(24)
         .frame(width: 460)
-        .onAppear {
-            pairedBefore = Set(appModel.pairedDevices.map(\.id))
-            appModel.lookForPhones()
-        }
+        .onAppear { pairedBefore = Set(appModel.pairedDevices.map(\.id)) }
         .sheet(isPresented: $isConnectingByAddress) {
             ConnectByIPSheet { await appModel.addManualPeer(address: $0) }
         }

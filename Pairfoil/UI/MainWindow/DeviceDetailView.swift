@@ -232,9 +232,34 @@ struct OfflineDeviceView: View {
 
 // MARK: - First run
 
+/// Where to get KDE Connect for Android.
+nonisolated enum KDEConnectStore: String, CaseIterable, Identifiable {
+    case googlePlay, fDroid
+
+    var id: Self { self }
+
+    var name: String {
+        switch self {
+        case .googlePlay: "Google Play"
+        case .fDroid: "F-Droid"
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .googlePlay: URL(string: "https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp")!
+        case .fDroid: URL(string: "https://f-droid.org/packages/org.kde.kdeconnect_tp/")!
+        }
+    }
+}
+
 struct OnboardingView: View {
     let appModel: PairfoilAppModel
-    let onConnectByIP: () -> Void
+
+    @State private var store = KDEConnectStore.googlePlay
+    /// Held by the page itself, which draws no ring, so the window doesn't
+    /// open with the first control (a store link) ringed as if chosen.
+    @FocusState private var isPageFocused: Bool
 
     var body: some View {
         // Centred when it fits; scrolls in a short window.
@@ -267,46 +292,39 @@ struct OnboardingView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 step(1, "Install KDE Connect on your phone", detail: {
-                    HStack(spacing: 12) {
-                        Link("Google Play", destination: URL(string: "https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp")!)
-                        Link("F-Droid", destination: URL(string: "https://f-droid.org/packages/org.kde.kdeconnect_tp/")!)
+                    HStack(alignment: .top, spacing: 14) {
+                        QRCodeImage(url: store.url)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Scan with your phone’s camera.")
+                                .foregroundStyle(.secondary)
+                            Picker("Store", selection: $store) {
+                                ForEach(KDEConnectStore.allCases) { Text($0.name).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .fixedSize()
+                            Link("Open in Browser", destination: store.url)
+                                .font(.callout)
+                        }
+                        .padding(.top, 4)
                     }
+                    .padding(.top, 4)
                 })
                 step(2, "Join the same Wi-Fi network as this Mac", detail: { EmptyView() })
                 step(3, "In KDE Connect, tap “\(DeviceIdentity.current?.deviceName ?? String(localized: "this Mac"))” and request pairing", detail: { EmptyView() })
             }
             .frame(width: 400, alignment: .leading)
 
-            // Phones that answered, to pair from here, as from the menu
-            // bar. The spinner turns only while a search runs.
-            if !appModel.availableDevices.isEmpty {
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(appModel.availableDevices) { NearbyPhoneRow(device: $0) }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(6)
-                } label: {
-                    Text("Nearby Phones")
-                }
-                .frame(width: 460)
-            }
-
             VStack(spacing: 10) {
-                if !appModel.isLooking, appModel.availableDevices.isEmpty {
-                    Text("No phones found nearby yet.")
-                        .foregroundStyle(.secondary)
-                }
-                HStack(spacing: 12) {
-                    PhoneSearchButton(appModel: appModel)
-                    Button("Connect by Address…", action: onConnectByIP)
-                        .controlSize(.small)
-                        .glassButton()
-                }
-                .frame(minHeight: 28)
+                NearbyPhonesSection(appModel: appModel)
+                // Connect by Address is one step inside, with the checks
+                // that say whether it's needed.
                 Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                     .buttonStyle(.link)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
             }
+            .frame(width: 460)
 
             // macOS asks for Local Network on its own as Pairfoil starts
             // looking; this says why, and what's on. Under the nearby
@@ -322,9 +340,10 @@ struct OnboardingView: View {
             }
             .frame(width: 460)
         }
-        // The window coming forward starts the service searching; the
-        // spinner shows for that while.
-        .onAppear { appModel.showLooking() }
+        .focusable()
+        .focused($isPageFocused)
+        .focusEffectDisabled()
+        .defaultFocus($isPageFocused, true)
     }
 
     private func step(_ number: Int, _ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View {

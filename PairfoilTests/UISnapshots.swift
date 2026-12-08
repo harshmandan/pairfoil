@@ -98,7 +98,7 @@ import ScreenCaptureKit
             try await render(PermissionsSettings(viewModel: .mock()), size: CGSize(width: 600, height: 560), dark: dark,
                              to: dir.appendingPathComponent("permissions-\(dark ? "dark" : "light").png"))
         }
-        try await render(OnboardingView(appModel: .mock(), onConnectByIP: {}), size: CGSize(width: 760, height: 640), dark: false,
+        try await render(OnboardingView(appModel: .mock()), size: CGSize(width: 760, height: 640), dark: false,
                          to: dir.appendingPathComponent("first-run-light.png"))
 
         for dark in [false, true] {

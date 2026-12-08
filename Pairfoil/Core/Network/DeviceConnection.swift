@@ -220,8 +220,7 @@ final class DeviceConnection: @unchecked Sendable {
             return
         }
 
-        var nosigpipe: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
+        SocketAddress.set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1)
         SocketTLS.detectDeadPeerQuickly(fd)
 
         var tv = timeval(tv_sec: 5, tv_usec: 0)
@@ -314,8 +313,7 @@ final class DeviceConnection: @unchecked Sendable {
         PairfoilLog("[DeviceConnection] Starting TLS handshake (isServer: \(isServer)) on socket \(socketFD)")
 
         // Set non-blocking on socket so handshake uses polling with deadline
-        let flags = fcntl(socketFD, F_GETFL, 0)
-        _ = fcntl(socketFD, F_SETFL, flags | O_NONBLOCK)
+        SocketAddress.setNonBlocking(socketFD)
 
         guard let ctx = SSLCreateContext(kCFAllocatorDefault, isServer ? .serverSide : .clientSide, .streamType) else {
             PairfoilLog("[DeviceConnection] Failed to create SSLContext")

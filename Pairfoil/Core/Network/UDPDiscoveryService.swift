@@ -123,15 +123,11 @@ final class UDPDiscoveryService: @unchecked Sendable {
 
         // Behind a socket content filter a blocking send can sleep forever, and this
         // queue also receives, so sends must never block.
-        let fileFlags = fcntl(fd, F_GETFL)
-        _ = fcntl(fd, F_SETFL, fileFlags | O_NONBLOCK)
+        SocketAddress.setNonBlocking(fd)
 
-        var reuse: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &reuse, socklen_t(MemoryLayout<Int32>.size))
-
-        var broadcast: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &broadcast, socklen_t(MemoryLayout<Int32>.size))
+        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEADDR, 1)
+        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEPORT, 1)
+        SocketAddress.set(fd, SOL_SOCKET, SO_BROADCAST, 1)
 
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)

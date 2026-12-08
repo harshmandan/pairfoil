@@ -11,6 +11,15 @@
 import Darwin
 
 nonisolated enum SocketAddress {
+    static func set(_ fd: Int32, _ level: Int32, _ option: Int32, _ value: Int32) {
+        var value = value
+        setsockopt(fd, level, option, &value, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    static func setNonBlocking(_ fd: Int32) {
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+    }
+
     /// A socket address for an IPv4 or IPv6 literal ("192.168.1.5",
     /// "fe80::1%en0"), or nil for anything else.
     static func make(host: String, port: UInt16) -> (storage: sockaddr_storage, length: socklen_t)? {
@@ -50,11 +59,9 @@ nonisolated enum SocketAddress {
     static func listener(port: UInt16) -> Int32 {
         let fd = socket(AF_INET6, SOCK_STREAM, 0)
         guard fd >= 0 else { return -1 }
-        var on: Int32 = 1
-        var off: Int32 = 0
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+        set(fd, SOL_SOCKET, SO_REUSEADDR, 1)
         // Accepts IPv4 too.
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
+        set(fd, IPPROTO_IPV6, IPV6_V6ONLY, 0)
         var addr = sockaddr_in6()
         addr.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
         addr.sin6_family = sa_family_t(AF_INET6)
@@ -82,8 +89,7 @@ nonisolated enum SocketAddress {
         guard fd >= 0 else { return nil }
         // A write after the peer has gone must fail, not raise SIGPIPE,
         // which would end Pairfoil: a phone that cancels a transfer does this.
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        set(fd, SOL_SOCKET, SO_NOSIGPIPE, 1)
         let peer = describe(storage)
         return (fd, peer.host, peer.port)
     }

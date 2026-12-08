@@ -201,10 +201,9 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
             PairfoilLog("[mDNS] Couldn't create listening socket: errno \(errno)")
             return
         }
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
-        setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &on, socklen_t(MemoryLayout<Int32>.size))
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEADDR, 1)
+        SocketAddress.set(fd, SOL_SOCKET, SO_REUSEPORT, 1)
+        SocketAddress.setNonBlocking(fd)
 
         var addr = sockaddr_in()
         addr.sin_family = sa_family_t(AF_INET)

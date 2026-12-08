@@ -117,10 +117,7 @@ nonisolated enum SocketTLS {
     /// (9 s measured on a Pixel 9), so a tighter window drops a phone that is
     /// only asleep, and the notifications that arrive before it reconnects.
     static func detectDeadPeerQuickly(_ fd: Int32) {
-        func set(_ level: Int32, _ option: Int32, _ value: Int32) {
-            var value = value
-            setsockopt(fd, level, option, &value, socklen_t(MemoryLayout<Int32>.size))
-        }
+        func set(_ level: Int32, _ option: Int32, _ value: Int32) { SocketAddress.set(fd, level, option, value) }
         set(SOL_SOCKET, SO_KEEPALIVE, 1)
         // KDE Connect desktop's values. Each probe wakes the phone's radio,
         // so a probe every 10 s of quiet cost its battery. A phone that left

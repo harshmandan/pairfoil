@@ -12,6 +12,13 @@ nonisolated protocol DeviceConnectionDelegate: AnyObject, Sendable {
     func deviceConnectionDidDisconnect(_ connection: DeviceConnection)
     func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket)
     func deviceConnection(_ connection: DeviceConnection, didUpdatePairState state: PairState)
+    /// Whether a packet may go to this peer. The daemon answers from the
+    /// device's plugin switches, so one gate covers every send path.
+    func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool
+}
+
+nonisolated extension DeviceConnectionDelegate {
+    func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool { true }
 }
 
 /// Does its socket and TLS work on its own serial queue, so it isn't tied to
@@ -325,7 +332,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             self.disconnect()
         }
 
-        let fullIdentity = DeviceIdentity.shared.toDeviceInfo().toFullIdentityPacket()
+        // Capabilities of plugins switched off for this device are left out,
+        // so the phone doesn't offer them.
+        let fullIdentity = DeviceIdentity.shared.toDeviceInfo().fullIdentityPacket(for: targetDeviceId, trustStore: trustStore)
         send(packet: fullIdentity)
     }
 
@@ -682,6 +691,10 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             // it with the pinned certificate, it gets no files, links or text.
             guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
                 PairfoilLog("[DeviceConnection] Not sending \(packet.type) to unverified peer \(self.host)")
+                return
+            }
+            guard self.delegate?.deviceConnection(self, shouldSend: packet) ?? true else {
+                PairfoilLog("[DeviceConnection] Not sending \(packet.type): its plugin is off for \(self.host)")
                 return
             }
 

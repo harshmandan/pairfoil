@@ -44,13 +44,38 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored private var albumArtData: Data?
 
     var transfers: [TransferItem] = []
-    var smsThreads: [SMSConversation]
+    var smsThreads: [SMSConversation] {
+        didSet {
+            summaryInputsRevision &+= 1
+            if hasThreads == smsThreads.isEmpty { hasThreads = !smsThreads.isEmpty }
+        }
+    }
+    /// Whether there are any threads. Kept apart so the Messages page, which
+    /// only needs this, isn't redrawn by every change to the threads.
+    private(set) var hasThreads = false
     /// Unread texts across threads, counted once when threads change.
     var unreadMessageCount = 0
     /// How far each thread was read on this Mac, by thread ID.
-    var readWatermarks: [Int64: ThreadReadWatermark] = [:]
+    var readWatermarks: [Int64: ThreadReadWatermark] = [:] {
+        didSet { summaryInputsRevision &+= 1 }
+    }
     /// The phone's contacts, for names and photos instead of numbers.
-    var contacts = ContactBook()
+    var contacts = ContactBook() {
+        didSet { summaryInputsRevision &+= 1 }
+    }
+    /// What the thread list shows, built once when threads, contacts or what
+    /// was read change, rather than per row on every redraw and per thread on
+    /// every keystroke of a search.
+    var threadSummaries: [ThreadSummary] {
+        // Read so a view showing the summaries redraws when they change.
+        _ = smsThreads; _ = contacts; _ = readWatermarks
+        if let cached = summaryCache, cached.revision == summaryInputsRevision { return cached.summaries }
+        let summaries = smsThreads.map { ThreadSummary(thread: $0, device: self) }
+        summaryCache = (summaryInputsRevision, summaries)
+        return summaries
+    }
+    @ObservationIgnored private var summaryInputsRevision = 0
+    @ObservationIgnored private var summaryCache: (revision: Int, summaries: [ThreadSummary])?
     var commands: [RemoteCommand] = []
     var notifications: [PhoneNotification] = []
     /// The last few things the device sent to this Mac's clipboard, newest first.
@@ -94,6 +119,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         self.deviceType = deviceType
         self.status = status
         self.smsThreads = smsThreads
+        self.hasThreads = !smsThreads.isEmpty
         self.unreadMessageCount = smsThreads.reduce(0) { $0 + $1.unreadCount }
     }
 

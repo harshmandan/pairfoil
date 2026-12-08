@@ -13,6 +13,7 @@ Pairfoil compared with KDE Connect (desktop source pinned at `Vendor/kdeconnect-
 | [7-soduto-features](7-soduto-features.md) | Feature table, Pairfoil vs Soduto |
 | [8-soduto-code](8-soduto-code.md) | Code quality scorecard, Pairfoil vs Soduto |
 | [9-soduto-issues](9-soduto-issues.md) | Soduto's issues, PRs and release history |
+| [10](10-size-core.md), [11](11-size-features.md), [12](12-size-files-views.md) | Code size: what can be removed |
 
 ## Where we are
 
@@ -33,6 +34,19 @@ Pairfoil compared with KDE Connect (desktop source pinned at `Vendor/kdeconnect-
 | Security | 4 | 3 |
 
 Weak spots: the hand-written network layer (SecureTransport, blocking sockets, threads parked per transfer), the local NFS server's trust model, idle battery use, and protocol claims we advertise but don't honour.
+
+## Code size
+
+26.4k lines in total: 18.2k app code, 2.2k tests, 3.0k comments, 2.8k blank. The app code is not bloated. Core is smaller than KDE's C++ for the same job (3.7k vs 5.7k), and most plugins are the same size or smaller than KDE's. Notifications is the outlier (1.75x), mostly for real features.
+
+| Bucket | Lines |
+|---|---|
+| Safe cuts: dead code, duplication, generated inits, protocol defaults | ~1,140 (6%) |
+| Riskier refactors: drop `AnyCodable`, `@MainActor` plugin protocol, merge TLS read/write, action closures | ~260 |
+| Optional removals: old Tether/KDE migrations, GitHub update fallback, extra discovery paths, `RemoteVolumePlugin`, lock-phone sending | ~580 |
+| Strategic: SSH/SFTP via Citadel (~1,000, adds ~8 packages), drop ADB (~350), FSKit instead of NFS (~300, needs macOS 26) | up to ~1,650 |
+
+About 2.6k lines are our own SSH/SFTP client and NFS server. That is the price of no dependencies and a streaming Finder drive, and its protocol surface is already minimal. Keep `DeviceBatteryInfo.thresholdBatteryEvent` (needed for battery alerts) and `Quarantine.isSet` (used by tests).
 
 ## Roadmap
 

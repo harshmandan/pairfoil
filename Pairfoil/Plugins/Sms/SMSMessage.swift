@@ -17,11 +17,21 @@ nonisolated struct SMSAttachment: Identifiable, Sendable, Equatable {
 }
 
 nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
-    var id = UUID()
+    /// Names a row for as long as it's shown. Derived from what the phone
+    /// sends, so the same text re-sent on every resync, thread open and
+    /// "Load Earlier" keeps its row: a fresh ID each time rebuilt the open
+    /// conversation, lost text selection and made the scroll jump.
+    var id: String {
+        if let assignedId { return assignedId }
+        if let phoneId { return "\(threadId):\(phoneId):\(milliseconds)" }
+        // A phone that sends no `_id`: what the merge already treats as the
+        // same message. A hash is fine here; the ID only lives in memory.
+        return "\(threadId):\(milliseconds):\(type):\(body.hashValue)"
+    }
     let body: String
     let addresses: [String]
     let date: Date
-    /// 1 = incoming/received, 2 = outgoing/sent, 3 = draft
+    /// Android's message box; see `isOutgoing`.
     let type: Int
     let threadId: Int64
     let read: Bool
@@ -32,6 +42,9 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     /// sending, before the phone reported it. SMS and MMS number theirs
     /// separately, so it's paired with the date to name one message.
     var phoneId: Int64? = nil
+    /// An ID that isn't derived: for a message Pairfoil added while sending,
+    /// and then for the phone's copy that replaces it, so its row stays put.
+    var assignedId: String? = nil
 
     /// What names this message on the phone, as KDE Connect desktop keys it.
     struct PhoneKey: Hashable, Sendable {
@@ -45,11 +58,19 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     /// a hair below them.
     var milliseconds: Int64 { Int64((date.timeIntervalSince1970 * 1000).rounded()) }
 
-    /// Android's message box: 1 inbox, 2 sent, 4 outbox, 5 failed, 6
-    /// queued. Everything but the inbox was written on the phone.
+    /// Android's message box: 1 inbox, 2 sent, 3 draft, 4 outbox, 5 failed,
+    /// 6 queued. Everything but the inbox was written on the phone, drafts
+    /// included: a draft was never received, so it's never unread and isn't
+    /// drawn as if someone else wrote it.
     var isOutgoing: Bool {
-        [2, 4, 5, 6].contains(type)
+        [2, 3, 4, 5, 6].contains(type)
     }
+
+    /// The phone couldn't send it. Shown as such rather than as sent.
+    var isFailed: Bool { type == 5 }
+
+    /// Written on the phone and never sent.
+    var isDraft: Bool { type == 3 }
 
     /// Who sent an incoming message. The phone lists the sender first;
     /// outgoing messages list only recipients.

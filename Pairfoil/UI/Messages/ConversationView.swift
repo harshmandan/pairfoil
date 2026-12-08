@@ -217,10 +217,23 @@ enum MessageDrafts {
     private static var texts: [String: String] = [:]
 
     static func key(device: DeviceViewModel, thread: SMSConversation?) -> String {
-        "\(device.id):\(thread.map { String($0.threadId) } ?? "new")"
+        key(deviceId: device.id, threadId: thread?.threadId)
+    }
+    /// A conversation's draft, or the new message's when `threadId` is nil.
+    static func key(deviceId: String, threadId: Int64?) -> String {
+        "\(deviceId):\(threadId.map(String.init) ?? "new")"
     }
     static func text(for key: String) -> String { texts[key] ?? "" }
     static func set(_ text: String, for key: String) { texts[key] = text.isEmpty ? nil : text }
+    /// The text to show after a composer moves from one draft to another:
+    /// the new one's own, or else what was typed, which then moves with it.
+    static func switching(_ typed: String, from oldKey: String, to newKey: String) -> String {
+        let saved = text(for: newKey)
+        guard oldKey != newKey, saved.isEmpty, !typed.isEmpty else { return saved }
+        set(typed, for: newKey)
+        set("", for: oldKey)
+        return typed
+    }
     /// Drops an unpaired device's half-typed messages.
     static func forget(deviceId: String) { texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") } }
 }
@@ -265,9 +278,14 @@ struct MessageComposer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .onChange(of: thread?.threadId, initial: true) {
+        .onChange(of: thread?.threadId, initial: true) { oldThreadId, _ in
             sim = device.defaultSIM(for: thread)
-            draft = MessageDrafts.text(for: draftKey)
+            // The conversation changes under a composer only in a new
+            // message, when a recipient you already text is picked or
+            // removed. What was typed goes along, unless the conversation
+            // has a half-typed message of its own.
+            draft = MessageDrafts.switching(draft, from: MessageDrafts.key(deviceId: device.id, threadId: oldThreadId),
+                                            to: draftKey)
         }
         .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
         .onChange(of: device.sims) { if sim == nil { sim = device.defaultSIM(for: thread) } }
@@ -292,6 +310,8 @@ struct MessageBubble: View {
     var senderName: String? = nil
 
     private var alignment: Alignment { message.isOutgoing ? .trailing : .leading }
+    /// Sent (or sending, or failed) texts fill with the accent colour.
+    private var isFilled: Bool { message.isOutgoing && !message.isDraft }
 
     var body: some View {
         VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
@@ -311,11 +331,29 @@ struct MessageBubble: View {
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .foregroundStyle(message.isOutgoing ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     .background(
-                        message.isOutgoing ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
+                        isFilled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
                         in: .rect(cornerRadius: 17, style: .continuous)
                     )
+                    // A draft is outlined, not filled: nobody has seen it.
+                    .overlay {
+                        if message.isDraft {
+                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        }
+                    }
+            }
+            // As in Messages: a text that didn't go out says so under it,
+            // rather than looking sent.
+            if message.isFailed {
+                Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else if message.isDraft {
+                Text("Draft")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .help(message.date.formatted(date: .abbreviated, time: .shortened))
@@ -367,32 +405,45 @@ enum MessageDate {
     /// The stamp over a stretch of conversation: the day in bold, then the
     /// time, as in Messages ("Today 3:19 PM").
     static func stamp(_ date: Date) -> Text {
-        let calendar = Calendar.current
-        let day: String
-        if calendar.isDateInToday(date) {
-            day = "Today"
-        } else if calendar.isDateInYesterday(date) {
-            day = "Yesterday"
-        } else if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            day = date.formatted(.dateTime.weekday(.wide))
-        } else {
-            day = date.formatted(date: .abbreviated, time: .omitted)
+        let day: String = switch Self.day(of: date) {
+        case .today: "Today"
+        case .yesterday: "Yesterday"
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .abbreviated, time: .omitted)
         }
         return Text(day).fontWeight(.semibold) + Text(" " + date.formatted(date: .omitted, time: .shortened))
     }
 
     /// Time for today, weekday within a week, short date otherwise (like Messages).
-    static func short(_ date: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
+    static func short(_ date: Date, now: Date = .now) -> String {
+        switch day(of: date, now: now) {
+        case .today: date.formatted(date: .omitted, time: .shortened)
+        case .yesterday: "Yesterday"
+        case .thisWeek: date.formatted(.dateTime.weekday(.wide))
+        case .earlier: date.formatted(date: .numeric, time: .omitted)
         }
-        if calendar.isDateInYesterday(date) {
-            return "Yesterday"
+    }
+
+    enum Day: Equatable {
+        case today, yesterday
+        /// Two to six days ago, named by its weekday.
+        case thisWeek
+        /// A week or more ago, or in the future.
+        case earlier
+    }
+
+    /// Which day `date` falls on, counted in calendar days back from `now`.
+    /// Counting elapsed 24-hour periods instead put last Monday 10:00 at
+    /// 6 days before Monday 09:00, so it was labelled "Monday", which reads
+    /// as today.
+    static func day(of date: Date, now: Date = .now, calendar: Calendar = .current) -> Day {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),
+                                           to: calendar.startOfDay(for: now)).day ?? .min
+        return switch days {
+        case 0: .today
+        case 1: .yesterday
+        case 2...6: .thisWeek
+        default: .earlier
         }
-        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
-            return date.formatted(.dateTime.weekday(.wide))
-        }
-        return date.formatted(date: .numeric, time: .omitted)
     }
 }

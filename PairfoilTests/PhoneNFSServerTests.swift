@@ -32,6 +32,7 @@ actor FakePhone: PhoneFileTransport {
     var heldUploadCount: Int { heldUploads.count }
 
     func setHoldUploads(_ hold: Bool) { holdUploads = hold }
+    func add(_ path: String, _ data: Data) { files[path] = data }
 
     func releaseUploads() {
         holdUploads = false
@@ -301,6 +302,31 @@ struct MountedServer {
 
     func commit(_ handle: Data, on client: RPCTestClient? = nil) throws -> UInt32 {
         try nfs(21, on: client) { $0.opaque(handle); $0.uint64(0); $0.uint32(0) }.status
+    }
+
+    struct Page {
+        var status: UInt32
+        var entries: [(name: String, cookie: UInt64)] = []
+        var verifier: UInt64 = 0
+        var eof = false
+    }
+
+    /// One READDIR page of the root, with room for about `count` bytes of entries.
+    func readdir(cookie: UInt64 = 0, verifier: UInt64 = 0, count: UInt32 = 1024) throws -> Page {
+        var (status, body) = try nfs(16) {
+            $0.opaque(root); $0.uint64(cookie); $0.uint64(verifier); $0.uint32(count)
+        }
+        var page = Page(status: status)
+        guard status == NFSTest.ok else { return page }
+        if try body.bool() { _ = try body.fixed(84) } // directory attributes
+        page.verifier = try body.uint64()
+        while try body.bool() {
+            _ = try body.uint64() // fileid
+            let name = try body.string()
+            page.entries.append((name, try body.uint64()))
+        }
+        page.eof = try body.bool()
+        return page
     }
 }
 
@@ -577,6 +603,79 @@ struct MountedServer {
         #expect(await mounted.phone.uploads["/sdcard/upload.bin"] == Self.contents)
         _ = await commit.value
         withExtendedLifetime(churn) {}
+    }
+}
+
+// MARK: - Listings
+
+@Suite(.serialized) struct NFSListingTests {
+    private static func mountedWithPhotos(_ count: Int) async throws -> MountedServer {
+        let mounted = try await MountedServer.start()
+        for index in 0..<count {
+            await mounted.phone.add(String(format: "/sdcard/IMG_%04d.jpg", index), Data([UInt8(index % 256)]))
+        }
+        return mounted
+    }
+
+    /// Reads every page, starting from `first` if given.
+    private static func readAll(_ mounted: MountedServer, from first: MountedServer.Page? = nil,
+                                between: (Int) async throws -> Void = { _ in }) async throws -> [String] {
+        var page = try first ?? mounted.readdir()
+        var names = page.entries.map(\.name)
+        var pages = 1
+        while !page.eof {
+            try await between(pages)
+            let last = try #require(page.entries.last)
+            page = try mounted.readdir(cookie: last.cookie, verifier: page.verifier)
+            #expect(page.status == NFSTest.ok)
+            names += page.entries.map(\.name)
+            pages += 1
+        }
+        #expect(pages > 2, "the listing should take several pages")
+        return names
+    }
+
+    @Test func listsEveryEntryOnceInFinderOrder() async throws {
+        let mounted = try await Self.mountedWithPhotos(120)
+        defer { Task { await mounted.stop() } }
+
+        let names = try await Self.readAll(mounted)
+        let photos = (0..<120).map { String(format: "IMG_%04d.jpg", $0) }
+        #expect(names == [".", ".."] + (photos + ["hello.txt"]).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        for name in ["IMG_0000.jpg", "IMG_0119.jpg", "hello.txt"] { #expect(try mounted.lookup(name) == NFSTest.ok) }
+        #expect(try mounted.lookup("IMG_0120.jpg") == NFSTest.noEntry)
+    }
+
+    /// A folder that changes while a client pages through it (here a file
+    /// created before the first entry) must not make it skip or repeat
+    /// entries: later pages come from the listing the first page did.
+    @Test func cookiesStayValidWhenTheFolderChangesMidListing() async throws {
+        let mounted = try await Self.mountedWithPhotos(120)
+        defer { Task { await mounted.stop() } }
+        let before = try await Self.readAll(mounted)
+
+        let names = try await Self.readAll(mounted) { page in
+            if page == 1 {
+                let created = try mounted.create("AAA first.txt").status
+                #expect(created == NFSTest.ok)
+            }
+        }
+        #expect(names == before)
+        #expect(Set(names).count == names.count)
+
+        // A fresh listing has the new file.
+        let after = try await Self.readAll(mounted)
+        #expect(after.contains("AAA first.txt"))
+        #expect(after.count == before.count + 1)
+    }
+
+    @Test func refusesACookieFromAListingNoLongerKept() async throws {
+        let mounted = try await Self.mountedWithPhotos(40)
+        defer { Task { await mounted.stop() } }
+        let first = try mounted.readdir()
+        let last = try #require(first.entries.last)
+        let page = try mounted.readdir(cookie: last.cookie, verifier: first.verifier &+ 1_000)
+        #expect(page.status == 10003) // NFS3ERR_BAD_COOKIE: the client starts over
     }
 }
 

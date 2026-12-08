@@ -28,6 +28,7 @@ private nonisolated enum NFSStatus: UInt32 {
     case notEmpty = 66
     case stale = 70
     case badHandle = 10001
+    case badCookie = 10003
     case notSupported = 10004
     case serverFault = 10006
 }
@@ -85,6 +86,39 @@ actor PhoneNFSServer {
     private var ids: [String: UInt64] = [PhoneFiles.rootPath: 1]
 
     private var listings: [String: (files: [RemoteFile], fetched: Date)] = [:]
+
+    /// A folder as the drive shows it: the phone's listing plus files that so
+    /// far exist only on the Mac, sorted as Finder sorts, with an index by
+    /// name. Built when a folder's contents change, not on every call:
+    /// opening a folder of 5,000 photos makes about 5,000 LOOKUPs, which
+    /// each searched the whole listing, and dozens of READDIR pages, which
+    /// each sorted it again.
+    ///
+    /// A view never changes once built, and READDIR pages are served from the
+    /// view the first page came from, named by `version` in the cookie
+    /// verifier. A listing refreshed mid-way through can then neither skip
+    /// nor repeat entries for a client paging through it.
+    private final class FolderView {
+        let version: UInt64
+        let entries: [RemoteFile]
+        let byName: [String: RemoteFile]
+
+        init(version: UInt64, entries: [RemoteFile]) {
+            self.version = version
+            self.entries = entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            byName = Dictionary(entries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+    /// The current view of each folder; nil when it must be built again.
+    private var views: [String: FolderView] = [:]
+    /// Recent views by version, for clients still paging through one.
+    private var recentViews: [UInt64: FolderView] = [:]
+    private var recentViewOrder: [UInt64] = []
+    private static let recentViewLimit = 64
+    private var nextViewVersion: UInt64 = 1
+    /// Folders whose saved Finder metadata has been read from disk.
+    private var metadataLoaded = Set<String>()
+
     /// What the root lists, and, with one storage volume, that volume's real
     /// path (the root shows its contents).
     private var rootEntries = Set<String>()
@@ -192,6 +226,8 @@ actor PhoneNFSServer {
         // A running upload keeps its Staged (and descriptor) until it ends.
         for file in staged.values { file.upload?.cancel() }
         staged.removeAll()
+        views.removeAll()
+        recentViews.removeAll()
         try? FileManager.default.removeItem(at: stagingDirectory)
     }
 
@@ -312,12 +348,12 @@ actor PhoneNFSServer {
         return parent == volumeRoot ? PhoneFiles.rootPath : parent
     }
 
-    private func listing(_ folder: String, fresh: Bool = false) async throws -> [RemoteFile] {
+    private func listing(_ folder: String, fresh: Bool = false) async throws -> FolderView {
         if !fresh, let cached = listings[folder] {
             let age = Date().timeIntervalSince(cached.fetched)
             if age < Self.listingUsable {
                 if age >= Self.listingFresh { _ = loadListing(folder) } // refresh in the background
-                return merged(cached.files, in: folder)
+                return view(of: folder, files: cached.files)
             }
         }
         let files: [RemoteFile]
@@ -327,7 +363,7 @@ actor PhoneNFSServer {
             throw Self.failure(for: error)
         }
         store(files, in: folder)
-        return merged(files, in: folder)
+        return view(of: folder, files: files)
     }
 
     /// Lists a folder on the phone, sharing one request between everyone asking.
@@ -345,7 +381,12 @@ actor PhoneNFSServer {
     }
 
     private func store(_ files: [RemoteFile], in folder: String) {
+        // A refresh that found nothing new keeps the view, and its version,
+        // so clients paging through it carry on undisturbed.
+        let unchanged = listings[folder]?.files == files
         listings[folder] = (files, Date())
+        if unchanged { return }
+        views[folder] = nil
         if folder == PhoneFiles.rootPath {
             rootEntries = Set(files.map(\.path))
             let parents = Set(files.map { ($0.path as NSString).deletingLastPathComponent })
@@ -353,7 +394,6 @@ actor PhoneNFSServer {
         }
         for file in files { attributes[file.path] = file }
     }
-
     /// Where the Mac keeps a phone path's metadata, or nil if the path would
     /// land outside `base`. Names are checked as they arrive, but folder paths
     /// come from the phone's listings, so check the joined result too: after
@@ -387,10 +427,12 @@ actor PhoneNFSServer {
         return url
     }
 
-    /// Opens Finder's saved files for a folder, so they're served like staged ones.
+    /// Opens Finder's saved files for a folder, so they're served like staged
+    /// ones. Once per folder: after that, every change to them goes through
+    /// this server, which keeps `staged` up to date.
     private func loadSavedMetadata(in folder: String) {
         let real = folder == PhoneFiles.rootPath ? volumeRoot : folder
-        guard let real, let folderURL = try? metadataURL(for: real),
+        guard let real, metadataLoaded.insert(real).inserted, let folderURL = try? metadataURL(for: real),
               let names = try? FileManager.default.contentsOfDirectory(atPath: folderURL.path) else { return }
         for name in names where Self.isMacMetadata(name) {
             let path = joinPath(real, name)
@@ -408,19 +450,45 @@ actor PhoneNFSServer {
         }
     }
 
-    /// The phone's listing plus files that exist only on the Mac so far.
-    private func merged(_ files: [RemoteFile], in folder: String) -> [RemoteFile] {
+    /// The folder's current view, built from the phone's listing `files` if
+    /// something changed since the last one.
+    private func view(of folder: String, files: [RemoteFile]) -> FolderView {
+        if let current = views[folder] { return current }
         loadSavedMetadata(in: folder)
-        var result = files.filter { staged[$0.path] == nil }
+        var entries = files.filter { staged[$0.path] == nil }
         for (path, file) in staged where parent(of: path) == folder {
-            result.append(RemoteFile(path: path, name: (path as NSString).lastPathComponent,
-                                     isDirectory: false, size: file.size, modified: file.modified))
+            entries.append(RemoteFile(path: path, name: (path as NSString).lastPathComponent,
+                                      isDirectory: false, size: file.size, modified: file.modified))
         }
-        return result
+        let view = FolderView(version: nextViewVersion, entries: entries)
+        nextViewVersion += 1
+        views[folder] = view
+        recentViews[view.version] = view
+        recentViewOrder.append(view.version)
+        if recentViewOrder.count > Self.recentViewLimit {
+            recentViews.removeValue(forKey: recentViewOrder.removeFirst())
+        }
+        return view
+    }
+
+    /// The latest attributes of an entry from a view: one being written on
+    /// the Mac has grown since the view was built.
+    private func current(_ file: RemoteFile) -> RemoteFile {
+        guard let staging = staged[file.path] else { return file }
+        return RemoteFile(path: file.path, name: file.name, isDirectory: false,
+                          size: staging.size, modified: staging.modified)
+    }
+
+    /// Adds, replaces or removes a file held on the Mac. Its folder's view
+    /// is built again next time, since it lists such files too.
+    private func setStaged(_ path: String, _ file: Staged?) {
+        staged[path] = file
+        views[parent(of: path)] = nil
     }
 
     private func invalidateListing(_ folder: String) {
         listings.removeValue(forKey: folder)
+        views[folder] = nil
     }
 
     private func info(_ path: String) async throws -> RemoteFile {
@@ -569,8 +637,8 @@ actor PhoneNFSServer {
             child = try await info(folder)
         } else if name == ".." {
             child = try await info(parent(of: folder))
-        } else if let match = try await listing(folder).first(where: { $0.name == name }) {
-            child = match
+        } else if let match = try await listing(folder).byName[name] {
+            child = current(match)
         } else {
             var failure = XDRWriter()
             failure.uint32(NFSStatus.noEntry.rawValue)
@@ -736,7 +804,7 @@ actor PhoneNFSServer {
         try Self.checkName(name)
 
         let path = joinPath(try await realFolder(folder), name)
-        if mode != 0, try await listing(folder).contains(where: { $0.name == name }) {
+        if mode != 0, try await listing(folder).byName[name] != nil {
             throw NFSFailure(status: .exists)
         }
         let staging = try await stage(path, keepContents: false)
@@ -774,16 +842,17 @@ actor PhoneNFSServer {
         let folder = try readHandle(&args)
         let name = try args.string()
         try Self.checkName(name)
-        guard let target = try await listing(folder).first(where: { $0.name == name }) else {
+        guard let target = try await listing(folder).byName[name] else {
             throw NFSFailure(status: .noEntry)
         }
         if directory {
             guard target.isDirectory else { throw NFSFailure(status: .notDirectory) }
             let contents = try await listing(target.path, fresh: true)
-            guard contents.isEmpty else { throw NFSFailure(status: .notEmpty) }
+            guard contents.entries.isEmpty else { throw NFSFailure(status: .notEmpty) }
         }
         let onlyOnMac = staged[target.path] != nil && !(listings[folder]?.files.contains { $0.path == target.path } ?? false)
-        if let removed = staged.removeValue(forKey: target.path) {
+        if let removed = staged[target.path] {
+            setStaged(target.path, nil)
             // Don't finish sending a file that's being deleted. A running
             // upload holds its own reference, so the descriptor stays valid.
             removed.upload?.cancel()
@@ -808,7 +877,7 @@ actor PhoneNFSServer {
         try Self.checkName(fromName)
         try Self.checkName(toName)
 
-        guard let source = try await listing(fromFolder).first(where: { $0.name == fromName }) else {
+        guard let source = try await listing(fromFolder).byName[fromName] else {
             throw NFSFailure(status: .noEntry)
         }
         let destinationFolder = try await realFolder(toFolder)
@@ -817,21 +886,24 @@ actor PhoneNFSServer {
         if let staging = staged[source.path], Self.isMacMetadata(fromName) || Self.isMacMetadata(toName) {
             // Metadata never leaves the Mac; move its saved copy along.
             let target = staging.persistent ? try metadataURL(for: destination) : nil
-            staged.removeValue(forKey: source.path)
+            setStaged(source.path, nil)
             if let target {
                 try? FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? FileManager.default.removeItem(at: target)
                 if (try? FileManager.default.moveItem(at: staging.url, to: target)) != nil { staging.url = target }
             }
-            staged[destination] = staging
+            setStaged(destination, staging)
         } else {
             // Upload a file still being written before moving it.
             if staged[source.path]?.dirty == true { try await flush(source.path) }
-            if let existing = try await listing(toFolder).first(where: { $0.name == toName }), existing.path != source.path {
+            if let existing = try await listing(toFolder).byName[toName], existing.path != source.path {
                 try await transport { try await $0.delete(existing.path, isDirectory: existing.isDirectory) }
             }
             _ = try await transport { try await $0.move(source.path, toFolder: destinationFolder, name: toName) }
-            if let staging = staged.removeValue(forKey: source.path) { staged[destination] = staging }
+            if let staging = staged[source.path] {
+                setStaged(source.path, nil)
+                setStaged(destination, staging)
+            }
         }
         renameHandle(from: source.path, to: destination)
         chunks.remove(path: source.path)
@@ -846,46 +918,63 @@ actor PhoneNFSServer {
 
     private func readdir(_ args: inout XDRReader, _ reply: inout XDRWriter, plus: Bool) async throws {
         let folder = try readHandle(&args)
-        let cookie = Int(clamping: try args.uint64())
-        _ = try args.fixed(8) // cookie verifier
+        let cookie = try args.uint64()
+        var verifier = XDRReader(try args.fixed(8))
+        let version = try verifier.uint64()
         let dirCount = Int(clamping: try args.uint32())
         let maxCount = plus ? Int(try args.uint32()) : dirCount
         // Leave room for the reply header and trailing fields.
         let budget = max(maxCount - 512, 1024)
 
-        let files = try await listing(folder)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let entries: [(name: String, path: String, file: RemoteFile)] =
-            [(".", folder, try await info(folder)), ("..", parent(of: folder), try await info(parent(of: folder)))]
-            + files.map { ($0.name, $0.path, $0) }
+        // The first page comes from the folder as it is now; later pages from
+        // the same view as the first, so a refresh in between can't shift
+        // what the cookies point at. A view too old to be kept means the
+        // client must start again, which BAD_COOKIE tells it.
+        let view: FolderView
+        if cookie == 0 || version == 0 {
+            view = try await listing(folder)
+        } else if let kept = recentViews[version] {
+            view = kept
+        } else {
+            throw NFSFailure(status: .badCookie)
+        }
+        let dots: [(name: String, path: String)] = [(".", folder), ("..", parent(of: folder))]
+        let count = dots.count + view.entries.count
 
         reply.uint32(0)
         await postOpAttributes(folder, to: &reply)
-        reply.uint64(1) // cookie verifier
+        reply.uint64(view.version) // cookie verifier
 
         var used = 0
-        var index = cookie
-        while index < entries.count {
-            let entry = entries[index]
+        var index = Int(clamping: cookie)
+        while index < count {
+            let name: String, path: String
+            if index < dots.count {
+                (name, path) = dots[index]
+            } else {
+                let file = view.entries[index - dots.count]
+                (name, path) = (file.name, file.path)
+            }
             var item = XDRWriter()
             item.bool(true)
-            _ = handle(for: entry.path)
-            item.uint64(ids[entry.path] ?? 1)
-            item.string(entry.name)
+            _ = handle(for: path)
+            item.uint64(ids[path] ?? 1)
+            item.string(name)
             item.uint64(UInt64(index + 1))
             if plus {
+                let file = index < dots.count ? try await info(path) : current(view.entries[index - dots.count])
                 item.bool(true)
-                writeAttributes(entry.file, path: entry.path, to: &item)
+                writeAttributes(file, path: path, to: &item)
                 item.bool(true)
-                item.opaque(handle(for: entry.path))
+                item.opaque(handle(for: path))
             }
-            if used + item.data.count > budget, index > cookie { break }
+            if used + item.data.count > budget, index > Int(clamping: cookie) { break }
             used += item.data.count
             reply.append(item)
             index += 1
         }
         reply.bool(false)
-        reply.bool(index >= entries.count)
+        reply.bool(index >= count)
     }
 
     private func fsstat(_ args: inout XDRReader, _ reply: inout XDRWriter) async throws {
@@ -954,7 +1043,7 @@ actor PhoneNFSServer {
         let staging = Staged(url: url, descriptor: descriptor)
         staging.persistent = isMetadata
         if isMetadata {
-            staged[path] = staging
+            setStaged(path, staging)
             return staging
         }
 
@@ -965,7 +1054,7 @@ actor PhoneNFSServer {
             try await transport { try await $0.download(path, to: descriptor) }
             staging.size = file.size
         }
-        staged[path] = staging
+        setStaged(path, staging)
         return staging
     }
 
@@ -1019,7 +1108,7 @@ actor PhoneNFSServer {
             // Keep the local copy briefly for reads; drop it once idle.
             Task {
                 try? await Task.sleep(for: .seconds(30))
-                if let current = staged[path], current === staging, !current.dirty { staged.removeValue(forKey: path) }
+                if let current = staged[path], current === staging, !current.dirty { setStaged(path, nil) }
             }
         } catch {
             staging.upload = nil

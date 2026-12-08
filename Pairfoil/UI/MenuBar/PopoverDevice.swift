@@ -25,33 +25,11 @@ struct PopoverDeviceHeader: View {
                     .font(.headline)
                     .lineLimit(1)
                 // The phone's state reads on the phone, not in a title above it.
-                HStack(spacing: 10) {
-                    // How it's connected says that it is: green, as on the overview.
-                    if !device.isViaTailscale {
-                        Label {
-                            Text("Wi-Fi")
-                        } icon: {
-                            Image(systemName: "wifi").foregroundStyle(.green)
-                        }
-                    }
-                    if let battery = device.batteryPercent {
-                        Label("\(battery)%", systemImage: DeviceSymbols.battery(battery, charging: device.isCharging))
-                    }
-                    if let network = device.networkType, !network.isEmpty {
-                        Label(network, systemImage: "cellularbars")
-                    }
-                    if device.isViaTailscale {
-                        Label {
-                            Text("Tailscale")
-                        } icon: {
-                            Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(.green)
-                        }
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
+                DeviceStatusLine(device: device, style: .labels)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             Spacer(minLength: 0)
             if appModel.connectedDevices.count > 1 { deviceSwitcher }

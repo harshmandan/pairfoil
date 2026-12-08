@@ -167,22 +167,6 @@ final class DeviceViewModel: Identifiable, Hashable {
         !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// One-line status used under the device name in lists.
-    var statusLine: String {
-        switch status {
-        case .connected:
-            var parts = ["Connected"]
-            if let batteryPercent { parts.append("\(batteryPercent)%") }
-            return parts.joined(separator: " · ")
-        case .available:
-            return isAwaitingPairing ? "Waiting for phone…" : "Ready to pair"
-        case .offline:
-            if let lastSeen {
-                return "Last seen \(lastSeen.formatted(.relative(presentation: .named)))"
-            }
-            return "Not nearby"
-        }
-    }
 
     // Actions
     func ping() { actions?.sendPing(to: id) }

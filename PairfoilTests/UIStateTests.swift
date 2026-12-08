@@ -8,6 +8,7 @@
 
 import Foundation
 import AppKit
+import SwiftUI
 import Testing
 @testable import Pairfoil
 
@@ -82,6 +83,32 @@ struct UIStateTests {
         let toggle = try #require(items.first { $0.action == #selector(NSSplitViewController.toggleSidebar(_:)) })
         #expect(toggle.keyEquivalent == "s")
         #expect(toggle.keyEquivalentModifierMask == [.control, .command])
+    }
+
+    @Test func saysHowADeviceIsDoingTheSameWayEverywhere() {
+        let phone = DeviceViewModel.mockConnectedPhone()
+        #expect(phone.statusItems == [.connection(viaTailscale: false), .battery(percent: 82, charging: true), .network("5G")])
+        #expect(DeviceStatusItem.summary(phone.statusItems) == "Wi-Fi · 82% · 5G")
+        #expect(DeviceStatusItem.battery(percent: 82, charging: true).tint == .green)
+        #expect(DeviceStatusItem.battery(percent: 12, charging: false).tint == .red)
+        #expect(DeviceStatusItem.battery(percent: 50, charging: false).tint == .secondary)
+
+        phone.isViaTailscale = true
+        #expect(phone.statusItems.first == .connection(viaTailscale: true))
+
+        // A tablet on Wi-Fi reports Wi-Fi as its network; it's said once.
+        let tablet = DeviceViewModel.mockConnectedTablet()
+        #expect(DeviceStatusItem.summary(tablet.statusItems) == "Wi-Fi · 47%")
+
+        let away = DeviceViewModel.mockOfflinePhone()
+        #expect(away.statusItems == [.lastSeen(away.lastSeen!)])
+        away.lastSeen = nil
+        #expect(away.statusItems == [.note("Not nearby")])
+
+        let nearby = DeviceViewModel.mockAvailablePhone()
+        #expect(nearby.statusItems == [.note("Ready to pair")])
+        nearby.isAwaitingPairing = true
+        #expect(nearby.statusItems == [.note("Waiting for phone…")])
     }
 
     @Test func keepsTheRunningTransferApartFromTheList() {

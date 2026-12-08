@@ -192,14 +192,8 @@ struct OfflineDeviceView: View {
             VStack(spacing: 6) {
                 Text(device.name)
                     .font(.title.bold())
-                if !device.isConnected, let lastSeen = device.lastSeen {
-                    // The page can sit open for hours with nothing else changing.
-                    RelativeTimeText(lastSeen) { "Last seen \($0)" }
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(device.statusLine)
-                        .foregroundStyle(.secondary)
-                }
+                DeviceStatusLine(device: device)
+                    .foregroundStyle(.secondary)
             }
 
             Text("Open KDE Connect on \(device.name) and make sure it's on the same Wi-Fi as this Mac, or that both are connected to Tailscale. It reconnects automatically.")

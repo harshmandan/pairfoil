@@ -340,18 +340,10 @@ private struct DeviceLabel: View {
                 // Pushed to the row's trailing edge, where a sidebar keeps
                 // its counts, so names line up and status reads as a column.
                 Spacer(minLength: 4)
-                Group {
-                    if !device.isConnected, let lastSeen = device.lastSeen {
-                        // Nothing else on an away device's row changes to
-                        // redraw it, so the time keeps itself up to date.
-                        RelativeTimeText(lastSeen) { "Last seen \($0)" }
-                    } else {
-                        Text(detail)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+                DeviceStatusLine(device: device)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         } icon: {
             if device.isConnected {
@@ -369,11 +361,7 @@ private struct DeviceLabel: View {
 
     /// "Wi-Fi · 27% · LTE", or when it was last seen.
     private var detail: String {
-        guard device.isConnected else { return device.statusLine }
-        var parts = [device.isViaTailscale ? "Tailscale" : "Wi-Fi"]
-        if let battery = device.batteryPercent { parts.append("\(battery)%") }
-        if let network = device.networkType, !network.isEmpty, !parts.contains(network) { parts.append(network) }
-        return parts.joined(separator: " · ")
+        DeviceStatusItem.summary(device.statusItems)
     }
 }
 

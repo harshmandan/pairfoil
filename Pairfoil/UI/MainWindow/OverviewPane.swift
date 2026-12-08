@@ -91,20 +91,7 @@ struct OverviewPane: View {
                     Text(device.name)
                         .font(.largeTitle.weight(.bold))
                         .lineLimit(2)
-                    HStack(spacing: 14) {
-                        StatusPill(
-                            text: device.isViaTailscale ? "Tailscale" : "Wi-Fi",
-                            systemImage: device.isViaTailscale ? "point.3.connected.trianglepath.dotted" : "wifi"
-                        )
-                        if let battery = device.batteryPercent {
-                            StatusPill(text: "\(battery)%", systemImage: DeviceSymbols.battery(battery, charging: device.isCharging),
-                                       tint: battery < 20 && !device.isCharging ? .red : (device.isCharging ? .green : .secondary))
-                        }
-                        if let network = device.networkType, !network.isEmpty {
-                            StatusPill(text: network, systemImage: "cellularbars", tint: .secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
+                    DeviceStatusLine(device: device, style: .pills)
                 }
             }
 

@@ -29,6 +29,9 @@ final class SettingsViewModel {
         }
     }
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    /// How a paired device is doing right now, by ID, when the app knows;
+    /// nil for one that isn't around.
+    @ObservationIgnored var liveStatus: (String) -> [DeviceStatusItem]? = { _ in nil }
     /// Where the paired devices are read from; tests give their own.
     @ObservationIgnored private var trustStore = TrustStore.shared
 
@@ -39,6 +42,7 @@ final class SettingsViewModel {
         if !isMock {
             refresh()
             follow(TrustStore.shared)
+            liveStatus = { id in PairfoilAppModel.shared.pairedDevices.first { $0.id == id }?.statusItems }
             PairfoilService.shared.$tailscaleStatus
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.tailscaleStatus = $0 }
@@ -95,6 +99,11 @@ final class SettingsViewModel {
                 self.reloadPairedDevices()
             }
         )
+    }
+
+    /// The device's status line, as the sidebar and menu bar show it.
+    func statusItems(for device: PairedDevice) -> [DeviceStatusItem] {
+        liveStatus(device.deviceId) ?? DeviceStatusItem.away(lastSeen: device.lastSeenDate)
     }
 
     /// Port the TCP listener actually bound, which peers dial back on.

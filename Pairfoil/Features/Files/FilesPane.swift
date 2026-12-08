@@ -207,8 +207,6 @@ struct TransferRow: View {
             return "\(direction) · \(done) of \(size)"
         case .failed(let reason):
             return "\(direction) · Failed: \(reason)"
-        case .queued:
-            return "\(direction) · Waiting"
         case .cancelled:
             return "\(direction) · Cancelled"
         case .completed:
@@ -255,7 +253,7 @@ struct TransferRow: View {
                 .foregroundStyle(.orange)
                 .help(reason)
                 .accessibilityLabel("Failed: \(reason)")
-        case .queued, .cancelled:
+        case .cancelled:
             EmptyView()
         }
     }

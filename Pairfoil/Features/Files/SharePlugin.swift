@@ -26,8 +26,6 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     nonisolated(unsafe) private var activeDownloads: [Int64: PayloadDownloader.Handle] = [:]
     nonisolated private let sendQueue = DispatchQueue(label: "com.harshmandan.pairfoil.share.send", qos: .userInitiated)
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
     func onDisconnected(connection: DeviceConnection) {}
 
@@ -36,19 +34,16 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
 
-        // 1. Text payload (no binary transfer)
         if let text = packet.string(for: "text"), !text.isEmpty {
             handleReceivedText(text, from: deviceName, deviceId: deviceId)
             return
         }
 
-        // 2. URL payload (no binary transfer)
         if let urlString = packet.string(for: "url"), let url = URL(string: urlString) {
             handleReceivedURL(url, from: deviceName)
             return
         }
 
-        // 3. File payload announcement
         if packet.payloadTransferInfo != nil, let size = packet.payloadSize {
             let cleanFilename = SafeFilename.sanitize(packet.string(for: "filename"))
 
@@ -57,11 +52,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
                 deviceName: deviceName,
                 filename: cleanFilename,
                 totalBytes: size,
-                transferredBytes: 0,
                 direction: .incoming,
-                status: .transferring,
-                progress: 0.0,
-                timestamp: Date()
+                status: .transferring
             )
 
             lock.withLock {
@@ -77,10 +69,9 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
 
     func handlePayloadProgress(connection: DeviceConnection, packet: NetworkPacket, fraction: Double) {
         guard let itemId = lock.withLock({ pendingIncomingItems[packet.id]?.id }) else { return }
-        DispatchQueue.main.async {
-            guard let index = self.transfers.firstIndex(where: { $0.id == itemId }) else { return }
-            self.transfers[index].progress = fraction
-            self.transfers[index].transferredBytes = Int64(Double(self.transfers[index].totalBytes) * fraction)
+        updateTransfer(itemId) {
+            $0.progress = fraction
+            $0.transferredBytes = Int64(Double($0.totalBytes) * fraction)
         }
     }
 
@@ -89,13 +80,20 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             activeDownloads[packet.id] = nil
             return pendingIncomingItems.removeValue(forKey: packet.id)
         }) else { return }
-        DispatchQueue.main.async {
-            guard let index = self.transfers.firstIndex(where: { $0.id == item.id }) else { return }
+        updateTransfer(item.id) {
             if case PayloadError.cancelled = error {
-                self.transfers[index].status = .cancelled
+                $0.status = .cancelled
             } else {
-                self.transfers[index].status = .failed(error.localizedDescription)
+                $0.status = .failed(error.localizedDescription)
             }
+        }
+    }
+
+    /// Changes a listed transfer on the main queue, where the list is read.
+    nonisolated private func updateTransfer(_ id: UUID?, _ change: @escaping @Sendable (inout TransferItem) -> Void) {
+        DispatchQueue.main.async {
+            guard let index = self.transfers.firstIndex(where: { $0.id == id }) else { return }
+            change(&self.transfers[index])
         }
     }
 
@@ -106,7 +104,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     private func addTransfer(_ item: TransferItem) {
         transfers.insert(item, at: 0)
         guard transfers.count > Self.transferHistoryLimit,
-              let oldestFinished = transfers.lastIndex(where: { $0.status != .transferring && $0.status != .queued }) else { return }
+              let oldestFinished = transfers.lastIndex(where: { $0.status != .transferring }) else { return }
         transfers.remove(at: oldestFinished)
     }
 
@@ -133,23 +131,18 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             let size = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
 
-            DispatchQueue.main.async {
-                if let index = self.transfers.firstIndex(where: { $0.id == itemId }) {
-                    self.transfers[index].status = .completed
-                    self.transfers[index].progress = 1.0
-                    self.transfers[index].transferredBytes = size
-                    self.transfers[index].localURL = destinationURL
-                }
+            updateTransfer(itemId) {
+                $0.status = .completed
+                $0.progress = 1.0
+                $0.transferredBytes = size
+                $0.localURL = destinationURL
             }
 
-            postFileReceivedNotification(filename: destinationURL.lastPathComponent, from: deviceName, fileURL: destinationURL)
+            notify(title: "File Received", body: "\(destinationURL.lastPathComponent) from \(deviceName)",
+                   userInfo: ["filePath": destinationURL.path])
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file to \(destinationURL.path): \(error)")
-            DispatchQueue.main.async {
-                if let index = self.transfers.firstIndex(where: { $0.id == itemId }) {
-                    self.transfers[index].status = .failed(error.localizedDescription)
-                }
-            }
+            updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
         }
     }
 
@@ -207,11 +200,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             deviceName: deviceName,
             filename: filename,
             totalBytes: size,
-            transferredBytes: 0,
             direction: .outgoing,
             status: .transferring,
-            progress: 0.0,
-            timestamp: Date(),
             localURL: url
         )
 
@@ -231,16 +221,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             PairfoilLog("[SharePlugin] \(deviceName) didn't pick up \(filename); announcing it again")
         }
 
-        DispatchQueue.main.async {
-            guard let index = self.transfers.firstIndex(where: { $0.id == itemId }) else { return }
+        updateTransfer(itemId) { [result] in
             switch result {
             case .success:
-                self.transfers[index].status = .completed
-                self.transfers[index].progress = 1.0
-                self.transfers[index].transferredBytes = size
+                $0.status = .completed
+                $0.progress = 1.0
+                $0.transferredBytes = size
                 PairfoilLog("[SharePlugin] Finished sending \(filename) successfully.")
             case .failure(let error):
-                self.transfers[index].status = .failed(error.localizedDescription)
+                $0.status = .failed(error.localizedDescription)
                 PairfoilLog("[SharePlugin] Failed sending \(filename): \(error)")
             }
         }
@@ -284,11 +273,9 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
                 PairfoilLog("[SharePlugin] Sent share request announcement for \(filename) on port \(offer.port)")
             },
             onProgress: { [weak self] progress in
-                DispatchQueue.main.async {
-                    if let index = self?.transfers.firstIndex(where: { $0.id == itemId }) {
-                        self?.transfers[index].progress = progress
-                        self?.transfers[index].transferredBytes = Int64(Double(size) * progress)
-                    }
+                self?.updateTransfer(itemId) {
+                    $0.progress = progress
+                    $0.transferredBytes = Int64(Double(size) * progress)
                 }
             },
             onComplete: { [weak self] result in
@@ -314,29 +301,20 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
                 activeDownloads.removeValue(forKey: packetId)?.cancel()
             }
         }
-        DispatchQueue.main.async {
-            if let index = self.transfers.firstIndex(where: { $0.id == id }) {
-                self.transfers[index].status = .cancelled
-            }
-        }
+        updateTransfer(id) { $0.status = .cancelled }
     }
 
     func sendText(_ text: String, to connection: DeviceConnection) {
-        let packet = NetworkPacket(
-            type: Self.shareRequestType,
-            body: ["text": AnyCodable(text)]
-        )
-        connection.send(packet: packet)
-        PairfoilLog("[SharePlugin] Sent text to \(connection.peerDeviceInfo?.deviceName ?? "Device")")
+        send("text", text, to: connection)
     }
 
     func sendURL(_ url: URL, to connection: DeviceConnection) {
-        let packet = NetworkPacket(
-            type: Self.shareRequestType,
-            body: ["url": AnyCodable(url.absoluteString)]
-        )
-        connection.send(packet: packet)
-        PairfoilLog("[SharePlugin] Sent URL to \(connection.peerDeviceInfo?.deviceName ?? "Device")")
+        send("url", url.absoluteString, to: connection)
+    }
+
+    private func send(_ key: String, _ value: String, to connection: DeviceConnection) {
+        connection.send(packet: NetworkPacket(type: Self.shareRequestType, body: [key: AnyCodable(value)]))
+        PairfoilLog("[SharePlugin] Sent \(key) to \(connection.peerDeviceInfo?.deviceName ?? "Device")")
     }
 
     // MARK: - Helpers
@@ -345,14 +323,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         // the phone as a clipboard change, and joins the phone's recent copies.
         PairfoilService.shared.clipboardPlugin.acceptShared(text, from: deviceId)
         PairfoilLog("[SharePlugin] Received shared text (\(text.count) characters) from \(deviceName)")
-
-        let content = UNMutableNotificationContent()
-        content.title = "Text Received from \(deviceName)"
-        content.body = text
-        content.sound = .default
-
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        notify(title: "Text Received from \(deviceName)", body: text)
     }
 
     /// Links a phone may open on this Mac, as KDE Connect desktop allows.
@@ -369,24 +340,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
             PairfoilLog("[SharePlugin] Not opening a \(url.scheme ?? "schemeless") link from \(deviceName)")
         }
         PairfoilLog("[SharePlugin] Received a \(url.scheme ?? "schemeless") link from \(deviceName)")
-
-        let content = UNMutableNotificationContent()
-        content.title = "Link Received from \(deviceName)"
-        content.body = url.absoluteString
-        content.sound = .default
-
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        notify(title: "Link Received from \(deviceName)", body: url.absoluteString)
     }
 
-    private func postFileReceivedNotification(filename: String, from deviceName: String, fileURL: URL) {
+    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
         let content = UNMutableNotificationContent()
-        content.title = "File Received"
-        content.body = "\(filename) from \(deviceName)"
+        content.title = title
+        content.body = body
         content.sound = .default
-        content.userInfo = ["filePath": fileURL.path]
-
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        content.userInfo = userInfo
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

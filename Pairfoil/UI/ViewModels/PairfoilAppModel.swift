@@ -173,7 +173,8 @@ final class PairfoilAppModel {
             service.mediaControlPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.notificationPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.contactsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-            service.clipboardPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher()
+            service.clipboardPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.remoteKeyboardPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher()
         ]
         // objectWillChange fires before the value lands; hop a runloop turn and
         // coalesce bursts (a single SMS sync can publish hundreds of times).
@@ -384,6 +385,9 @@ final class PairfoilAppModel {
             update(dev, \.commands, service.runCommandPlugin.commands)
             update(dev, \.notifications, on(.notifications) ? service.notificationPlugin.notifications[id] ?? [] : [])
             update(dev, \.receivedClipboard, on(.clipboard) ? service.clipboardPlugin.received[id] ?? [] : [])
+            let typing = on(.remotekeyboard)
+            update(dev, \.phoneKeyboardActive, typing && service.remoteKeyboardPlugin.isKeyboardActive(on: id))
+            update(dev, \.phoneKeyboardEcho, typing ? service.remoteKeyboardPlugin.echoes[id]?.text ?? "" : "")
             update(dev, \.appGlyphs, service.notificationPlugin.appGlyphs[id] ?? [:])
 
             let media = on(.mprisremote) ? service.mediaControlPlugin.media[id] : nil

@@ -367,8 +367,12 @@ struct PairfoilTests {
 
         // Request/response pairs must not be conflated.
         #expect(!outgoing.contains("kdeconnect.telephony"))
-        #expect(!incoming.contains("kdeconnect.mousepad.keyboardstate"))
-        #expect(!outgoing.contains("kdeconnect.mousepad.request"))
+        // mousepad goes both ways, for two plugins: the phone drives this
+        // Mac (mousepad), and this Mac types on the phone (remotekeyboard),
+        // whose keyboard says when it's up and echoes the keys.
+        #expect(incoming.contains("kdeconnect.mousepad.keyboardstate"))
+        #expect(outgoing.contains("kdeconnect.mousepad.request"))
+        #expect(incoming.contains("kdeconnect.mousepad.echo"))
         #expect(!outgoing.contains("kdeconnect.sms.messages"))
         #expect(!incoming.contains("kdeconnect.sms.request"))
         // The Mac doesn't control a peer's volume: Android only answers through mpris.
@@ -407,6 +411,7 @@ struct PairfoilTests {
             PacketType.systemvolume,                       // MacVolumePlugin
             PacketType.shareRequest,                       // SharePlugin
             PacketType.mousepadKeyboardstate,              // MousepadPlugin
+            PacketType.mousepadRequest,                    // RemoteKeyboardPlugin
             PacketType.smsRequest,                         // SMSPlugin
             PacketType.smsRequestConversations,
             PacketType.smsRequestConversation,

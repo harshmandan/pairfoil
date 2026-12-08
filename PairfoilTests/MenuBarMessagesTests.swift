@@ -81,6 +81,8 @@ private final class SentTexts: DeviceActions {
     func cancelTransfer(_ transferId: UUID) {}
     func sendFiles(_ urls: [URL], to deviceId: String) {}
     func ringPhone(_ deviceId: String) {}
+    func typeOnPhone(_ keys: [RemoteKey], deviceId: String) {}
+    func pasteOnPhone(_ deviceId: String) {}
     func pair(with deviceId: String) {}
     func unpair(deviceId: String) {}
     func executeCommand(_ commandId: String, on deviceId: String) {}

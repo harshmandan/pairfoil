@@ -132,6 +132,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     var canSetVolume = false
     /// Connected through Tailscale rather than the local network.
     var isViaTailscale = false
+    /// Whether the phone's KDE Connect keyboard is up, so typing reaches it.
+    var phoneKeyboardActive = false
+    /// What the phone says it typed lately, from its echoes.
+    var phoneKeyboardEcho = ""
     /// The plugins turned off for this device in Settings › Devices, whose
     /// pages and buttons are hidden.
     var disabledPlugins: Set<PluginID> = []
@@ -198,6 +202,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     func cancelTransfer(_ transferId: UUID) { actions?.cancelTransfer(transferId) }
     func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
     func findMyPhone() { actions?.ringPhone(id) }
+    func typeOnPhone(_ key: RemoteKey) { actions?.typeOnPhone([key], deviceId: id) }
+    func pasteOnPhone() { actions?.pasteOnPhone(id) }
     func pair() {
         pairingTimeoutTask?.cancel()
         isAwaitingPairing = true

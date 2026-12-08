@@ -115,6 +115,10 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         // Remote input and presenter
         PacketType.mousepadRequest,
         PacketType.presenter,
+        // The phone's KDE Connect keyboard: whether it's up, and the keys it
+        // typed for this Mac (KDE's remotekeyboard)
+        PacketType.mousepadKeyboardstate,
+        PacketType.mousepadEcho,
         PacketType.smsMessages,
         PacketType.smsAttachmentFile,
         // Contacts, as vCards
@@ -152,6 +156,8 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.shareRequest,
         // Remote input keyboard state
         PacketType.mousepadKeyboardstate,
+        // Keys for the phone's KDE Connect keyboard (KDE's remotekeyboard)
+        PacketType.mousepadRequest,
         // SMS requests
         PacketType.smsRequest,
         PacketType.sftpRequest,

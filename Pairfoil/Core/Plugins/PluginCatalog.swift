@@ -65,7 +65,7 @@ nonisolated enum PluginCatalog {
     /// then what the phone may do to this Mac.
     static let all: [PluginInfo] = [
         PluginInfo(id: .ping, name: "Ping",
-                   summary: "Send and receive pings. Always on: it's how you check the connection.",
+                   summary: "Send and receive pings, to check the connection.",
                    isCore: true, incoming: [PacketType.ping], outgoing: [PacketType.ping]),
         PluginInfo(id: .battery, name: "Battery",
                    summary: "Show the phone's battery, and tell the phone about this Mac's.",
@@ -85,7 +85,7 @@ nonisolated enum PluginCatalog {
                    summary: "Show the phone's network type and signal.",
                    incoming: [PacketType.connectivityReport]),
         PluginInfo(id: .telephony, name: "Calls",
-                   summary: "Announce calls, silence the ringer, and pause music while you talk.",
+                   summary: "Announce calls and silence the ringer from this Mac.",
                    incoming: [PacketType.telephony], outgoing: [PacketType.telephonyRequestMute]),
         PluginInfo(id: .sms, name: "Messages",
                    summary: "Read and send the phone's text messages.",

@@ -19,6 +19,8 @@ final class FakeMedia {
     /// Safari-like: ignores explicit commands, only the ⏯ key works.
     var ignoresCommands = false
     var isEnabled = true
+    var options = CallMediaPauser.Options()
+    var muted: Bool? = false
 
     init(_ status: NowPlayingStatus) { self.status = status }
 
@@ -35,7 +37,10 @@ final class FakeMedia {
                 self.apply(.togglePlayPause)
                 return true
             },
-            isEnabled: { self.isEnabled }
+            isEnabled: { self.isEnabled },
+            options: { self.options },
+            isMuted: { self.muted },
+            setMuted: { self.muted = $0 }
         )
     }
 
@@ -193,5 +198,55 @@ final class FakeMedia {
         try await settle()
         #expect(fake.sent == [.pause, .play])
         #expect(fake.toggles == 0)
+    }
+
+    // MARK: - KDE's pausemusic options
+
+    @Test func onlyOnceAnsweredLeavesRingingAlone() async throws {
+        let media = FakeMedia(.playing(app: "Music"))
+        media.options.pausesWhenRinging = false
+        let pauser = media.pauser()
+        pauser.callStarted("phone")
+        #expect(media.sent.isEmpty)
+        pauser.callStarted("phone", answered: true)
+        #expect(media.sent == [.pause])
+        pauser.callEnded("phone")
+        try await settle()
+        #expect(media.sent == [.pause, .play])
+    }
+
+    @Test func mutingInsteadOfPausingUnmutesAfterwards() async throws {
+        let media = FakeMedia(.playing(app: "Music"))
+        media.options.mutes = true
+        let pauser = media.pauser()
+        pauser.callStarted("phone")
+        #expect(media.muted == true)
+        #expect(media.sent.isEmpty)
+        pauser.callEnded("phone")
+        try await settle()
+        #expect(media.muted == false)
+    }
+
+    @Test func aMacMutedByTheUserStaysMuted() async throws {
+        let media = FakeMedia(.playing(app: "Music"))
+        media.options.mutes = true
+        media.muted = true
+        let pauser = media.pauser()
+        pauser.callStarted("phone")
+        pauser.callEnded("phone")
+        try await settle()
+        #expect(media.muted == true)
+        #expect(!pauser.mutedForCall)
+    }
+
+    @Test func notResumingLeavesItPaused() async throws {
+        let media = FakeMedia(.playing(app: "Music"))
+        media.options.resumes = false
+        let pauser = media.pauser()
+        pauser.callStarted("phone")
+        pauser.callEnded("phone")
+        try await settle()
+        #expect(media.sent == [.pause])
+        #expect(pauser.pausedApp == nil)
     }
 }

@@ -103,7 +103,7 @@ final class TelephonyPlugin: PairfoilPlugin {
         // the Messages list through their own plugin.
         if isPaused() { return }
         if isCall {
-            pauser.callStarted(deviceId)
+            pauser.callStarted(deviceId, answered: event == "talking")
         }
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the

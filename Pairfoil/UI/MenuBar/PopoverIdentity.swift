@@ -16,7 +16,7 @@ struct PopoverIdentityProblem: View {
         // Laid out as a header row, but not one: there's nothing to choose.
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: PopoverMetrics.iconSize * 0.56, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
                 .background(Circle().fill(.orange))

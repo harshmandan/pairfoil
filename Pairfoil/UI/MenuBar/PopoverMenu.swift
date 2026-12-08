@@ -47,12 +47,14 @@ struct RoundIcon: View {
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: size * 0.46, weight: .medium))
+            // Control Center's glyphs fill a little over half the circle.
+            .font(.system(size: size * 0.56, weight: .medium))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .frame(width: size, height: size)
             .background {
-                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.1)))
+                // 10% all but vanished on the dark menu material.
+                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.16)))
             }
             .accessibilityHidden(true)
     }
@@ -162,12 +164,13 @@ struct MenuRow<Trailing: View>: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title)
                             .font(isHeader ? PopoverMetrics.titleFont.weight(.semibold) : PopoverMetrics.titleFont)
-                            .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                            .foregroundStyle(!isEnabled ? AnyShapeStyle(.tertiary)
+                                             : isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                             .lineLimit(1)
                         if let subtitle, !subtitle.isEmpty {
                             Text(subtitle)
                                 .font(PopoverMetrics.detailFont)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(isHighlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -177,7 +180,7 @@ struct MenuRow<Trailing: View>: View {
                         Text(trailingText)
                             .font(PopoverMetrics.titleFont)
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(isHighlighted ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                             .lineLimit(1)
                     }
                 }
@@ -198,7 +201,9 @@ struct MenuRow<Trailing: View>: View {
         .frame(minHeight: hasIcon ? PopoverMetrics.iconRowHeight : PopoverMetrics.textRowHeight)
         .background {
             RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
-                .fill(isHighlighted ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle(.clear))
+                // The system's menu selection colour (the user's accent, or
+                // graphite), with white text, as menu items highlight.
+                .fill(isHighlighted ? AnyShapeStyle(Color(nsColor: .selectedContentBackgroundColor)) : AnyShapeStyle(.clear))
         }
         .padding(.horizontal, PopoverMetrics.highlightInset)
         .contentShape(.rect)
@@ -233,9 +238,9 @@ struct MenuRow<Trailing: View>: View {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                 } else {
                     Image(systemName: placeholder)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: PopoverMetrics.iconSize * 0.56, weight: .medium))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.primary.opacity(0.1))
+                        .background(.primary.opacity(0.16))
                 }
             }
             .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)

@@ -51,11 +51,7 @@ extension PairfoilService {
         contactsPlugin.forget(deviceId: deviceId)
         smsPlugin.forgetReadState(deviceId: deviceId)
         dismissPairingRequestNotification(deviceId: deviceId)
-        connectionLock.withLock {
-            activeDeviceIds.remove(deviceId)
-            activeHosts[deviceId] = nil
-            activeConnections[deviceId] = nil
-        }
+        connectionLock.withLock { activeConnections[deviceId] = nil }
         if let conn = connectedDevices[deviceId] {
             conn.unpair()
             deactivatePlugins(for: conn)

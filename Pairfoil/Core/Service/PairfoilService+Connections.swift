@@ -55,11 +55,7 @@ extension PairfoilService {
             self.pendingConnections.removeValue(forKey: "out_\(id)")
             self.pendingConnections.removeValue(forKey: "in_\(connection.host):\(connection.port)")
 
-            self.connectionLock.withLock {
-                self.activeDeviceIds.insert(id)
-                self.activeHosts[id] = connection.host
-                self.activeConnections[id] = connection
-            }
+            self.connectionLock.withLock { self.activeConnections[id] = connection }
             self.udpDiscovery.noteHost(connection.host, belongsTo: id)
 
             if let old = self.connectedDevices[id], old !== connection {
@@ -101,11 +97,7 @@ extension PairfoilService {
                     self.connectingDeviceIds.remove(id)
                 }
                 if self.connectedDevices[id] === connection {
-                    self.connectionLock.withLock {
-                        self.activeDeviceIds.remove(id)
-                        self.activeHosts[id] = nil
-                        self.activeConnections[id] = nil
-                    }
+                    self.connectionLock.withLock { self.activeConnections[id] = nil }
                     self.connectedDevices.removeValue(forKey: id)
                     self.deactivatePlugins(for: connection)
                     PairfoilLog("[PairfoilService] Disconnected from \(connection.peerDeviceInfo?.deviceName ?? id)")

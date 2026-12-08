@@ -10,9 +10,7 @@ import Foundation
 extension PairfoilService {
     // MARK: - UDP Discovery Delegate
     nonisolated func isDeviceConnected(deviceId: String) -> Bool {
-        connectionLock.withLock {
-            activeDeviceIds.contains(deviceId)
-        }
+        connectionLock.withLock { activeConnections[deviceId] != nil }
     }
 
     /// The device's current connection. A phone that reconnects (switching
@@ -23,9 +21,7 @@ extension PairfoilService {
     }
 
     nonisolated func connectedHosts() -> Set<String> {
-        connectionLock.withLock {
-            Set(activeHosts.values)
-        }
+        connectionLock.withLock { Set(activeConnections.values.map(\.host)) }
     }
 
     nonisolated func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo) {

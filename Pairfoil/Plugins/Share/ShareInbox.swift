@@ -38,9 +38,13 @@ final class ShareInbox {
     private var publishedDevices: [[String: String]]?
 
     /// Lets the Share extension offer a choice when more than one device is
-    /// connected. Only names, IDs and symbols; nothing sensitive.
+    /// connected, and say so when Share is off for one. Only names, IDs,
+    /// symbols and that switch; nothing sensitive.
     func publishConnectedDevices(_ devices: [DeviceViewModel]) {
-        let list = devices.map { ["id": $0.id, "name": $0.name, "symbol": $0.deviceType.systemImageName] }
+        let list = devices.map {
+            ["id": $0.id, "name": $0.name, "symbol": $0.deviceType.systemImageName,
+             "share": $0.isPluginEnabled(.share) ? "on" : "off"]
+        }
         guard list != publishedDevices,
               let json = try? JSONSerialization.data(withJSONObject: list) else { return }
         publishedDevices = list
@@ -155,22 +159,28 @@ final class ShareInbox {
     }
 
     /// The device picked in the extension, else the main one; nil, with a
-    /// note saying why, when there's none to send to.
+    /// note saying why, when it can't be sent to. The extension says the
+    /// same in the share sheet when it can tell; this covers what it can't:
+    /// Pairfoil wasn't running, or the device changed since it looked.
     private func targetDevice(chosen deviceId: String?) -> DeviceViewModel? {
         let model = PairfoilAppModel.shared
-        if let deviceId {
-            // Picked in the extension's chooser; it may have disconnected since.
-            guard let chosen = model.connectedDevices.first(where: { $0.id == deviceId }) else {
-                notify(title: String(localized: "Device disconnected"), body: String(localized: "The device you chose is no longer connected. Share again to pick another."))
-                return nil
-            }
-            return chosen
+        let device = deviceId.map { id in model.connectedDevices.first { $0.id == id } } ?? model.primaryDevice
+        let target: ShareRefusal.Target?
+        if let device {
+            target = .init(name: device.name, isConnected: true, isShareOn: device.isPluginEnabled(.share))
+        } else if let deviceId {
+            // Picked in the extension's chooser, and gone since.
+            let name = TrustStore.shared.pairedDevice(for: deviceId)?.deviceName ?? String(localized: "The device")
+            target = .init(name: name, isConnected: false, isShareOn: true)
+        } else {
+            target = nil
         }
-        guard let primary = model.primaryDevice else {
-            notify(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then share again."))
+        if let refusal = ShareRefusal.reason(for: target) {
+            PairfoilLog("[ShareInbox] Not sending: \(refusal)")
+            notify(title: refusal.title, body: refusal.message)
             return nil
         }
-        return primary
+        return device
     }
 
     private func summary(files: [URL], links: Int, texts: Int, skippedFolders: Int) -> String {

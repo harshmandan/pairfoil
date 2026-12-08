@@ -21,8 +21,25 @@ final class ShareViewController: NSViewController {
 
     private let devices = ShareHandoff.connectedDevices()
 
+    /// Why nothing can be sent, when that's known here. Pairfoil running with
+    /// nothing connected, or its one device with Share off, would otherwise
+    /// close the sheet and drop the items without a word. When Pairfoil
+    /// isn't running it isn't known yet: Pairfoil starts, waits for the
+    /// phone, and says so itself if it can't send.
+    private lazy var refusal: ShareRefusal? = {
+        if devices.isEmpty { return ShareHandoff.isAppRunning ? .noDevice : nil }
+        if devices.count == 1 { return devices[0].refusal }
+        return nil
+    }()
+
     override func loadView() {
-        if devices.count > 1 {
+        if let refusal {
+            let message = RefusalMessage(refusal: refusal) { [weak self] in self?.cancel() }
+            let hosting = NSHostingView(rootView: message)
+            hosting.frame.size = hosting.fittingSize
+            view = hosting
+            preferredContentSize = hosting.fittingSize
+        } else if devices.count > 1 {
             // More than one device connected: ask which, like AirDrop.
             let chooser = DeviceChooser(devices: devices, choose: { [weak self] device in
                 Task { await self?.handOff(to: device.id) }
@@ -42,7 +59,7 @@ final class ShareViewController: NSViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        if devices.count <= 1 {
+        if refusal == nil, devices.count <= 1 {
             Task { await handOff(to: nil) }
         }
     }
@@ -145,12 +162,27 @@ private struct DeviceChooser: View {
                     Button {
                         choose(device)
                     } label: {
-                        Label(device.name, systemImage: device.symbol)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 4)
-                            .contentShape(.rect)
+                        Label {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(device.name)
+                                // Listed, not hidden, so it's clear why it
+                                // can't be picked.
+                                if let refusal = device.refusal {
+                                    Text(refusal.title)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: device.symbol)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                        .contentShape(.rect)
                     }
                     .controlSize(.large)
+                    .disabled(device.refusal != nil)
+                    .help(device.refusal?.message ?? "")
                 }
             }
 
@@ -165,11 +197,44 @@ private struct DeviceChooser: View {
     }
 }
 
+/// Says why nothing was sent, in the share popover, instead of closing it as
+/// if it had worked.
+private struct RefusalMessage: View {
+    let refusal: ShareRefusal
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label {
+                Text(refusal.title)
+                    .font(.headline)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.yellow)
+            }
+            Text(refusal.message)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("OK", action: dismiss)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 300)
+    }
+}
+
 #if DEBUG
 #Preview {
     DeviceChooser(devices: [
         .init(id: "1", name: "Pixel 9 Pro", symbol: "iphone"),
-        .init(id: "2", name: "Galaxy Tab S9", symbol: "ipad"),
+        .init(id: "2", name: "Galaxy Tab S9", symbol: "ipad", canShare: false),
     ], choose: { _ in }, cancel: {})
+}
+
+#Preview("Share off") {
+    RefusalMessage(refusal: .shareOff(name: "Pixel 9 Pro")) {}
 }
 #endif

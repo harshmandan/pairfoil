@@ -31,17 +31,29 @@ enum ShareHandoff {
         let id: String
         let name: String
         let symbol: String
+        /// Share is on for it in Pairfoil's Settings. Pairfoil would drop
+        /// what it was handed for a device with Share off.
+        var canShare = true
+
+        var refusal: ShareRefusal? {
+            ShareRefusal.reason(for: .init(name: name, isConnected: true, isShareOn: canShare))
+        }
+    }
+
+    static var isAppRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: appBundleIdentifier).isEmpty
     }
 
     /// Devices connected to a running Pairfoil, as it last published them.
     /// Empty when Pairfoil isn't running, since the list could be stale.
     static func connectedDevices() -> [Device] {
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: appBundleIdentifier).isEmpty,
+        guard isAppRunning,
               let data = NSPasteboard(name: devicesPasteboardName).data(forType: Key.devices),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else { return [] }
         return list.compactMap { entry in
             guard let id = entry["id"], let name = entry["name"] else { return nil }
-            return Device(id: id, name: name, symbol: entry["symbol"] ?? "iphone")
+            // Missing means on, as in a Pairfoil from before it was published.
+            return Device(id: id, name: name, symbol: entry["symbol"] ?? "iphone", canShare: entry["share"] != "off")
         }
     }
 

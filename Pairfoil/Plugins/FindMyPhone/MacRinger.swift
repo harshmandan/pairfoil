@@ -2,9 +2,10 @@
 //  MacRinger.swift
 //  Pairfoil
 //
-//  "Ring" in KDE Connect on the phone: the Mac plays a ringtone at full
-//  volume until it's stopped here, rung again from the phone, or a minute
-//  passes. The previous volume and mute setting come back afterwards.
+//  "Ring" in KDE Connect on the phone: the Mac plays a ringtone (the one
+//  chosen in Settings) at full volume until it's stopped here, rung again
+//  from the phone, or a minute passes. The previous volume and mute setting
+//  come back afterwards.
 //
 
 import AppKit
@@ -102,13 +103,68 @@ final class MacRinger {
 
     // MARK: - Sound
 
-    private static func ringtone() -> NSSound? {
-        let ringtones = "/System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/Resources/Ringtones/"
+    /// Settings › Devices › Ring This Mac › "Ringtone": a sound file's path,
+    /// or nothing for the default. KDE's findthisdevice "ringtone".
+    nonisolated static let soundKey = "pairfoil_ring_sound"
+    nonisolated static let ringtonesDirectory = URL(fileURLWithPath:
+        "/System/Library/PrivateFrameworks/ToneLibrary.framework/Versions/A/Resources/Ringtones", isDirectory: true)
+
+    /// A sound to choose: its file and the name shown.
+    nonisolated struct Ringtone: Hashable, Sendable, Identifiable {
+        let path: String
+        var id: String { path }
+        var name: String { (URL(fileURLWithPath: path).lastPathComponent as NSString).deletingPathExtension }
+    }
+
+    /// The Mac's ringtones, then its alert sounds, each sorted by name.
+    nonisolated static func choices(ringtones: URL = ringtonesDirectory,
+                                    sounds: URL = NotificationPreferences.systemSoundsDirectory) -> (ringtones: [Ringtone], sounds: [Ringtone]) {
+        func list(_ directory: URL, _ extensions: Set<String>) -> [Ringtone] {
+            ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+                .filter { extensions.contains(($0 as NSString).pathExtension.lowercased()) }
+                .map { Ringtone(path: directory.appendingPathComponent($0).path) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        return (list(ringtones, ["m4r", "m4a", "caf"]), list(sounds, ["aiff", "aif", "caf", "wav"]))
+    }
+
+    /// The chosen sound, or the default when none is chosen or its file is gone.
+    static func ringtone(defaults: UserDefaults = .standard) -> NSSound? {
+        if let path = defaults.string(forKey: soundKey), !path.isEmpty,
+           let sound = NSSound(contentsOfFile: path, byReference: true) {
+            return sound
+        }
+        let ringtones = ringtonesDirectory.path + "/"
         for name in ["Opening.m4r", "Radar.m4r", "Alarm.m4r"] {
             if let sound = NSSound(contentsOfFile: ringtones + name, byReference: true) { return sound }
         }
         return NSSound(named: "Glass")
     }
+
+    /// Plays a few seconds of the chosen sound, at the current volume, so
+    /// Settings can let you hear it. Playing again stops the last preview.
+    private var preview: NSSound?
+    private var previewStop: Task<Void, Never>?
+
+    func playPreview() {
+        stopPreview()
+        guard !isRinging, let sound = Self.ringtone() else { return }
+        sound.play()
+        preview = sound
+        previewStop = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.stopPreview() }
+        }
+    }
+
+    func stopPreview() {
+        previewStop?.cancel()
+        previewStop = nil
+        preview?.stop()
+        preview = nil
+    }
+
+    var isPreviewing: Bool { preview != nil }
 }
 
 struct RingingView: View {

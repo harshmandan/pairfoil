@@ -327,7 +327,7 @@ import ScreenCaptureKit
 
             let withPhotos = MenuBarView(appModel: .mock())
             try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
-                             dark: dark, titled: false, to: file("menubar-15-recent-photos", look))
+                             dark: dark, titled: false, to: file("menubar-16-recent-photos", look))
 
             let tabs: [(String, AnyView, CGFloat)] = [
                 ("1-general", AnyView(GeneralSettings(viewModel: .mock())), 1900),

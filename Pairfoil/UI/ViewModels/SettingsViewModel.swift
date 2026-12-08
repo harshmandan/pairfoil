@@ -55,15 +55,28 @@ final class SettingsViewModel {
         self.checkLaunchAtLoginStatus()
     }
 
-    func saveDeviceName(_ newName: String) {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        self.deviceName = trimmed
-        UserDefaults.standard.set(trimmed, forKey: "pairfoil_device_name")
+    /// The name as the phone will show it: KDE Connect drops these
+    /// characters and keeps 32, so the Mac keeps what the phone would.
+    /// Nil when nothing is left.
+    nonisolated static func cleanedDeviceName(_ name: String) -> String? {
+        let cleaned = DeviceInfo.cleanName(name).trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Saves and advertises a new name for this Mac, cleaned as the phone
+    /// would clean it. Returns the name in use afterwards: the old one when
+    /// nothing was left of the new.
+    @discardableResult
+    func saveDeviceName(_ newName: String) -> String {
+        guard let cleaned = Self.cleanedDeviceName(newName), cleaned != deviceName else { return deviceName }
+        self.deviceName = cleaned
+        guard !isMockMode else { return cleaned }
+        UserDefaults.standard.set(cleaned, forKey: DeviceIdentity.deviceNameKey)
         // Without an identity nothing is running to advertise the new name.
-        guard let identity = DeviceIdentity.current else { return }
-        identity.deviceName = trimmed
+        guard let identity = DeviceIdentity.current else { return cleaned }
+        identity.deviceName = cleaned
         PairfoilService.shared.refreshAdvertisement()
+        return cleaned
     }
 
     func unpair(deviceId: String) {

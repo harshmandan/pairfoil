@@ -62,6 +62,20 @@ struct UIStateTests {
         #expect(settings.pairedDevices.isEmpty)
     }
 
+    @Test func cleansThisMacsNameAsThePhoneWould() {
+        #expect(SettingsViewModel.cleanedDeviceName("  Harsh's MacBook (Pro)!  ") == "Harshs MacBook Pro")
+        #expect(SettingsViewModel.cleanedDeviceName(String(repeating: "a", count: 40))?.count == 32)
+        // A space left at the cut isn't kept.
+        #expect(SettingsViewModel.cleanedDeviceName(String(repeating: "a", count: 31) + " b") == String(repeating: "a", count: 31))
+        #expect(SettingsViewModel.cleanedDeviceName("   ") == nil)
+        #expect(SettingsViewModel.cleanedDeviceName("?!.") == nil)
+
+        let settings = SettingsViewModel.mock()
+        #expect(settings.saveDeviceName("...") == "MacBook Air")
+        #expect(settings.saveDeviceName(" Studio: Desk ") == "Studio Desk")
+        #expect(settings.deviceName == "Studio Desk")
+    }
+
     @Test func keepsTheRunningTransferApartFromTheList() {
         let phone = DeviceViewModel(id: "p", name: "Phone")
         #expect(phone.activeTransferCount == 0)

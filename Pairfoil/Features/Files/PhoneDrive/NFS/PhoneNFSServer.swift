@@ -176,7 +176,7 @@ actor PhoneNFSServer {
             default:
                 return .programUnavailable
             }
-        } catch is XDRError {
+        } catch is WireError {
             return .garbageArguments
         } catch {
             return .procedureUnavailable

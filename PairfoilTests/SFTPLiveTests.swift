@@ -51,11 +51,11 @@ import Testing
         _ = original.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, size, $0.baseAddress!) }
         let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try original.write(to: local)
-        let remote = SFTPClient.join(root, "Download/pairfoil-sftp-test.bin")
+        let remote = joinPath(root, "Download/pairfoil-sftp-test.bin")
 
         let source = try FileHandle(forReadingFrom: local)
         let started = Date()
-        try await client.upload(from: source.fileDescriptor, size: Int64(size), to: remote, modified: nil) { _ in }
+        try await client.upload(from: source.fileDescriptor, size: Int64(size), to: remote, modified: nil)
         try source.close()
         let uploadTime = Date().timeIntervalSince(started)
 
@@ -66,11 +66,10 @@ import Testing
         FileManager.default.createFile(atPath: copy.path, contents: nil)
         let sink = try FileHandle(forWritingTo: copy)
         let downloadStarted = Date()
-        let received = try await client.download(remote, to: sink.fileDescriptor) { _ in }
+        try await client.download(remote, to: sink.fileDescriptor)
         try sink.close()
         let downloadTime = Date().timeIntervalSince(downloadStarted)
 
-        #expect(received == Int64(size))
         #expect(try Data(contentsOf: copy) == original)
         print(String(format: "Upload %.2f MB/s, download %.2f MB/s",
                      Double(size) / 1_048_576 / uploadTime, Double(size) / 1_048_576 / downloadTime))

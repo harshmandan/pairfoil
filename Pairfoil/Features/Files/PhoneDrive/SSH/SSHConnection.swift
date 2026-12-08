@@ -107,7 +107,6 @@ actor SSHConnection {
     private var sessionID: Data?
     private var outgoing: GCMState?
     private var incoming: GCMState?
-    private var outgoingSequence: UInt32 = 0
     private var incomingSequence: UInt32 = 0
     private var strictKex = false
 
@@ -360,7 +359,6 @@ actor SSHConnection {
         } else {
             packet.append(plain)
         }
-        outgoingSequence &+= 1
         try await socket.send(packet)
     }
 
@@ -502,7 +500,6 @@ actor SSHConnection {
 
         try await sendNow(Data([Message.newKeys]))
         outgoing = nextOutgoing
-        if strictKex { outgoingSequence = 0 }
 
         let newKeys = try await readPacket()
         guard newKeys.first == Message.newKeys else {

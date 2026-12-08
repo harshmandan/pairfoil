@@ -39,43 +39,26 @@ nonisolated struct XDRWriter {
     mutating func append(_ other: XDRWriter) { data.append(other.data) }
 }
 
-nonisolated enum XDRError: Error { case truncated }
+/// Reads XDR on top of the big-endian basics it shares with SSH (SSHWire.swift).
+nonisolated struct XDRReader: BigEndianReader {
+    let data: Data
+    var offset: Int
 
-nonisolated struct XDRReader {
-    private let data: Data
-    private var offset: Int
-
-    init(_ data: Data) {
-        self.data = data
-        offset = data.startIndex
-    }
-
-    private mutating func take(_ count: Int) throws -> Data {
-        guard count >= 0, data.endIndex - offset >= count else { throw XDRError.truncated }
-        defer { offset += count }
-        return data[offset..<offset + count]
-    }
-
-    mutating func uint32() throws -> UInt32 { try take(4).reduce(0) { $0 << 8 | UInt32($1) } }
-    mutating func uint64() throws -> UInt64 { try take(8).reduce(0) { $0 << 8 | UInt64($1) } }
     mutating func bool() throws -> Bool { try uint32() != 0 }
 
     mutating func opaque(maxLength: Int = 64 * 1024 * 1024) throws -> Data {
         let count = Int(try uint32())
-        guard count <= maxLength else { throw XDRError.truncated }
+        guard count <= maxLength else { throw WireError.truncated }
         return try fixed(count)
     }
 
     mutating func fixed(_ count: Int) throws -> Data {
-        let value = Data(try take(count))
-        _ = try take((4 - count % 4) % 4)
+        let value = try bytes(count)
+        _ = try bytes((4 - count % 4) % 4)
         return value
     }
 
     mutating func string() throws -> String { String(decoding: try opaque(maxLength: 4096), as: UTF8.self) }
-
-    /// Everything not read yet.
-    var rest: Data { Data(data[offset...]) }
 }
 
 // MARK: - RPC

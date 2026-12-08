@@ -140,7 +140,7 @@ actor SFTPTransport: PhoneFileTransport {
     }
 
     func download(_ path: String, to fileDescriptor: Int32) async throws {
-        _ = try await perform { try await $0.download(path, to: fileDescriptor) { _ in } }
+        try await perform { try await $0.download(path, to: fileDescriptor) }
     }
 
     /// Files kept open for reads, so a video can be read piece by piece.
@@ -172,7 +172,7 @@ actor SFTPTransport: PhoneFileTransport {
     func upload(from fileDescriptor: Int32, size: Int64, folder: String, name: String, modified: Date?) async throws -> RemoteFile {
         let path = joinPath(try await resolve(folder), name)
         await invalidate(path)
-        try await perform { try await $0.upload(from: fileDescriptor, size: size, to: path, modified: modified) { _ in } }
+        try await perform { try await $0.upload(from: fileDescriptor, size: size, to: path, modified: modified) }
         return try await info(path)
     }
 

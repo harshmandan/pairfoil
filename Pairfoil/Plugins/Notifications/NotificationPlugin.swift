@@ -133,6 +133,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private func startSync(deviceId: String, connection: DeviceConnection) {
         syncingDevices.insert(deviceId)
+        // Kept on purpose, though `request` is called deprecated: what KDE
+        // deprecated is a phone asking a desktop for its notifications (KDE's
+        // plugin warns "Maybe the paired client is very old?" on receiving
+        // one). KDE Connect for Android still sends what it's already
+        // showing only when asked this way (its NotificationsPlugin answers
+        // `request: true` with every active notification, silent), nothing
+        // replaces it, and KDE's desktop still sends it on every connect.
+        // Without it, notifications already on the phone never appear here.
         connection.send(packet: NetworkPacket(
             type: PacketType.notificationRequest,
             body: ["request": true]

@@ -197,7 +197,8 @@ struct MessagesPane: View {
                 .padding(.top, searchTop)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if device.contacts.isEmpty {
+            if device.contacts.isEmpty,
+               device.smsThreads.contains(where: { $0.addresses.contains(where: ContactBook.isPhoneNumber) }) {
                 // The phone only shares contacts once its Contacts Synchronizer
                 // plugin is on and allowed to read them; until then every
                 // conversation shows a bare number.

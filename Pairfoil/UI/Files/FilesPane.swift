@@ -62,6 +62,13 @@ struct TransfersCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
+            if let batch = device.incomingBatch {
+                Divider().padding(.leading, 16)
+                IncomingBatchRow(batch: batch, deviceName: device.name)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+            }
+
             ForEach(items) { item in
                 Divider().padding(.leading, 16)
                 TransferRow(item: item) { device.cancelTransfer(item.id) }
@@ -144,6 +151,38 @@ private struct PhoneDriveSection: View {
         case .turnedOff: String(localized: "Phones aren't mounted as drives. You can change this in Settings › Files.")
         case .notConnected: String(localized: "The drive appears when \(device.name) connects.")
         }
+    }
+}
+
+/// How far a share of several files has got, over the rows of its files:
+/// each row only knows its own file, and the phone sends them one by one.
+struct IncomingBatchRow: View {
+    let batch: IncomingBatch
+    let deviceName: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.stack.3d.down.right")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Receiving files from \(deviceName)")
+                    .lineLimit(1)
+                ProgressView(value: batch.fraction)
+                    .controlSize(.small)
+                Text(batch.summary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(batch.fraction, format: .percent.precision(.fractionLength(0)))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

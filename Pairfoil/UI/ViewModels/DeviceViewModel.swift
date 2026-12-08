@@ -53,6 +53,8 @@ final class DeviceViewModel: Identifiable, Hashable {
             if activeTransfer != active.first { activeTransfer = active.first }
         }
     }
+    /// Several files the phone is sending as one share, while they arrive.
+    var incomingBatch: IncomingBatch?
     /// Files on the move, for the sidebar's badge.
     private(set) var activeTransferCount = 0
     /// The first file on the move, for the menu bar's progress row.

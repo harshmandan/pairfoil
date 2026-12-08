@@ -342,6 +342,7 @@ final class PairfoilAppModel {
                 .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
             update(dev, \.sims, sims)
             update(dev, \.transfers, service.sharePlugin.transfers.filter { $0.deviceId == id })
+            update(dev, \.incomingBatch, service.sharePlugin.incomingBatches[id])
             // Sorted only when texts changed: this runs on every plugin change.
             if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision {
                 smsRevisionSeen[ObjectIdentifier(dev)] = service.smsPlugin.revision

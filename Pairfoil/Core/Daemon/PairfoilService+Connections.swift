@@ -222,6 +222,15 @@ extension PairfoilService {
                 Task { @MainActor in
                     switch result {
                     case .success(let fileURL):
+                        // Unpaired while it downloaded: it would be stored
+                        // after the device was forgotten, so it goes too.
+                        guard let id = connection.peerDeviceInfo?.deviceId, self.trustStore.isTrusted(deviceId: id) else {
+                            try? FileManager.default.removeItem(at: fileURL)
+                            for plugin in handlers {
+                                plugin.handlePayloadFailure(connection: connection, packet: packet, error: PayloadError.cancelled)
+                            }
+                            return
+                        }
                         for plugin in handlers {
                             plugin.handlePayload(connection: connection, packet: packet, fileURL: fileURL)
                         }

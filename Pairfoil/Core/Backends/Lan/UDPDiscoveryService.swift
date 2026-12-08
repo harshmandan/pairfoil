@@ -47,12 +47,16 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private var lastLoggedBroadcastTargets = Set<String>()
     private var hasLoggedOutboundPacket = false
 
-    init() {
-        hostOwners = UserDefaults.standard.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
-        if let lastIP = UserDefaults.standard.string(forKey: "pairfoil_last_peer_ip") {
+    private let defaults: UserDefaults
+
+    /// Tests pass their own `defaults` so they never touch the saved addresses.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        hostOwners = defaults.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
+        if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
             knownTargetIPs.insert(lastIP)
         }
-        if let manualIPs = UserDefaults.standard.stringArray(forKey: "pairfoil_manual_peer_ips") {
+        if let manualIPs = defaults.stringArray(forKey: "pairfoil_manual_peer_ips") {
             for ip in manualIPs {
                 knownTargetIPs.insert(ip)
             }
@@ -64,10 +68,10 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         guard !trimmed.isEmpty else { return }
         queue.async {
             self.knownTargetIPs.insert(trimmed)
-            var current = UserDefaults.standard.stringArray(forKey: "pairfoil_manual_peer_ips") ?? []
+            var current = self.defaults.stringArray(forKey: "pairfoil_manual_peer_ips") ?? []
             if !current.contains(trimmed) {
                 current.append(trimmed)
-                UserDefaults.standard.set(current, forKey: "pairfoil_manual_peer_ips")
+                self.defaults.set(current, forKey: "pairfoil_manual_peer_ips")
             }
         }
     }
@@ -81,7 +85,19 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
             if self.hostOwners.count > 64 {
                 self.hostOwners = Dictionary(uniqueKeysWithValues: self.hostOwners.suffix(48))
             }
-            UserDefaults.standard.set(self.hostOwners, forKey: Self.hostOwnersKey)
+            self.defaults.set(self.hostOwners, forKey: Self.hostOwnersKey)
+        }
+    }
+
+    /// Forgets which addresses were the device's, once it's unpaired: where
+    /// a phone has been is about that phone. Waits for the discovery queue,
+    /// so a note queued before this can't put an address back.
+    func forgetHosts(of deviceId: String) {
+        queue.sync {
+            let kept = self.hostOwners.filter { $0.value != deviceId }
+            guard kept.count != self.hostOwners.count else { return }
+            self.hostOwners = kept
+            self.defaults.set(kept, forKey: Self.hostOwnersKey)
         }
     }
 
@@ -232,7 +248,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
 
         knownTargetIPs.insert(senderIP)
         noteHost(senderIP, belongsTo: deviceInfo.deviceId)
-        UserDefaults.standard.set(senderIP, forKey: "pairfoil_last_peer_ip")
+        defaults.set(senderIP, forKey: "pairfoil_last_peer_ip")
 
         let isConnected = delegate?.isDeviceConnected(deviceId: deviceInfo.deviceId) ?? false
 

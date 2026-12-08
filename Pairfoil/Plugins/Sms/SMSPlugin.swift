@@ -25,8 +25,17 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// Which texts were read on this Mac. The phone can't be told.
     let readState: SMSReadStateStore
 
-    init(readState: SMSReadStateStore = .shared) {
+    /// Holds one folder of fetched attachments per device.
+    nonisolated let attachmentsRoot: URL
+    private let trustStore: TrustStore
+
+    /// Tests pass their own `readState`, `attachmentsRoot` and `trustStore`
+    /// so they never touch the real ones.
+    init(readState: SMSReadStateStore = .shared, attachmentsRoot: URL = DeviceStorage.standard.attachmentsRoot,
+         trustStore: TrustStore = .shared) {
         self.readState = readState
+        self.attachmentsRoot = attachmentsRoot
+        self.trustStore = trustStore
     }
 
     /// Marks every message loaded in a thread read on this Mac, so it stays
@@ -40,9 +49,16 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         revision &+= 1
     }
 
-    /// Forgets what was read on a device that's been unpaired.
-    func forgetReadState(deviceId: String) {
+    /// Forgets a device that's been unpaired: its conversations, what was
+    /// read, attachments waiting to open, and the attachments fetched from it.
+    func forget(deviceId: String) {
+        // Messages parsed but not merged yet. parseQueue never waits on the
+        // main thread, so waiting on it here can't deadlock.
+        Self.parseQueue.sync { pending[deviceId] = nil }
+        if conversations[deviceId] != nil { conversations[deviceId] = nil }
+        attachmentsToOpen[deviceId] = nil
         readState.removeDevice(deviceId)
+        try? FileManager.default.removeItem(at: attachmentDirectory(for: deviceId))
     }
 
     /// Asks on every connect: the phone sends new messages as they arrive
@@ -62,20 +78,33 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
-    /// Where attachments are kept once fetched, so each is fetched once.
-    nonisolated static let attachmentDirectory: URL = {
-        let caches = URL.cachesDirectory
-        return caches.appendingPathComponent("PairfoilAttachments", isDirectory: true)
-    }()
+    /// Where a device's attachments are kept once fetched, so each is
+    /// fetched once. A folder per device, so unpairing one deletes exactly
+    /// its attachments: the phone names them by an identifier of its own,
+    /// which says nothing about which phone sent them.
+    nonisolated func attachmentDirectory(for deviceId: String) -> URL {
+        attachmentsRoot.appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true)
+    }
 
     /// The file for an attachment; `uniqueIdentifier` comes from the phone, so
     /// it's only ever used sanitised.
-    nonisolated static func attachmentURL(for uniqueIdentifier: String) -> URL {
-        attachmentDirectory.appendingPathComponent(SafeFilename.sanitize(uniqueIdentifier, fallback: "attachment"))
+    nonisolated static func attachmentURL(for uniqueIdentifier: String, in directory: URL) -> URL {
+        directory.appendingPathComponent(SafeFilename.sanitize(uniqueIdentifier, fallback: "attachment"))
     }
 
-    /// Attachments clicked before they'd arrived, opened when they do.
-    private var attachmentsToOpen: Set<String> = []
+    /// Before attachments were kept per device they all sat in the root,
+    /// where unpairing one phone couldn't tell its files from another's.
+    /// They are only a cache (fetched again when opened), so they go.
+    nonisolated static func removeUnsortedAttachments(in attachmentsRoot: URL) {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: attachmentsRoot, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+            try? FileManager.default.removeItem(at: item)
+        }
+    }
+
+    /// Attachments clicked before they'd arrived, opened when they do, by device.
+    private var attachmentsToOpen: [String: Set<String>] = [:]
 
     func handlePayload(connection: DeviceConnection, packet: NetworkPacket, fileURL payloadURL: URL) {
         guard packet.type == PacketType.smsAttachmentFile, let deviceId = connection.peerDeviceInfo?.deviceId,
@@ -84,21 +113,22 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         // conversation, so every conversation of this phone is searched.
         let fileURL: URL
         do {
-            fileURL = try Self.storeAttachment(payloadURL, as: identifier,
+            fileURL = try Self.storeAttachment(payloadURL, as: identifier, in: attachmentDirectory(for: deviceId),
                                                from: connection.peerDeviceInfo?.deviceName ?? "Device")
         } catch {
             PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error)")
             return
         }
         conversations[deviceId] = Self.attaching(fileURL, to: identifier, in: conversations[deviceId] ?? [:])
-        if attachmentsToOpen.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
+        if attachmentsToOpen[deviceId]?.remove(identifier) != nil { NSWorkspace.shared.open(fileURL) }
     }
 
     /// Moves a fetched attachment into place, marked as downloaded so
     /// Gatekeeper checks it before it's opened, as with shared files.
-    nonisolated static func storeAttachment(_ payloadURL: URL, as identifier: String, from deviceName: String) throws -> URL {
-        let fileURL = attachmentURL(for: identifier)
-        try? FileManager.default.createDirectory(at: attachmentDirectory, withIntermediateDirectories: true)
+    nonisolated static func storeAttachment(_ payloadURL: URL, as identifier: String, in directory: URL,
+                                            from deviceName: String) throws -> URL {
+        let fileURL = attachmentURL(for: identifier, in: directory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: fileURL)
         try FileManager.default.moveItem(at: payloadURL, to: fileURL)
         Quarantine.mark(fileURL, from: deviceName)
@@ -125,12 +155,12 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Opens an attachment, fetching it from the phone first if needed.
-    func openAttachment(_ attachment: SMSAttachment, connection: DeviceConnection?) {
-        let fileURL = Self.attachmentURL(for: attachment.uniqueIdentifier)
+    func openAttachment(_ attachment: SMSAttachment, deviceId: String, connection: DeviceConnection?) {
+        let fileURL = Self.attachmentURL(for: attachment.uniqueIdentifier, in: attachmentDirectory(for: deviceId))
         if FileManager.default.fileExists(atPath: fileURL.path) {
             NSWorkspace.shared.open(fileURL)
         } else if let connection {
-            attachmentsToOpen.insert(attachment.uniqueIdentifier)
+            attachmentsToOpen[deviceId, default: []].insert(attachment.uniqueIdentifier)
             requestAttachment(partId: attachment.partId, uniqueIdentifier: attachment.uniqueIdentifier, connection: connection)
         }
     }
@@ -244,18 +274,20 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// rather than on the main thread, where packets are delivered.
     nonisolated private static let parseQueue = DispatchQueue(label: "com.harshmandan.pairfoil.sms-parse", qos: .userInitiated)
 
-    private func handleBatchMessages(packet: NetworkPacket, deviceId: String) {
+    /// Internal so tests can feed messages without a connection.
+    func handleBatchMessages(packet: NetworkPacket, deviceId: String) {
         let rawMessages = packet.objectArray(for: "messages")
         guard !rawMessages.isEmpty else { return }
-        Self.parseQueue.async { self.merge(Self.parse(rawMessages), deviceId: deviceId) }
+        let directory = attachmentDirectory(for: deviceId)
+        Self.parseQueue.async { self.merge(Self.parse(rawMessages, attachmentsIn: directory), deviceId: deviceId) }
     }
 
-    nonisolated private static func parse(_ rawMessages: [[String: Any]]) -> [SMSMessage] {
+    nonisolated private static func parse(_ rawMessages: [[String: Any]], attachmentsIn directory: URL) -> [SMSMessage] {
         var parsedMessages: [SMSMessage] = []
         for raw in rawMessages {
             if var msg = SMSMessage.from(dictionary: raw) {
                 for index in msg.attachments.indices {
-                    let url = Self.attachmentURL(for: msg.attachments[index].uniqueIdentifier)
+                    let url = Self.attachmentURL(for: msg.attachments[index].uniqueIdentifier, in: directory)
                     if FileManager.default.fileExists(atPath: url.path) { msg.attachments[index].localURL = url }
                 }
                 parsedMessages.append(msg)
@@ -292,6 +324,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     nonisolated private func publish(_ parsedMessages: [SMSMessage], deviceId: String) {
         let byThread = Dictionary(grouping: parsedMessages, by: \.threadId)
         DispatchQueue.main.async {
+            // A batch parsed before the device was unpaired can land after
+            // it was forgotten; it mustn't bring its texts back.
+            guard self.trustStore.isTrusted(deviceId: deviceId) else { return }
             // Each thread merged once per batch and published once.
             var threads = self.conversations[deviceId] ?? [:]
             for (threadId, incoming) in byThread {

@@ -193,7 +193,7 @@ struct DeviceSidebar: View {
 
     @State private var deviceToUnpair: DeviceViewModel?
     /// IDs of the devices the user has folded, comma-separated.
-    @AppStorage("pairfoil_folded_devices") private var foldedDevices = ""
+    @AppStorage(PairfoilService.foldedDevicesKey) private var foldedDevices = ""
 
     /// The sections under a device. Its own row is the overview.
     private static let childSections = DeviceSection.allCases.filter { $0 != .overview }

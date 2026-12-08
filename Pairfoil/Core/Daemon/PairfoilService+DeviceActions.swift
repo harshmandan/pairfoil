@@ -93,7 +93,7 @@ extension PairfoilService: DeviceActions {
     }
 
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String) {
-        smsPlugin.openAttachment(attachment, connection: connection(for: deviceId))
+        smsPlugin.openAttachment(attachment, deviceId: deviceId, connection: connection(for: deviceId))
     }
 
     func loadEarlierMessages(_ threadId: Int64, on deviceId: String) {

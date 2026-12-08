@@ -167,6 +167,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     weak var delegate: DeviceConnectionDelegate?
+    /// Who is paired. Tests set their own before `connect()`; the app uses
+    /// the shared one.
+    var trustStore = TrustStore.shared
     var pendingPairingRequest: Bool {
         get { stateLock.withLock { _pendingPairingRequest } }
         set { stateLock.withLock { _pendingPairingRequest = newValue } }
@@ -556,7 +559,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     /// in clear over UDP, so it proves nothing.
     private func checkTrustStatus() {
         guard let info = peerDeviceInfo else { return }
-        guard let paired = TrustStore.shared.pairedDevice(for: info.deviceId) else {
+        guard let paired = trustStore.pairedDevice(for: info.deviceId) else {
             self.pairState = .notPaired
             PairfoilLog("[DeviceConnection] Device \(info.deviceName) is not paired")
             delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
@@ -565,7 +568,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
         if SocketTLS.fingerprintsMatch(peerCertificateFingerprint, paired.certificateFingerprint) {
             self.pairState = .paired
-            TrustStore.shared.updateLastSeen(deviceId: info.deviceId)
+            trustStore.updateLastSeen(deviceId: info.deviceId)
             PairfoilLog("[DeviceConnection] Device \(info.deviceName) is paired (certificate verified)")
             delegate?.deviceConnection(self, didUpdatePairState: .paired)
         } else {
@@ -609,7 +612,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
                     return
                 }
                 PairfoilLog("[DeviceConnection] \(info.deviceName) asked to pair again; it no longer trusts this Mac")
-                TrustStore.shared.remove(deviceId: info.deviceId, reason: "the device asked to pair again")
+                trustStore.remove(deviceId: info.deviceId, reason: "the device asked to pair again")
                 pairState = .notPaired
                 delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
                 receivePairingRequest(packet, from: info)
@@ -631,7 +634,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
                 PairfoilLog("[DeviceConnection] \(info.deviceName) cancelled its pairing request")
             case .paired:
                 PairfoilLog("[DeviceConnection] \(info.deviceName) unpaired from this Mac")
-                TrustStore.shared.remove(deviceId: info.deviceId, reason: "the device unpaired from this Mac")
+                trustStore.remove(deviceId: info.deviceId, reason: "the device unpaired from this Mac")
             }
             self.pairState = .notPaired
             delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
@@ -740,7 +743,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         let packet = NetworkPacket(type: PacketType.pair, body: ["pair": false])
         send(packet: packet)
         self.pairState = .notPaired
-        TrustStore.shared.remove(deviceId: info.deviceId, reason: "unpaired on this Mac while connected")
+        trustStore.remove(deviceId: info.deviceId, reason: "unpaired on this Mac while connected")
         delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
         connectionQueue.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             self?.disconnect()
@@ -766,7 +769,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             deviceType: info.deviceType,
             certificateFingerprint: fingerprint
         )
-        TrustStore.shared.add(device: pairedDevice)
+        trustStore.add(device: pairedDevice)
         delegate?.deviceConnection(self, didUpdatePairState: .paired)
         PairfoilLog("[DeviceConnection] Pairing completed successfully with \(info.deviceName) (\(info.deviceId))")
     }

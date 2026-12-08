@@ -32,6 +32,7 @@ A fully native Swift/SwiftUI client with no third-party dependencies, about 1.5 
 - Must stay compatible with the stock KDE Connect Android app (protocol v8). No custom phone app; features are bounded by what that protocol and app support.
 - Pure Swift and SwiftUI on Apple frameworks; no third-party dependencies or runtimes. Keep the app small and idle-cheap.
 - Local-only: peer-to-peer TLS on the local network, devices pinned by certificate fingerprint. No cloud, accounts, relays or telemetry.
+- Unpairing forgets everything stored for that phone (contacts, texts and their attachments, notifications and their pictures, clipboard history, its settings and its drive), whether it's unpaired on the Mac or on the phone.
 - Terminology: devices are "paired" (trusted) or "nearby" (discovered, unpaired); "Find Phone" rings the phone; "Commands" are user-defined Mac shell commands the phone can trigger.
 - Undecided: code signing and notarization; any platform beyond macOS.
 

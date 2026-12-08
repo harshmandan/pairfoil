@@ -150,12 +150,12 @@ actor PhoneNFSServer {
         exportPath = Self.makeExportPath(name: name)
         self.router = router
         fsid = Self.stableHash(deviceId)
-        stagingDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PairfoilNFS-\(deviceId)", isDirectory: true)
+        // Both folders are where DeviceStorage says, so unpairing finds them.
+        stagingDirectory = DeviceStorage.standard.driveStaging(for: deviceId)
         try? FileManager.default.removeItem(at: stagingDirectory)
         try? FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-        self.metadataDirectory = metadataDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Pairfoil/Finder Metadata/\(deviceId)", isDirectory: true)
+        self.metadataDirectory = metadataDirectory ?? DeviceStorage.standard.finderMetadataRoot
+            .appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true)
 
         let owner = WeakServer()
         rpc = RPCServer { call in

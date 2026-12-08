@@ -27,6 +27,13 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     /// Last-changed time per contact ID, per device, as the phone reported it.
     nonisolated(unsafe) private var timestamps: [String: [String: Int64]] = [:]
     nonisolated(unsafe) private var working: [String: ContactBook] = [:]
+    /// Holds one folder per device.
+    nonisolated private let root: URL
+
+    /// Tests pass their own `root` so they never touch the real copies.
+    init(root: URL = DeviceStorage.standard.contactsRoot) {
+        self.root = root
+    }
 
     // MARK: - Lookup
 
@@ -63,12 +70,14 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
-    /// Deletes the copy of a device's contacts, when it's unpaired.
+    /// Deletes the copy of a device's contacts, when it's unpaired. On the
+    /// contacts queue, after any vCards already being saved, so none is
+    /// written back after the folder goes.
     func forget(deviceId: String) {
         queue.async {
             self.working[deviceId] = nil
             self.timestamps[deviceId] = nil
-            try? FileManager.default.removeItem(at: Self.directory(for: deviceId))
+            try? FileManager.default.removeItem(at: self.directory(for: deviceId))
             self.publish(deviceId)
         }
     }
@@ -88,7 +97,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
         for uid in removed {
             working[deviceId, default: ContactBook()].set(nil, for: uid)
             timestamps[deviceId]?[uid] = nil
-            try? FileManager.default.removeItem(at: Self.file(for: uid, deviceId: deviceId))
+            try? FileManager.default.removeItem(at: self.file(for: uid, deviceId: deviceId))
         }
         // Remember the phone's timestamps now; a vCard that never arrives is
         // fetched again next time because its file is missing.
@@ -103,13 +112,13 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     }
 
     nonisolated private func store(_ packet: NetworkPacket, deviceId: String) {
-        let directory = Self.directory(for: deviceId)
+        let directory = self.directory(for: deviceId)
         Self.makePrivateDirectory(directory)
         var book = working[deviceId] ?? ContactBook()
         let uids = packet.stringArray(for: "uids")
         for uid in uids {
             guard let text = packet.string(for: uid) else { continue }
-            try? Data(text.utf8).write(to: Self.file(for: uid, deviceId: deviceId), options: .atomic)
+            try? Data(text.utf8).write(to: self.file(for: uid, deviceId: deviceId), options: .atomic)
             book.set(VCard.parse(text), for: uid)
         }
         working[deviceId] = book
@@ -120,9 +129,9 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     nonisolated private func loadFromDisk(_ deviceId: String) {
         guard working[deviceId] == nil else { return }
         var book = ContactBook()
-        var index = (try? JSONDecoder().decode([String: Int64].self, from: Data(contentsOf: Self.indexFile(deviceId)))) ?? [:]
+        var index = (try? JSONDecoder().decode([String: Int64].self, from: Data(contentsOf: self.indexFile(deviceId)))) ?? [:]
         for (uid, _) in index {
-            guard let text = try? String(contentsOf: Self.file(for: uid, deviceId: deviceId), encoding: .utf8) else {
+            guard let text = try? String(contentsOf: self.file(for: uid, deviceId: deviceId), encoding: .utf8) else {
                 index[uid] = nil // Missing file: fetch it again.
                 continue
             }
@@ -134,9 +143,9 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     }
 
     nonisolated private func saveIndex(_ deviceId: String) {
-        Self.makePrivateDirectory(Self.directory(for: deviceId))
+        Self.makePrivateDirectory(self.directory(for: deviceId))
         guard let data = try? JSONEncoder().encode(timestamps[deviceId] ?? [:]) else { return }
-        try? data.write(to: Self.indexFile(deviceId), options: .atomic)
+        try? data.write(to: self.indexFile(deviceId), options: .atomic)
     }
 
     nonisolated private func publish(_ deviceId: String) {
@@ -146,21 +155,16 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
 
     // MARK: - Files
 
-    nonisolated private static var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Pairfoil/Contacts", isDirectory: true)
-    }
-
-    nonisolated private static func directory(for deviceId: String) -> URL {
+    nonisolated func directory(for deviceId: String) -> URL {
         root.appendingPathComponent(deviceId.filter { $0.isLetter || $0.isNumber || $0 == "_" }, isDirectory: true)
     }
 
-    nonisolated private static func indexFile(_ deviceId: String) -> URL {
+    nonisolated private func indexFile(_ deviceId: String) -> URL {
         directory(for: deviceId).appendingPathComponent("index.json")
     }
 
     /// A contact ID comes from the phone, so only its safe characters make the file name.
-    nonisolated private static func file(for uid: String, deviceId: String) -> URL {
+    nonisolated private func file(for uid: String, deviceId: String) -> URL {
         let safe = uid.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : String(format: "_%x", $0.value) }.joined()
         return directory(for: deviceId).appendingPathComponent(safe + ".vcf")
     }

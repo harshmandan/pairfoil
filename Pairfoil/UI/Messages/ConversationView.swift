@@ -221,6 +221,8 @@ enum MessageDrafts {
     }
     static func text(for key: String) -> String { texts[key] ?? "" }
     static func set(_ text: String, for key: String) { texts[key] = text.isEmpty ? nil : text }
+    /// Drops an unpaired device's half-typed messages.
+    static func forget(deviceId: String) { texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") } }
 }
 
 /// The message field with the SIM menu and send button, under a conversation

@@ -21,15 +21,21 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     // what this plugin sends; receiving them is KDE's sendnotifications.
     let supportedPacketTypes = [PacketType.notification]
 
-    private let images = NotificationImages()
+    private let images: NotificationImages
     private var imageTracker = NotificationImageTracker()
+    /// Holds one file of glyphs per device.
+    private let glyphsDirectory: URL
 
     private var activeConnections: [String: DeviceConnection] = [:]
     /// Devices whose notifications are being mirrored right now.
     private var syncingDevices: Set<String> = []
     private var settingsObserver: AnyCancellable?
 
-    override init() {
+    /// Tests pass their own folders so they never touch the real caches.
+    init(imagesDirectory: URL? = NotificationImages.defaultDirectory,
+         glyphsDirectory: URL = DeviceStorage.standard.appGlyphsRoot) {
+        images = NotificationImages(directory: imagesDirectory)
+        self.glyphsDirectory = glyphsDirectory
         super.init()
         setupNotificationCategories()
         UNUserNotificationCenter.current().delegate = self
@@ -183,6 +189,21 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         }
     }
 
+    /// The device was unpaired: its notifications, their banners, the
+    /// pictures the phone sent and the apps' glyphs all go.
+    func forget(deviceId: String) {
+        activeConnections.removeValue(forKey: deviceId)
+        syncingDevices.remove(deviceId)
+        imageTracker.removeDevice(deviceId)
+        if notifications[deviceId] != nil { notifications[deviceId] = nil }
+        if appGlyphs[deviceId] != nil { appGlyphs[deviceId] = nil }
+        images.removeDevice(deviceId)
+        if let url = glyphFile(for: deviceId) {
+            // After any save still queued, so it can't write the file back.
+            Self.glyphQueue.sync { try? FileManager.default.removeItem(at: url) }
+        }
+    }
+
     // MARK: - Actions
 
     /// Whether the picture with this hash is already stored.
@@ -209,24 +230,24 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private static let glyphQueue = DispatchQueue(label: "com.harshmandan.pairfoil.app-glyphs", qos: .utility)
 
-    private static func glyphFile(for deviceId: String) -> URL? {
+    func glyphFile(for deviceId: String) -> URL? {
         // The ID comes from the peer; only a plain one names a file.
-        guard !deviceId.isEmpty, deviceId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }),
-              let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
-        let directory = caches.appendingPathComponent("Pairfoil/AppGlyphs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appendingPathComponent(deviceId + ".plist")
+        guard !deviceId.isEmpty, deviceId.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else { return nil }
+        try? FileManager.default.createDirectory(at: glyphsDirectory, withIntermediateDirectories: true)
+        return glyphsDirectory.appendingPathComponent(deviceId + ".plist")
     }
 
     /// Reads a device's saved glyphs the first time they're needed.
     private func loadGlyphsIfNeeded(for deviceId: String) {
         guard appGlyphs[deviceId] == nil else { return }
         appGlyphs[deviceId] = [:]
-        guard let url = Self.glyphFile(for: deviceId) else { return }
+        guard let url = glyphFile(for: deviceId) else { return }
         Self.glyphQueue.async {
             guard let data = try? Data(contentsOf: url),
                   let saved = try? PropertyListDecoder().decode([String: Data].self, from: data) else { return }
             DispatchQueue.main.async {
+                // Forgotten while the file was read: it stays forgotten.
+                guard self.appGlyphs[deviceId] != nil else { return }
                 // What arrived meanwhile is newer than what was saved.
                 self.appGlyphs[deviceId] = saved.merging(self.appGlyphs[deviceId] ?? [:]) { _, new in new }
             }
@@ -238,7 +259,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         guard item.imageIsGlyph, !item.isFromSystem, let glyph = item.imageData,
               appGlyphs[item.deviceId]?[item.glyphKey] != glyph else { return }
         appGlyphs[item.deviceId, default: [:]][item.glyphKey] = glyph
-        guard let url = Self.glyphFile(for: item.deviceId), let glyphs = appGlyphs[item.deviceId] else { return }
+        guard let url = glyphFile(for: item.deviceId), let glyphs = appGlyphs[item.deviceId] else { return }
         Self.glyphQueue.async {
             if let data = try? PropertyListEncoder().encode(glyphs) { try? data.write(to: url, options: .atomic) }
         }

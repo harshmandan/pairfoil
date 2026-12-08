@@ -11,8 +11,9 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// The last few things each device sent, newest first: its clipboard and
     /// text shared from it. Kept across launches.
     @Published private(set) var received: [String: [String]] = [:] {
-        didSet { UserDefaults.standard.set(received, forKey: Self.receivedKey) }
+        didSet { defaults.set(received, forKey: Self.receivedKey) }
     }
+    private let defaults: UserDefaults
     nonisolated static let receivedLimit = 3
     private static let receivedKey = "pairfoil_received_clipboard"
 
@@ -43,8 +44,10 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         types.contains(where: privateTypes.contains)
     }
 
-    init() {
-        self.received = UserDefaults.standard.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
+    /// Tests pass their own `defaults` so they never touch the saved history.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.received = defaults.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
         self.lastChangeCount = NSPasteboard.general.changeCount
         if let initial = NSPasteboard.general.string(forType: .string), !initial.isEmpty {
             self.lastSentContent = initial
@@ -199,6 +202,12 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
 
         write(content)
         PairfoilLog("[ClipboardPlugin] Synced clipboard (\(content.count) characters) from \(connection.peerDeviceInfo?.deviceName ?? "Device")")
+    }
+
+    /// The device was unpaired: what it copied or shared isn't kept. What it
+    /// put on this Mac's clipboard stays there, as anything copied does.
+    func forget(deviceId: String) {
+        if received[deviceId] != nil { received[deviceId] = nil }
     }
 
     /// Text the phone shared with this Mac: put on the clipboard, kept with

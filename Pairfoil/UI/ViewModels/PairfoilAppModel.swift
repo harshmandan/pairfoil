@@ -100,6 +100,13 @@ final class PairfoilAppModel {
             }
             .store(in: &cancellables)
 
+        // An unpaired device's view model holds copies of its texts,
+        // contacts and notifications, and the menu bar its half-typed
+        // replies: none outlive the device being forgotten.
+        service.deviceForgotten
+            .sink { [weak self] deviceId in self?.forget(deviceId: deviceId) }
+            .store(in: &cancellables)
+
         let deviceListChanges: [AnyPublisher<Void, Never>] = [
             service.$connectedDevices.map { _ in () }.eraseToAnyPublisher(),
             service.$discoveredDevices.map { _ in () }.eraseToAnyPublisher(),
@@ -306,6 +313,15 @@ final class PairfoilAppModel {
         guard let openMainWindowAction else { return }
         openMainWindowAction()
         NSApp.activate()
+    }
+
+    private func forget(deviceId: String) {
+        if let vm = deviceCache.removeValue(forKey: deviceId) {
+            smsRevisionSeen[ObjectIdentifier(vm)] = nil
+        }
+        quickReplyDrafts = quickReplyDrafts.filter { !$0.key.hasPrefix("\(deviceId):") }
+        MessageDrafts.forget(deviceId: deviceId)
+        rebuildDeviceLists()
     }
 
     // MARK: - Quick reply

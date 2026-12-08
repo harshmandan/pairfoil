@@ -38,11 +38,17 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     @Published var outgoingPairingKeys: [String: String] = [:]
     @Published var tailscaleStatus: TailscaleStatus = .notInstalled
 
-    let trustStore = TrustStore.shared
+    let trustStore: TrustStore
+    /// Where what's stored about devices is kept.
+    let storage: DeviceStorage
+    /// The ID of each device forgotten (see forgetDevice), after the daemon's
+    /// own state for it is gone, for the windows to drop theirs.
+    let deviceForgotten = PassthroughSubject<String, Never>()
+    var removalObserver: AnyCancellable?
     let pingPlugin = PingPlugin()
-    let clipboardPlugin = ClipboardPlugin()
-    let notificationPlugin = NotificationPlugin()
-    let batteryPlugin = BatteryPlugin()
+    let clipboardPlugin: ClipboardPlugin
+    let notificationPlugin: NotificationPlugin
+    let batteryPlugin: BatteryPlugin
     let mediaControlPlugin = MediaControlPlugin()
     let findMyPhonePlugin = FindMyPhonePlugin()
     let connectivityReportPlugin = ConnectivityReportPlugin()
@@ -52,12 +58,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let sharePlugin = SharePlugin()
     let mousepadPlugin = MousepadPlugin()
     let presenterPlugin = PresenterPlugin()
-    let smsPlugin = SMSPlugin()
-    let contactsPlugin = ContactsPlugin()
+    let smsPlugin: SMSPlugin
+    let contactsPlugin: ContactsPlugin
     let runCommandPlugin = RunCommandPlugin()
     let sftpPlugin = SftpPlugin()
 
-    let udpDiscovery = UDPDiscoveryService()
+    let udpDiscovery: UDPDiscoveryService
     let mdnsDiscovery = MDNSDiscovery()
     var pairedDevicesObserver: AnyCancellable?
     var wakeObserver: AnyCancellable?
@@ -79,7 +85,21 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// Connections whose plugins have been started, so each starts exactly once.
     var activatedConnections = Set<ObjectIdentifier>()
 
-    init() {
+    /// Tests pass their own `storage` and `trustStore`, so nothing they do
+    /// reaches the real pairings or what's stored for them.
+    init(storage: DeviceStorage = .standard, trustStore: TrustStore = .shared) {
+        self.storage = storage
+        self.trustStore = trustStore
+        clipboardPlugin = ClipboardPlugin(defaults: storage.defaults)
+        notificationPlugin = NotificationPlugin(
+            imagesDirectory: storage.isStandard ? NotificationImages.defaultDirectory : storage.notificationImagesRoot,
+            glyphsDirectory: storage.appGlyphsRoot)
+        batteryPlugin = BatteryPlugin(defaults: storage.defaults)
+        smsPlugin = SMSPlugin(
+            readState: storage.isStandard ? .shared : SMSReadStateStore(defaults: storage.defaults),
+            attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore)
+        contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
+        udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
         self.plugins = [
             pingPlugin,
             clipboardPlugin,
@@ -102,6 +122,11 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         udpDiscovery.delegate = self
         mdnsDiscovery.delegate = self
         tcpListener.delegate = self
+        // From init, not start: a device unpaired at any moment is forgotten.
+        // Sent on the main thread.
+        removalObserver = trustStore.removals.sink { [weak self] deviceId in
+            MainActor.assumeIsolated { self?.forgetDevice(deviceId) }
+        }
     }
 
     func start() {
@@ -111,6 +136,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         // Nothing is downloading yet, so anything here was cut off when
         // Pairfoil last quit or crashed mid-transfer.
         try? FileManager.default.removeItem(at: PayloadDownloader.incomingDirectory)
+        let attachmentsRoot = storage.attachmentsRoot
+        DispatchQueue.global(qos: .utility).async { SMSPlugin.removeUnsortedAttachments(in: attachmentsRoot) }
 
         tcpListener.start()
         udpDiscovery.start()

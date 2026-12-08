@@ -41,9 +41,10 @@ extension PairfoilService {
         incomingPairRequest = nil
     }
 
+    /// What's stored for the device is forgotten when the trust store
+    /// announces the removal (forgetDevice), as for every other way a
+    /// pairing ends.
     func unpair(deviceId: String) {
-        contactsPlugin.forget(deviceId: deviceId)
-        smsPlugin.forgetReadState(deviceId: deviceId)
         dismissPairingRequestNotification(deviceId: deviceId)
         connectionLock.withLock { activeConnections[deviceId] = nil }
         if let conn = connectedDevices[deviceId] {

@@ -37,7 +37,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
 
         if let urlString = packet.string(for: "url"), let url = URL(string: urlString) {
-            handleReceivedURL(url, from: deviceName)
+            handleReceivedURL(url, from: deviceName, deviceId: deviceId)
             return
         }
 
@@ -133,7 +133,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             }
 
             notify(title: "File Received", body: "\(destinationURL.lastPathComponent) from \(deviceName)",
-                   userInfo: ["filePath": destinationURL.path])
+                   userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""])
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file to \(destinationURL.path): \(error)")
             updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
@@ -335,6 +335,19 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         return outcome
     }
 
+    /// The device was unpaired: files still on their way to or from it stop,
+    /// and its transfers leave the list. Files already saved in Downloads
+    /// are the user's and stay.
+    func forget(deviceId: String) {
+        for item in transfers where item.deviceId == deviceId && item.status == .transferring {
+            cancelTransfer(id: item.id)
+        }
+        lock.withLock {
+            pendingIncomingItems = pendingIncomingItems.filter { $0.value.deviceId != deviceId }
+        }
+        transfers.removeAll { $0.deviceId == deviceId }
+    }
+
     /// Stops a file being sent or received.
     func cancelTransfer(id: UUID) {
         lock.withLock {
@@ -367,7 +380,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         // the phone as a clipboard change, and joins the phone's recent copies.
         PairfoilService.shared.clipboardPlugin.acceptShared(text, from: deviceId)
         PairfoilLog("[SharePlugin] Received shared text (\(text.count) characters) from \(deviceName)")
-        notify(title: "Text Received from \(deviceName)", body: text)
+        notify(title: "Text Received from \(deviceName)", body: text, userInfo: ["deviceId": deviceId])
     }
 
     /// Links a phone may open on this Mac, as KDE Connect desktop allows.
@@ -375,16 +388,18 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// something) is only shown in the notification.
     nonisolated static let openableSchemes: Set<String> = ["http", "https", "mailto"]
 
-    private func handleReceivedURL(_ url: URL, from deviceName: String) {
+    private func handleReceivedURL(_ url: URL, from deviceName: String, deviceId: String) {
         if let scheme = url.scheme?.lowercased(), Self.openableSchemes.contains(scheme) {
             NSWorkspace.shared.open(url)
         } else {
             PairfoilLog("[SharePlugin] Not opening a \(url.scheme ?? "schemeless") link from \(deviceName)")
         }
         PairfoilLog("[SharePlugin] Received a \(url.scheme ?? "schemeless") link from \(deviceName)")
-        notify(title: "Link Received from \(deviceName)", body: url.absoluteString)
+        notify(title: "Link Received from \(deviceName)", body: url.absoluteString, userInfo: ["deviceId": deviceId])
     }
 
+    /// A banner about something from a device names it in `userInfo`
+    /// ("deviceId"), so unpairing the device can take the banner down.
     private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
         let content = UNMutableNotificationContent()
         content.title = title

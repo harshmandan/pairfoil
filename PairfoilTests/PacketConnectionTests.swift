@@ -132,7 +132,8 @@ struct PacketConnectionTests {
     }
 
     /// Connects an outgoing connection to an incoming one on loopback.
-    private func connectedPair(unpairedPacketLimit: Int? = nil) async throws
+    /// `incomingTrust` is who the incoming side counts as paired.
+    private func connectedPair(unpairedPacketLimit: Int? = nil, incomingTrust: TrustStore? = nil) async throws
         -> (outgoing: DeviceConnection, incoming: DeviceConnection, outRecorder: Recorder, inRecorder: Recorder) {
         let server = try listener()
         defer { close(server.fd) }
@@ -149,6 +150,7 @@ struct PacketConnectionTests {
         let incoming = DeviceConnection(socketFD: accepted.fd, host: accepted.host, port: accepted.port)
         incoming.delegate = inRecorder
         if let unpairedPacketLimit { incoming.unpairedPacketLimit = unpairedPacketLimit }
+        if let incomingTrust { incoming.trustStore = incomingTrust }
         incoming.connect()
 
         #expect(try await waitUntil { outRecorder.isConnected && inRecorder.isConnected })
@@ -232,6 +234,35 @@ struct PacketConnectionTests {
         #expect(pair.incoming.pairingTimestamp == pair.outgoing.pairingTimestamp)
         pair.incoming.rejectPairing()
         #expect(try await waitUntil { pair.incoming.verificationKey == nil })
+    }
+
+    /// The phone unpairing from its side (`pair: false` from a verified
+    /// peer) forgets what was stored for it, through the same path as
+    /// unpairing on the Mac, and nothing stored for another phone.
+    @MainActor
+    @Test func aPhoneUnpairingForgetsWhatWasStoredForIt() async throws {
+        let phone = DeviceIdentity.shared.deviceId
+        let other = "kept_phone_000000000000000000002"
+        let fixture = try ForgettingFixture { ForgettingFixture.storeSharedValues(for: [phone, other], in: $0) }
+        defer { fixture.cleanUp() }
+        // Both ends are this Mac's identity, so it is the "phone" here.
+        fixture.pair(phone, fingerprint: DeviceIdentity.shared.certificateFingerprint)
+        fixture.pair(other)
+        let phoneFiles = try fixture.storeData(for: phone)
+        let otherFiles = try fixture.storeData(for: other)
+        fixture.receiveTexts(from: phone)
+        fixture.receiveTexts(from: other)
+        #expect(try await eventually { fixture.hasAllData(for: phone, files: phoneFiles) })
+
+        let pair = try await connectedPair(incomingTrust: fixture.trustStore)
+        defer { pair.outgoing.disconnect(); pair.incoming.disconnect() }
+        #expect(try await eventually { pair.inRecorder.saw(.paired) })
+
+        pair.outgoing.send(packet: NetworkPacket(type: PacketType.pair, body: ["pair": false]))
+
+        #expect(try await eventually { fixture.hasNoData(for: phone, files: phoneFiles) })
+        #expect(!fixture.trustStore.isTrusted(deviceId: phone))
+        #expect(fixture.hasAllData(for: other, files: otherFiles))
     }
 
     /// The far end closing is seen as the connection ending.

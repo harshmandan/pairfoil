@@ -100,7 +100,11 @@ struct PairfoilTests {
     }
 
     @Test func testTrustStoreOperations() throws {
-        let store = TrustStore.shared
+        // Its own defaults: the shared store is the user's real pairings.
+        let suite = "PairfoilTests.TrustStore.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TrustStore(defaults: defaults)
         let testId = "test_device_id_123456789012345678"
         let device = PairedDevice(
             deviceId: testId,

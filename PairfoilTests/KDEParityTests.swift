@@ -356,9 +356,10 @@ struct ReceivedFileTests {
         try Data("echo hi\n".utf8).write(to: payload)
         #expect(!Quarantine.isSet(on: payload))
 
-        let stored = try SMSPlugin.storeAttachment(payload, as: "test-\(UUID().uuidString)", from: "Pixel 9")
-        defer { try? FileManager.default.removeItem(at: stored) }
-        #expect(stored.deletingLastPathComponent() == SMSPlugin.attachmentDirectory)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-attachments-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let stored = try SMSPlugin.storeAttachment(payload, as: "test-\(UUID().uuidString)", in: directory, from: "Pixel 9")
+        #expect(stored.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL)
         #expect(Quarantine.isSet(on: stored))
     }
 

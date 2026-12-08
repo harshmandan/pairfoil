@@ -219,6 +219,30 @@ final class PhoneFilesController {
         Task { await syncMounts() }
     }
 
+    /// The phone was unpaired (PairfoilService.forgetDevice): its drive is
+    /// unmounted and its file session closed now, not when the device list
+    /// next changes, and what's kept for it on disk goes once its server has
+    /// stopped writing there. Its settings are in the defaults, which the
+    /// service clears.
+    func forget(_ deviceId: String, storage: DeviceStorage) {
+        paired[deviceId] = nil
+        connected.remove(deviceId)
+        disconnectedAt[deviceId] = nil
+        ejectedDevices.remove(deviceId)
+        adbProblem[deviceId] = nil
+        mountError[deviceId] = nil
+        mountedDevices.remove(deviceId)
+        let mount = mounts.removeValue(forKey: deviceId)
+        let router = routers.removeValue(forKey: deviceId)
+        Task {
+            if let mount { await mount.unmount() }
+            await router?.close()
+            try? FileManager.default.removeItem(at: storage.finderMetadataRoot
+                .appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true))
+            try? FileManager.default.removeItem(at: storage.driveStaging(for: deviceId))
+        }
+    }
+
     /// Mounts connected, paired phones and unmounts the rest.
     private func syncMounts() async {
         // A drive that's already mounted outlives a short disconnect.
@@ -259,6 +283,11 @@ final class PhoneFilesController {
         let mount = PhoneMount(deviceId: deviceId, name: name, router: router(for: deviceId))
         do {
             try await mount.mount()
+            // Unpaired while it was mounting: it isn't wanted any more.
+            guard paired[deviceId] != nil else {
+                await mount.unmount()
+                return
+            }
             mounts[deviceId] = mount
             mountedDevices.insert(deviceId)
             mountError[deviceId] = nil

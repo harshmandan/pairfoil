@@ -36,6 +36,13 @@ protocol PairfoilPlugin: AnyObject, Sendable {
 
     /// The payload announced by `packet` could not be received.
     func handlePayloadFailure(connection: DeviceConnection, packet: NetworkPacket, error: Error)
+
+    /// The device is no longer paired: drop everything kept about it, in
+    /// memory and on disk. Called from PairfoilService.forgetDevice, perhaps
+    /// more than once for one unpairing, so it must be safe to repeat, and
+    /// it must leave other devices' data alone. The device may pair again
+    /// later and starts from nothing.
+    func forget(deviceId: String)
 }
 
 extension PairfoilPlugin {
@@ -48,4 +55,5 @@ extension PairfoilPlugin {
     func handlePayload(connection: DeviceConnection, packet: NetworkPacket, fileURL: URL) {}
     func handlePayloadProgress(connection: DeviceConnection, packet: NetworkPacket, fraction: Double) {}
     func handlePayloadFailure(connection: DeviceConnection, packet: NetworkPacket, error: Error) {}
+    func forget(deviceId: String) {}
 }

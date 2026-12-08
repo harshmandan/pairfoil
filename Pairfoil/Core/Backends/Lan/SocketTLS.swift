@@ -131,13 +131,17 @@ nonisolated enum SocketTLS {
         set(IPPROTO_TCP, TCP_RXT_CONNDROPTIME, 60)
     }
 
-    /// SHA-256 fingerprint of the peer's leaf certificate, lowercase hex with colons.
-    static func peerFingerprint(_ ctx: SSLContext) -> String? {
+    /// The peer's leaf certificate, once the handshake has finished.
+    static func peerCertificate(_ ctx: SSLContext) -> SecCertificate? {
         var trust: SecTrust?
         guard SSLCopyPeerTrust(ctx, &trust) == noErr, let trust,
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
-              let leaf = chain.first else { return nil }
-        return fingerprint(of: leaf)
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return nil }
+        return chain.first
+    }
+
+    /// SHA-256 fingerprint of the peer's leaf certificate, lowercase hex with colons.
+    static func peerFingerprint(_ ctx: SSLContext) -> String? {
+        peerCertificate(ctx).map(fingerprint(of:))
     }
 
     static func fingerprint(of certificate: SecCertificate) -> String {

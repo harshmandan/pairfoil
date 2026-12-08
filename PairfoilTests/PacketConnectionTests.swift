@@ -96,6 +96,23 @@ struct PacketConnectionTests {
         #expect(try await waitUntil { pair.outRecorder.saw(.requestedByPeer) })
     }
 
+    /// The side that asks and the side that is asked show the same code,
+    /// made from the request's timestamp, and only while the request is open.
+    @Test func bothSidesShowTheSameVerificationKey() async throws {
+        let pair = try await connectedPair()
+        defer { pair.outgoing.disconnect(); pair.incoming.disconnect() }
+        #expect(pair.outgoing.verificationKey == nil)
+        pair.outgoing.requestPairing()
+        #expect(try await waitUntil { pair.inRecorder.saw(.requestedByPeer) })
+        let asked = try #require(pair.outgoing.verificationKey)
+        #expect(asked.count == 8)
+        #expect(asked == asked.uppercased())
+        #expect(pair.incoming.verificationKey == asked)
+        #expect(pair.incoming.pairingTimestamp == pair.outgoing.pairingTimestamp)
+        pair.incoming.rejectPairing()
+        #expect(try await waitUntil { pair.incoming.verificationKey == nil })
+    }
+
     /// The far end closing is seen as the connection ending.
     @Test func noticesThePeerClosing() async throws {
         let pair = try await connectedPair()

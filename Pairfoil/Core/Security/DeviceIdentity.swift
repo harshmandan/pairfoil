@@ -18,6 +18,8 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
     }
     private var name: String
     let certificateFingerprint: String
+    /// This Mac's certificate in DER, for the pairing verification key.
+    let certificateData: Data
     let secIdentity: SecIdentity
 
     /// TCP port we advertise in identity packets. Updated by the listener once it
@@ -93,6 +95,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         self.name = name
         self.secIdentity = identity
         self.certificateFingerprint = SocketTLS.fingerprint(of: certRef).uppercased()
+        self.certificateData = SecCertificateCopyData(certRef) as Data
     }
 
     // MARK: - Identity storage

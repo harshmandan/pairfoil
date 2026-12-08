@@ -108,6 +108,20 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         get { stateLock.withLock { _peerCertificateFingerprint } }
         set { stateLock.withLock { _peerCertificateFingerprint = newValue } }
     }
+    /// The peer's certificate in DER, for the pairing verification key.
+    private var _peerCertificateData: Data?
+    private(set) var peerCertificateData: Data? {
+        get { stateLock.withLock { _peerCertificateData } }
+        set { stateLock.withLock { _peerCertificateData = newValue } }
+    }
+    /// The timestamp of the pairing request in progress: ours when we asked,
+    /// the peer's when it did. Both devices hash the same one into the
+    /// verification key, as KDE Connect does.
+    private var _pairingTimestamp: Int64?
+    private(set) var pairingTimestamp: Int64? {
+        get { stateLock.withLock { _pairingTimestamp } }
+        set { stateLock.withLock { _pairingTimestamp = newValue } }
+    }
     private(set) var pairState: PairState {
         get { stateLock.withLock { _pairState } }
         set { stateLock.withLock { _pairState = newValue } }
@@ -117,6 +131,16 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     private(set) var hasCertificateMismatch: Bool {
         get { stateLock.withLock { _hasCertificateMismatch } }
         set { stateLock.withLock { _hasCertificateMismatch = newValue } }
+    }
+
+    /// The code KDE Connect shows on the phone while pairing, or nil when no
+    /// pairing is in progress (as KDE: the key only means something for the
+    /// request it was made from).
+    var verificationKey: String? {
+        guard pairState == .requested || pairState == .requestedByPeer,
+              let timestamp = pairingTimestamp, let peer = peerCertificateData else { return nil }
+        return VerificationKey.make(certificate: DeviceIdentity.shared.certificateData,
+                                    peerCertificate: peer, timestamp: timestamp)
     }
 
     weak var delegate: DeviceConnectionDelegate?
@@ -442,10 +466,12 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     private func extractPeerCertificate() {
-        guard let ctx = sslContext, let fingerprint = SocketTLS.peerFingerprint(ctx) else {
+        guard let ctx = sslContext, let certificate = SocketTLS.peerCertificate(ctx) else {
             PairfoilLog("[DeviceConnection] Warning: could not read the peer certificate from \(host)")
             return
         }
+        let fingerprint = SocketTLS.fingerprint(of: certificate)
+        self.peerCertificateData = SecCertificateCopyData(certificate) as Data
         self.peerCertificateFingerprint = fingerprint
         PairfoilLog("[DeviceConnection] Peer certificate fingerprint: \(fingerprint)")
     }
@@ -551,6 +577,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             PairfoilLog("[DeviceConnection] Ignoring a pairing request from \(info.deviceName): the clocks differ by \(abs(timestamp - now)) seconds")
             return
         }
+        pairingTimestamp = timestamp
         pairState = .requestedByPeer
         startPairingTimeout()
         delegate?.deviceConnection(self, didUpdatePairState: .requestedByPeer)
@@ -593,9 +620,10 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             return
         }
         guard pairState == .notPaired else { return }
+        let timestamp = Int64(Date().timeIntervalSince1970)
+        pairingTimestamp = timestamp
         self.pairState = .requested
         startPairingTimeout()
-        let timestamp = Int64(Date().timeIntervalSince1970)
         let packet = NetworkPacket(
             type: PacketType.pair,
             body: [

@@ -64,11 +64,16 @@ struct OverviewPane: View {
                 }
             }
 
-            FilesPanel(device: device) { onSelectSection(.files) }
-                .overviewRow(top: 18)
+            if device.isPluginEnabled(.share) {
+                FilesPanel(device: device) { onSelectSection(.files) }
+                    .overviewRow(top: 18)
+            }
 
-            RemoteInputRow()
-                .overviewRow()
+            // Only asks for Accessibility when the phone may use it.
+            if device.isPluginEnabled(.mousepad) || device.isPluginEnabled(.presenter) {
+                RemoteInputRow()
+                    .overviewRow()
+            }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
@@ -100,19 +105,23 @@ struct OverviewPane: View {
 
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
-                    Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
-                        device.findMyPhone()
-                        isRinging = true
+                    if device.isPluginEnabled(.findmyphone) {
+                        Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
+                            device.findMyPhone()
+                            isRinging = true
+                        }
+                        .symbolEffect(.variableColor.iterative, isActive: isRinging)
+                        .disabled(isRinging)
+                        .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
+                        .task(id: isRinging) {
+                            guard isRinging else { return }
+                            try? await Task.sleep(for: .seconds(10))
+                            isRinging = false
+                        }
                     }
-                    .symbolEffect(.variableColor.iterative, isActive: isRinging)
-                    .disabled(isRinging)
-                    .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
-                    .task(id: isRinging) {
-                        guard isRinging else { return }
-                        try? await Task.sleep(for: .seconds(10))
-                        isRinging = false
+                    if device.isPluginEnabled(.clipboard) {
+                        ClipboardMenu(device: device)
                     }
-                    ClipboardMenu(device: device)
                 }
                 .glassButton()
                 .buttonBorderShape(.capsule)

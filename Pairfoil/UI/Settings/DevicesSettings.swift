@@ -10,6 +10,8 @@ import SwiftUI
 struct DevicesSettings: View {
     @Bindable var viewModel: SettingsViewModel
     @State private var deviceToUnpair: PairedDevice?
+    /// The device whose plugins are being chosen.
+    @State private var pluginsDevice: PairedDevice?
 
     var body: some View {
         Form {
@@ -22,11 +24,16 @@ struct DevicesSettings: View {
 
             ForEach(viewModel.pairedDevices) { device in
                 Section {
-                    Toggle(isOn: viewModel.binding(\.isClipboardSyncEnabled, for: device)) {
-                        Text("Send copies to \(device.deviceName) automatically")
-                        Text("When off, use Send Clipboard to send what you copied. What the phone sends always arrives.")
+                    // The clipboard and notification switches that were
+                    // here are in this list now, as the Clipboard plugin's
+                    // option and the Notifications plugin's switch.
+                    LabeledContent {
+                        Button("Choose…") { pluginsDevice = device }
+                            .accessibilityLabel("Choose plugins for \(device.deviceName)…")
+                    } label: {
+                        Text("Plugins")
+                        Text(Self.pluginSummary(for: device))
                     }
-                    Toggle("Show phone notifications", isOn: viewModel.binding(\.isNotificationSyncEnabled, for: device))
                     LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
                     // Said as the sidebar and the menu bar say it.
                     LabeledContent("Status") { DeviceStatusLine(viewModel.statusItems(for: device)) }
@@ -44,5 +51,14 @@ struct DevicesSettings: View {
         }
         .formStyle(.grouped)
         .unpairConfirmation(for: $deviceToUnpair, name: \.deviceName) { viewModel.unpair(deviceId: $0.deviceId) }
+        .sheet(item: $pluginsDevice) { DevicePluginsSettings(viewModel: viewModel, deviceId: $0.deviceId) }
+    }
+
+    /// "All on", or which are off.
+    private static func pluginSummary(for device: PairedDevice) -> String {
+        let off = PluginCatalog.all.filter { !device.isPluginEnabled($0.id) }
+        guard !off.isEmpty else { return String(localized: "All on") }
+        let names = off.map { String(localized: $0.name) }.formatted(.list(type: .and))
+        return String(localized: "Off: \(names)")
     }
 }

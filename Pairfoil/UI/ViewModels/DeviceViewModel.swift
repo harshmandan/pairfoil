@@ -126,6 +126,23 @@ final class DeviceViewModel: Identifiable, Hashable {
     var canSetVolume = false
     /// Connected through Tailscale rather than the local network.
     var isViaTailscale = false
+    /// The plugins turned off for this device in Settings › Devices, whose
+    /// pages and buttons are hidden.
+    var disabledPlugins: Set<PluginID> = []
+
+    func isPluginEnabled(_ id: PluginID) -> Bool { !disabledPlugins.contains(id) }
+
+    /// Whether a page of the device has anything to show: Files covers both
+    /// sending files and browsing the phone.
+    func shows(_ section: DeviceSection) -> Bool {
+        switch section {
+        case .overview: true
+        case .messages: isPluginEnabled(.sms)
+        case .notifications: isPluginEnabled(.notifications)
+        case .files: isPluginEnabled(.share) || isPluginEnabled(.sftp)
+        case .commands: isPluginEnabled(.runcommand)
+        }
+    }
 
     /// Carries out what the views ask for; nil in previews and demo data.
     @ObservationIgnored var actions: (any DeviceActions)?

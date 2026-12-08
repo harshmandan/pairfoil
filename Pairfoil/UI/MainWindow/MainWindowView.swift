@@ -251,7 +251,8 @@ private struct DeviceSidebarRow: View {
     var body: some View {
         if device.isConnected {
             DisclosureGroup(isExpanded: $isExpanded) {
-                ForEach(Self.childSections) { section in
+                // A page whose plugin is turned off for the device isn't listed.
+                ForEach(Self.childSections.filter(device.shows)) { section in
                     Label(section.title, systemImage: section.systemImage)
                         .badge(badgeCount(for: section))
                         // The badge is a bare number; said with what it counts.
@@ -300,7 +301,7 @@ private struct DeviceSidebarRow: View {
     @ViewBuilder
     private var contextMenu: some View {
         if device.isConnected {
-            ForEach([DeviceAction.findPhone, .sendFiles], id: \.self) { action in
+            ForEach([DeviceAction.findPhone, .sendFiles].filter { $0.isAvailable(on: device) }, id: \.self) { action in
                 Button(action.menuTitle(for: device), systemImage: action.systemImage) { action.perform(on: device) }
             }
             Divider()

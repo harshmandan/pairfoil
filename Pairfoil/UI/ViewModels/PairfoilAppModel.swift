@@ -219,6 +219,8 @@ final class PairfoilAppModel {
             )
             let viaTailscale = TailscaleDiscovery.isTailscaleAddress(conn.host)
             if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
+            let disabled = paired?.disabledPlugins ?? []
+            if vm.disabledPlugins != disabled { vm.disabledPlugins = disabled }
             connected.append(vm)
         }
 
@@ -232,6 +234,7 @@ final class PairfoilAppModel {
         for (pairedId, paired) in trustStore.pairedDevices where !connectedIds.contains(pairedId) && !unverifiedIds.contains(pairedId) {
             let vm = device(id: pairedId, name: paired.deviceName, type: paired.deviceType, status: .offline)
             if vm.lastSeen != paired.lastSeenDate { vm.lastSeen = paired.lastSeenDate }
+            if vm.disabledPlugins != paired.disabledPlugins { vm.disabledPlugins = paired.disabledPlugins }
             offline.append(vm)
         }
 
@@ -286,6 +289,11 @@ final class PairfoilAppModel {
             heldRoute = route
             fallBack(to: .device(route.deviceId))
         }
+        // A page whose plugin was just turned off goes, and isn't held:
+        // it comes back only when the user turns the plugin on and opens it.
+        if let route, let device = connectedDevices.first(where: { $0.id == route.deviceId }), !device.shows(route.section) {
+            fallBack(to: .device(route.deviceId))
+        }
         if let held = heldRoute {
             if connectedIds.contains(held.deviceId) || (held.section == .overview && allDevices.contains { $0.id == held.deviceId }) {
                 fallBack(to: held)
@@ -327,23 +335,36 @@ final class PairfoilAppModel {
 
         for dev in connectedDevices {
             let id = dev.id
+            // What a plugin turned off for the device still holds from before
+            // isn't shown: the plugin hears nothing new and would show it stale.
+            let on = dev.isPluginEnabled
             // Assign only on change: this runs after every plugin update (a busy
             // SMS sync publishes hundreds of times) and each write re-renders.
-            if let battery = service.batteryPlugin.deviceBatteries[id] {
+            if !on(.battery) {
+                update(dev, \.batteryPercent, nil)
+                update(dev, \.isCharging, false)
+            } else if let battery = service.batteryPlugin.deviceBatteries[id] {
                 update(dev, \.batteryPercent, battery.currentCharge)
                 update(dev, \.isCharging, battery.isCharging)
             }
-            if let signal = service.connectivityReportPlugin.signalStrength[id] {
+            if !on(.connectivityReport) {
+                update(dev, \.networkType, nil)
+            } else if let signal = service.connectivityReportPlugin.signalStrength[id] {
                 update(dev, \.networkType, signal.networkType)
             }
-            let sims = (service.connectivityReportPlugin.subscriptions[id] ?? [:])
+            let sims = (on(.connectivityReport) ? service.connectivityReportPlugin.subscriptions[id] ?? [:] : [:])
                 .sorted { $0.key < $1.key }
                 .enumerated()
                 .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
             update(dev, \.sims, sims)
-            update(dev, \.transfers, service.sharePlugin.transfers.filter { $0.deviceId == id })
+            update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
             // Sorted only when texts changed: this runs on every plugin change.
-            if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision {
+            if !on(.sms) {
+                // Forgotten as seen, so turning Messages on reads the texts again.
+                smsRevisionSeen[ObjectIdentifier(dev)] = nil
+                update(dev, \.smsThreads, [])
+                update(dev, \.unreadMessageCount, 0)
+            } else if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision {
                 smsRevisionSeen[ObjectIdentifier(dev)] = service.smsPlugin.revision
                 // Each thread's date is read once, not in every comparison:
                 // a phone can have thousands of conversations.
@@ -356,13 +377,13 @@ final class PairfoilAppModel {
                 update(dev, \.readWatermarks, service.smsPlugin.readState.watermarks(for: id))
                 update(dev, \.unreadMessageCount, dev.unreadCount(in: threads))
             }
-            update(dev, \.contacts, service.contactsPlugin.books[id] ?? ContactBook())
+            update(dev, \.contacts, on(.contacts) ? service.contactsPlugin.books[id] ?? ContactBook() : ContactBook())
             update(dev, \.commands, service.runCommandPlugin.commands)
-            update(dev, \.notifications, service.notificationPlugin.notifications[id] ?? [])
-            update(dev, \.receivedClipboard, service.clipboardPlugin.received[id] ?? [])
+            update(dev, \.notifications, on(.notifications) ? service.notificationPlugin.notifications[id] ?? [] : [])
+            update(dev, \.receivedClipboard, on(.clipboard) ? service.clipboardPlugin.received[id] ?? [] : [])
             update(dev, \.appGlyphs, service.notificationPlugin.appGlyphs[id] ?? [:])
 
-            let media = service.mediaControlPlugin.media[id]
+            let media = on(.mprisremote) ? service.mediaControlPlugin.media[id] : nil
             let nowPlaying = media?.nowPlaying
             update(dev, \.nowPlayingTitle, nowPlaying?.title)
             update(dev, \.nowPlayingArtist, nowPlaying?.artist)

@@ -7,89 +7,61 @@ import Foundation
 import Security
 import Darwin
 
+// SecureTransport's I/O callbacks for the packet connection: the socket is
+// non-blocking, and SecureTransport retries whatever it is told would block.
 nonisolated private func kdeSSLRead(connection: SSLConnectionRef, data: UnsafeMutableRawPointer, dataLength: UnsafeMutablePointer<Int>) -> OSStatus {
-    let fd = Int32(bitPattern: UInt32(UInt(bitPattern: connection)))
-    let requested = dataLength.pointee
-    var totalRead = 0
-    var ptr = data
-
-    while totalRead < requested {
-        let n = Darwin.read(fd, ptr, requested - totalRead)
-        if n > 0 {
-            totalRead += n
-            ptr = ptr.advanced(by: n)
-        } else if n == 0 {
-            dataLength.pointee = totalRead
-            return totalRead == requested ? noErr : (totalRead > 0 ? OSStatus(errSSLWouldBlock) : OSStatus(errSSLClosedGraceful))
-        } else {
-            let err = errno
-            if err == EINTR {
-                continue
-            }
-            if err == EAGAIN || err == EWOULDBLOCK {
-                // If we already started reading a TLS record, wait briefly for remaining segment
-                if totalRead > 0 {
-                    var pollFd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                    let pollRes = Darwin.poll(&pollFd, 1, 10)
-                    if pollRes > 0 && (pollFd.revents & Int16(POLLIN)) != 0 {
-                        continue
-                    }
-                }
-                dataLength.pointee = totalRead
-                return OSStatus(errSSLWouldBlock)
-            } else if err == ECONNRESET || err == EPIPE || err == ENOTCONN || err == ESHUTDOWN {
-                dataLength.pointee = totalRead
-                return totalRead > 0 ? OSStatus(errSSLWouldBlock) : OSStatus(errSSLClosedGraceful)
-            }
-            dataLength.pointee = totalRead
-            return OSStatus(errSSLClosedAbort)
-        }
+    kdeSSLTransfer(connection, dataLength, reading: true) { fd, offset, count in
+        Darwin.read(fd, data.advanced(by: offset), count)
     }
-
-    dataLength.pointee = totalRead
-    return noErr
 }
 
 nonisolated private func kdeSSLWrite(connection: SSLConnectionRef, data: UnsafeRawPointer, dataLength: UnsafeMutablePointer<Int>) -> OSStatus {
+    kdeSSLTransfer(connection, dataLength, reading: false) { fd, offset, count in
+        Darwin.write(fd, data.advanced(by: offset), count)
+    }
+}
+
+/// Moves up to `dataLength` bytes with `io(fd, offset, count)` and reports how
+/// many moved. Reading and writing differ only in the poll event and in how a
+/// closed socket is reported.
+nonisolated private func kdeSSLTransfer(_ connection: SSLConnectionRef, _ dataLength: UnsafeMutablePointer<Int>,
+                                        reading: Bool, _ io: (Int32, Int, Int) -> Int) -> OSStatus {
     let fd = Int32(bitPattern: UInt32(UInt(bitPattern: connection)))
     let requested = dataLength.pointee
-    var totalWritten = 0
-    var ptr = data
+    var done = 0
 
-    while totalWritten < requested {
-        let n = Darwin.write(fd, ptr, requested - totalWritten)
-        if n > 0 {
-            totalWritten += n
-            ptr = ptr.advanced(by: n)
-        } else if n == 0 {
-            dataLength.pointee = totalWritten
-            return totalWritten == requested ? noErr : OSStatus(errSSLClosedGraceful)
-        } else {
-            let err = errno
-            if err == EINTR {
-                continue
-            }
-            if err == EAGAIN || err == EWOULDBLOCK {
-                if totalWritten > 0 {
-                    var pollFd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                    let pollRes = Darwin.poll(&pollFd, 1, 10)
-                    if pollRes > 0 && (pollFd.revents & Int16(POLLOUT)) != 0 {
-                        continue
-                    }
-                }
-                dataLength.pointee = totalWritten
-                return OSStatus(errSSLWouldBlock)
-            } else if err == EPIPE || err == ECONNRESET || err == ESHUTDOWN {
-                dataLength.pointee = totalWritten
-                return OSStatus(errSSLClosedGraceful)
-            }
-            dataLength.pointee = totalWritten
-            return OSStatus(errSSLClosedAbort)
-        }
+    func finish(_ status: OSStatus) -> OSStatus {
+        dataLength.pointee = done
+        return status
+    }
+    // A read that already has bytes hands them over before reporting the
+    // close; a write has nowhere to put the rest.
+    func closed() -> OSStatus {
+        finish(reading && done > 0 ? OSStatus(errSSLWouldBlock) : OSStatus(errSSLClosedGraceful))
     }
 
-    dataLength.pointee = totalWritten
-    return noErr
+    while done < requested {
+        let n = io(fd, done, requested - done)
+        if n > 0 {
+            done += n
+            continue
+        }
+        if n == 0 { return closed() }
+        let err = errno
+        if err == EINTR { continue }
+        if err == EAGAIN || err == EWOULDBLOCK {
+            // Partway through a TLS record, wait briefly for the rest.
+            if done > 0 {
+                let event = Int16(reading ? POLLIN : POLLOUT)
+                var pollFd = pollfd(fd: fd, events: event, revents: 0)
+                if Darwin.poll(&pollFd, 1, 10) > 0 && (pollFd.revents & event) != 0 { continue }
+            }
+            return finish(OSStatus(errSSLWouldBlock))
+        }
+        if err == ECONNRESET || err == EPIPE || err == ESHUTDOWN || (reading && err == ENOTCONN) { return closed() }
+        return finish(OSStatus(errSSLClosedAbort))
+    }
+    return finish(noErr)
 }
 
 /// Called on the connection's own queue, never the main actor.

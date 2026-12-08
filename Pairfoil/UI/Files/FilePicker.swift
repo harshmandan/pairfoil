@@ -30,8 +30,8 @@ enum FilePicker {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.prompt = "Send"
-        panel.message = "Choose files to send to \(deviceName)"
+        panel.prompt = String(localized: "Send")
+        panel.message = String(localized: "Choose files to send to \(deviceName)")
         return panel.runModal() == .OK ? panel.urls : []
     }
 }

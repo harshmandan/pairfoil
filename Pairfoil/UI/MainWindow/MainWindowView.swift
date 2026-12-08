@@ -16,11 +16,11 @@ enum DeviceSection: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .overview: "Overview"
-        case .messages: "Messages"
-        case .notifications: "Notifications"
-        case .files: "Files"
-        case .commands: "Commands"
+        case .overview: String(localized: "Overview")
+        case .messages: String(localized: "Messages")
+        case .notifications: String(localized: "Notifications")
+        case .files: String(localized: "Files")
+        case .commands: String(localized: "Commands")
         }
     }
 

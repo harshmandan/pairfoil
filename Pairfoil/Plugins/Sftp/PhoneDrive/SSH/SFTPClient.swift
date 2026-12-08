@@ -18,10 +18,10 @@ nonisolated enum SFTPError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .noSuchFile: "The file doesn't exist on the phone."
-        case .permissionDenied: "The phone doesn't allow access to this file."
-        case .failure(let message): message.isEmpty ? "The phone couldn't complete the file operation." : message
-        case .badMessage: "The phone sent a malformed file response."
+        case .noSuchFile: String(localized: "The file doesn't exist on the phone.")
+        case .permissionDenied: String(localized: "The phone doesn't allow access to this file.")
+        case .failure(let message): message.isEmpty ? String(localized: "The phone couldn't complete the file operation.") : message
+        case .badMessage: String(localized: "The phone sent a malformed file response.")
         }
     }
 }

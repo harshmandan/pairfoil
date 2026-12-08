@@ -138,7 +138,7 @@ struct NotificationContent: View {
 /// to claim Return and Escape for the whole window, so with two open the
 /// keys went to whichever field SwiftUI picked.
 struct InlineReplyField: View {
-    let placeholder: String
+    let placeholder: LocalizedStringKey
     @Binding var text: String
     /// The popover's: small, an icon for Send, and no Cancel, since its row
     /// has its own.
@@ -328,7 +328,8 @@ struct CopyCodeButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? "Copied" : (isCompact ? code : "Copy Code \(code)"), systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? String(localized: "Copied") : (isCompact ? code : String(localized: "Copy Code \(code)")),
+                  systemImage: copied ? "checkmark" : "doc.on.doc")
                 .monospacedDigit()
         }
         .accessibilityLabel(copied ? "Copied" : "Copy code \(code.map(String.init).joined(separator: " "))")

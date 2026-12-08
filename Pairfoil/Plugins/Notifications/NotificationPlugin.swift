@@ -52,10 +52,10 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
 
     private func setupNotificationCategories() {
-        let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: "Reply", options: [],
-                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Type a reply...")
-        let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: "Dismiss on Phone", options: [.destructive])
-        let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: "Copy Code", options: [])
+        let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "Reply"), options: [],
+                                                  textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
+        let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: String(localized: "Dismiss on Phone"), options: [.destructive])
+        let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
         }
@@ -67,11 +67,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             category(Self.codeCategory, [copyCode, dismiss]),
             category(Self.codeReplyCategory, [copyCode, reply, dismiss]),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
-                UNNotificationAction(identifier: Self.pairAcceptAction, title: "Accept", options: [.foreground]),
-                UNNotificationAction(identifier: Self.pairRejectAction, title: "Reject", options: [.destructive])
+                UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
+                UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
             ]),
             category(TelephonyPlugin.callCategory, [
-                UNNotificationAction(identifier: TelephonyPlugin.muteAction, title: "Mute Ringer", options: [])
+                UNNotificationAction(identifier: TelephonyPlugin.muteAction, title: String(localized: "Mute Ringer"), options: [])
             ])
         ])
     }
@@ -524,8 +524,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         ]
         if let code = item.code {
             content.subtitle = UserDefaults.standard.bool(forKey: OneTimeCode.autoCopyKey)
-                ? "Code \(code) copied"
-                : "Code \(code)"
+                ? String(localized: "Code \(code) copied")
+                : String(localized: "Code \(code)")
         }
 
         // A status-bar glyph says nothing the banner doesn't, and is usually
@@ -696,10 +696,10 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private static func postReplyNotSent(appName: String) {
         let content = UNMutableNotificationContent()
-        content.title = "Reply Not Sent"
+        content.title = String(localized: "Reply Not Sent")
         content.body = appName.isEmpty
-            ? "The phone isn't connected. Reply again once it's back."
-            : "The phone isn't connected. Reply in \(appName) once it's back."
+            ? String(localized: "The phone isn't connected. Reply again once it's back.")
+            : String(localized: "The phone isn't connected. Reply in \(appName) once it's back.")
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "pairfoil-reply-not-sent", content: content, trigger: nil))
     }

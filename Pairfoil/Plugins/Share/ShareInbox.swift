@@ -88,7 +88,7 @@ final class ShareInbox {
         guard total > 0 else {
             PairfoilLog("[ShareInbox] Nothing sendable in \(entries.count) shared item(s)")
             if shared.skippedFolders > 0 {
-                notify(title: "Folders can't be sent", body: "Pairfoil sends files, not folders. Select the files inside instead.")
+                notify(title: String(localized: "Folders can't be sent"), body: String(localized: "Pairfoil sends files, not folders. Select the files inside instead."))
             }
             return
         }
@@ -99,7 +99,7 @@ final class ShareInbox {
         for link in shared.links { PairfoilService.shared.sendURL(link, to: device.id) }
         for text in shared.texts { PairfoilService.shared.sendText(text, to: device.id) }
 
-        notify(title: "Sending to \(device.name)", body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count, skippedFolders: shared.skippedFolders))
+        notify(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count, skippedFolders: shared.skippedFolders))
     }
 
     /// What the share extension handed over, still fresh enough to send.
@@ -161,13 +161,13 @@ final class ShareInbox {
         if let deviceId {
             // Picked in the extension's chooser; it may have disconnected since.
             guard let chosen = model.connectedDevices.first(where: { $0.id == deviceId }) else {
-                notify(title: "Device disconnected", body: "The device you chose is no longer connected. Share again to pick another.")
+                notify(title: String(localized: "Device disconnected"), body: String(localized: "The device you chose is no longer connected. Share again to pick another."))
                 return nil
             }
             return chosen
         }
         guard let primary = model.primaryDevice else {
-            notify(title: "No phone connected", body: "Open KDE Connect on your phone, then share again.")
+            notify(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then share again."))
             return nil
         }
         return primary
@@ -176,11 +176,11 @@ final class ShareInbox {
     private func summary(files: [URL], links: Int, texts: Int, skippedFolders: Int) -> String {
         var parts: [String] = []
         if files.count == 1 { parts.append(files[0].lastPathComponent) }
-        if files.count > 1 { parts.append("\(files.count) files") }
-        if links > 0 { parts.append(links == 1 ? "a link" : "\(links) links") }
-        if texts > 0 { parts.append(texts == 1 ? "some text" : "\(texts) texts") }
+        if files.count > 1 { parts.append(String(localized: "\(files.count) files")) }
+        if links > 0 { parts.append(links == 1 ? String(localized: "a link") : String(localized: "\(links) links")) }
+        if texts > 0 { parts.append(texts == 1 ? String(localized: "some text") : String(localized: "\(texts) texts")) }
         var body = parts.formatted(.list(type: .and))
-        if skippedFolders > 0 { body += ". Folders were skipped." }
+        if skippedFolders > 0 { body += String(localized: ". Folders were skipped.") }
         return body
     }
 

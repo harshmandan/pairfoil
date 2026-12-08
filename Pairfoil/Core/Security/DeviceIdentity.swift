@@ -81,9 +81,9 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         var userMessage: String {
             switch self {
             case .keychainUnavailable:
-                return "Pairfoil couldn't read its certificate's passphrase from your login keychain. Unlock the keychain or allow Pairfoil to use it, then open Pairfoil again."
+                return String(localized: "Pairfoil couldn't read its certificate's passphrase from your login keychain. Unlock the keychain or allow Pairfoil to use it, then open Pairfoil again.")
             case .cannotCreate:
-                return "Pairfoil couldn't create its certificate. Check that the folder ~/Library/Application Support/Pairfoil can be written to, then open Pairfoil again."
+                return String(localized: "Pairfoil couldn't create its certificate. Check that the folder ~/Library/Application Support/Pairfoil can be written to, then open Pairfoil again.")
             }
         }
     }

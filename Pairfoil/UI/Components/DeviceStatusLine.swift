@@ -22,7 +22,7 @@ enum DeviceStatusItem: Hashable {
 
     /// What a paired device that isn't connected says.
     static func away(lastSeen: Date?) -> [DeviceStatusItem] {
-        lastSeen.map { [.lastSeen($0)] } ?? [.note("Not nearby")]
+        lastSeen.map { [.lastSeen($0)] } ?? [.note(String(localized: "Not nearby"))]
     }
 
     /// The line as words alone, "Wi-Fi · 82% · 5G", for help tags and
@@ -41,10 +41,10 @@ enum DeviceStatusItem: Hashable {
     /// up to date as it ages.
     var text: String {
         switch self {
-        case .connection(let viaTailscale): viaTailscale ? "Tailscale" : "Wi-Fi"
-        case .battery(let percent, _): "\(percent)%"
+        case .connection(let viaTailscale): viaTailscale ? "Tailscale" : String(localized: "Wi-Fi")
+        case .battery(let percent, _): percent.formatted(.percent)
         case .network(let name): name
-        case .lastSeen(let date): "Last seen \(date.formatted(.relative(presentation: .named)))"
+        case .lastSeen(let date): String(localized: "Last seen \(date.formatted(.relative(presentation: .named)))")
         case .note(let text): text
         }
     }
@@ -78,12 +78,13 @@ extension DeviceViewModel {
             var items = [connection]
             if let batteryPercent { items.append(.battery(percent: batteryPercent, charging: isCharging)) }
             // A tablet on Wi-Fi reports "Wi-Fi" as its network: said once.
-            if let networkType, !networkType.isEmpty, networkType != connection.text {
+            // Compared with the phone's own word, not the localised one.
+            if let networkType, !networkType.isEmpty, isViaTailscale || networkType != "Wi-Fi" {
                 items.append(.network(networkType))
             }
             return items
         case .available:
-            return [.note(isAwaitingPairing ? "Waiting for phone…" : "Ready to pair")]
+            return [.note(isAwaitingPairing ? String(localized: "Waiting for phone…") : String(localized: "Ready to pair"))]
         case .offline:
             return DeviceStatusItem.away(lastSeen: lastSeen)
         }
@@ -154,7 +155,7 @@ struct DeviceStatusLine: View {
     @ViewBuilder
     private func words(_ item: DeviceStatusItem) -> some View {
         if case .lastSeen(let date) = item {
-            RelativeTimeText(date) { "Last seen \($0)" }
+            RelativeTimeText(date) { String(localized: "Last seen \($0)") }
         } else {
             Text(item.text)
         }

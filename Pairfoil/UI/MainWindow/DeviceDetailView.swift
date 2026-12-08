@@ -104,7 +104,7 @@ private struct DropOverlay: View {
 /// Says what's missing and why, with the one button that turns it on.
 struct PermissionBanner: View {
     let systemImage: String
-    let message: String
+    let message: LocalizedStringKey
     let action: () -> Void
 
     var body: some View {
@@ -265,7 +265,7 @@ struct OnboardingView: View {
                     }
                 })
                 step(2, "Join the same Wi-Fi network as this Mac", detail: { EmptyView() })
-                step(3, "In KDE Connect, tap “\(DeviceIdentity.current?.deviceName ?? "this Mac")” and request pairing", detail: { EmptyView() })
+                step(3, "In KDE Connect, tap “\(DeviceIdentity.current?.deviceName ?? String(localized: "this Mac"))” and request pairing", detail: { EmptyView() })
             }
             .frame(width: 400, alignment: .leading)
 
@@ -295,7 +295,7 @@ struct OnboardingView: View {
         }
     }
 
-    private func step(_ number: Int, _ title: String, @ViewBuilder detail: () -> some View) -> some View {
+    private func step(_ number: Int, _ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: "\(number).circle.fill")
                 .font(.title3)
@@ -305,7 +305,7 @@ struct OnboardingView: View {
                 // "Step 1, Install KDE Connect…" in one stop; the store
                 // links under it stay links.
                 Text(title)
-                    .accessibilityLabel(Text("Step \(number), \(title)"))
+                    .accessibilityLabel(Text("Step \(number), \(Text(title))"))
                 detail()
             }
         }

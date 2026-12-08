@@ -58,9 +58,9 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .notConnected: "The phone isn't connected."
+            case .notConnected: String(localized: "The phone isn't connected.")
             case .refused(let message): message
-            case .timedOut: "The phone didn't start its file server. Check that KDE Connect's Filesystem expose plugin is on."
+            case .timedOut: String(localized: "The phone didn't start its file server. Check that KDE Connect's Filesystem expose plugin is on.")
             }
         }
     }

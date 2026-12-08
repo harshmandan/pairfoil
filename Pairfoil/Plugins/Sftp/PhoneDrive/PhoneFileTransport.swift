@@ -43,9 +43,9 @@ nonisolated enum PhoneFileError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notConnected(let reason): reason
-        case .rootIsVirtual: "Choose a storage location on the phone first."
+        case .rootIsVirtual: String(localized: "Choose a storage location on the phone first.")
         case .uploadIncomplete(let expected, let actual):
-            "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete."
+            String(localized: "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete.")
         }
     }
 }

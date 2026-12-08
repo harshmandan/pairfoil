@@ -65,14 +65,14 @@ extension PairfoilService {
     // MARK: - Notifications
     func showPairingRequestNotification(info: DeviceInfo, connection: DeviceConnection) {
         let content = UNMutableNotificationContent()
-        content.title = "Pairing Request"
+        content.title = String(localized: "Pairing Request")
         content.subtitle = info.deviceName
         // The same code KDE Connect shows on the phone. Comparing the two is
         // what tells the user nobody is in between.
         if let key = connection.verificationKey {
-            content.body = "Verification key: \(key)\nCheck that \(info.deviceName) shows the same key."
+            content.body = String(localized: "Verification key: \(key)\nCheck that \(info.deviceName) shows the same key.")
         } else {
-            content.body = "\(info.deviceName) wants to pair with this Mac."
+            content.body = String(localized: "\(info.deviceName) wants to pair with this Mac.")
         }
         content.sound = .default
         content.categoryIdentifier = "PAIRFOIL_PAIR_REQUEST_CATEGORY"
@@ -102,8 +102,8 @@ extension PairfoilService {
     func warnCertificateMismatch(_ info: DeviceInfo) {
         guard warnedMismatches.insert(info.deviceId).inserted else { return }
         let content = UNMutableNotificationContent()
-        content.title = "\(info.deviceName) Wasn't Connected"
-        content.body = "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again."
+        content.title = String(localized: "\(info.deviceName) Wasn't Connected")
+        content.body = String(localized: "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again.")
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: "kde_mismatch_\(info.deviceId)", content: content, trigger: nil))
     }

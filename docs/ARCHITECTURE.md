@@ -130,6 +130,20 @@ which sends a packet.
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
 
+## Text and translation
+
+- Words the user sees are localisable. A literal passed to `Text`, `Button`,
+  `Label` and other SwiftUI views already is; a component that takes words
+  takes a `LocalizedStringKey` (or `LocalizedStringResource` where it also
+  needs the words as a `String`). Words built in code, and those handed to
+  AppKit or UserNotifications, use `String(localized:)`.
+- Names, messages and anything else that comes from the phone are shown
+  as they are, and log messages stay in English.
+- The compiler extracts the strings (`SWIFT_EMIT_LOC_STRINGS`) and Xcode
+  adds them to `Pairfoil/Resources/Localizable.xcstrings` (and the Share
+  extension's own catalog) when it builds. The catalog is English only for
+  now.
+
 ## Adding a plugin
 
 1. Read the KDE plugin in `Vendor/kdeconnect-kde/plugins/<name>/`, including

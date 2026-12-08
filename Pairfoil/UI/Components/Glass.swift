@@ -77,7 +77,7 @@ extension View {
 
 /// A round glass button with a symbol, and optionally a caption under it.
 struct GlassCircleButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let systemImage: String
     var size: CGFloat = 44
     var isProminent = false
@@ -223,10 +223,10 @@ struct StatusPill: View {
 
 /// A section heading over a card.
 struct PanelHeader<Trailing: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     @ViewBuilder var trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+    init(_ title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
         self.title = title
         self.trailing = trailing()
     }
@@ -266,11 +266,11 @@ struct GlassPage<Content: View>: View {
 
 /// A titled card, with an optional note under it.
 struct GlassSection<Content: View>: View {
-    let title: String
-    var footer: String?
+    let title: LocalizedStringKey
+    var footer: LocalizedStringKey?
     @ViewBuilder var content: Content
 
-    init(_ title: String, footer: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, footer: LocalizedStringKey? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
         self.footer = footer
         self.content = content()

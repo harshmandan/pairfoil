@@ -100,13 +100,13 @@ struct OverviewPane: View {
 
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
-                    Button(isRinging ? "Ringing…" : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
+                    Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
                         device.findMyPhone()
                         isRinging = true
                     }
                     .symbolEffect(.variableColor.iterative, isActive: isRinging)
                     .disabled(isRinging)
-                    .help(isRinging ? "\(device.name) rings until someone taps it" : DeviceAction.findPhone.help(for: device))
+                    .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
                     .task(id: isRinging) {
                         guard isRinging else { return }
                         try? await Task.sleep(for: .seconds(10))

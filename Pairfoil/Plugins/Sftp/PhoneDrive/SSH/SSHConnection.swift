@@ -29,13 +29,13 @@ nonisolated enum SSHError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .protocolError(let detail): "SSH protocol error: \(detail)"
-        case .unsupported(let what): "The phone's file server uses \(what), which Pairfoil doesn't support."
-        case .hostKeyMismatch: "The phone's file server identified itself with a different key than before."
-        case .badHostKeySignature: "The phone's file server failed to prove its identity."
-        case .authenticationFailed: "The phone's file server refused the login."
-        case .disconnected(let reason): "The file connection closed: \(reason)"
-        case .channelFailed(let reason): "Couldn't start the file session: \(reason)"
+        case .protocolError(let detail): String(localized: "SSH protocol error: \(detail)")
+        case .unsupported(let what): String(localized: "The phone's file server uses \(what), which Pairfoil doesn't support.")
+        case .hostKeyMismatch: String(localized: "The phone's file server identified itself with a different key than before.")
+        case .badHostKeySignature: String(localized: "The phone's file server failed to prove its identity.")
+        case .authenticationFailed: String(localized: "The phone's file server refused the login.")
+        case .disconnected(let reason): String(localized: "The file connection closed: \(reason)")
+        case .channelFailed(let reason): String(localized: "Couldn't start the file session: \(reason)")
         }
     }
 }

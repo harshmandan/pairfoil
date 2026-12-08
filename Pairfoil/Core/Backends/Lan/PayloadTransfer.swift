@@ -53,23 +53,23 @@ enum PayloadError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .noPortAvailable:
-            return "No free port in range \(PayloadPort.min)-\(PayloadPort.max) for payload transfer."
+            return String(localized: "No free port in range \(PayloadPort.min)-\(PayloadPort.max) for payload transfer.")
         case .connectionTimeout:
-            return "Timed out waiting for the peer to connect for the payload transfer."
+            return String(localized: "Timed out waiting for the peer to connect for the payload transfer.")
         case .tlsHandshakeFailed(let status):
-            return "TLS handshake for payload transfer failed (status \(status))."
+            return String(localized: "TLS handshake for payload transfer failed (status \(status)).")
         case .socketFailure(let code):
-            return "Socket error during payload transfer (errno \(code))."
+            return String(localized: "Socket error during payload transfer (errno \(code)).")
         case .peerClosedEarly(let expected, let received):
-            return "Peer closed the payload stream early: expected \(expected) bytes, received \(received)."
+            return String(localized: "Peer closed the payload stream early: expected \(expected) bytes, received \(received).")
         case .fileUnreadable(let url):
-            return "Could not read file for transfer: \(url.lastPathComponent)"
+            return String(localized: "Could not read file for transfer: \(url.lastPathComponent)")
         case .fileUnwritable(let url):
-            return "Could not write received data to \(url.lastPathComponent)."
+            return String(localized: "Could not write received data to \(url.lastPathComponent).")
         case .certificateMismatch:
-            return "The payload peer presented a different certificate than the paired device."
+            return String(localized: "The payload peer presented a different certificate than the paired device.")
         case .cancelled:
-            return "Payload transfer cancelled."
+            return String(localized: "Payload transfer cancelled.")
         }
     }
 }

@@ -22,7 +22,7 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
         if !addresses.isEmpty {
             return addresses.joined(separator: ", ")
         }
-        return "Conversation \(threadId)"
+        return String(localized: "Conversation \(threadId)")
     }
 
     /// More than one other person takes part. The phone can list one

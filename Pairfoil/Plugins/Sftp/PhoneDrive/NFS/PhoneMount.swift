@@ -28,7 +28,7 @@ nonisolated enum MountError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .mountFailed(let detail): "Couldn't mount the phone: \(detail)"
+        case .mountFailed(let detail): String(localized: "Couldn't mount the phone: \(detail)")
         }
     }
 }

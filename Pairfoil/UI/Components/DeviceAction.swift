@@ -15,10 +15,10 @@ enum DeviceAction: CaseIterable {
     /// The short name, for a button or tile.
     var title: String {
         switch self {
-        case .findPhone: "Find Phone"
-        case .sendFiles: "Send Files"
-        case .sendClipboard: "Send Clipboard"
-        case .ping: "Ping"
+        case .findPhone: String(localized: "Find Phone")
+        case .sendFiles: String(localized: "Send Files")
+        case .sendClipboard: String(localized: "Send Clipboard")
+        case .ping: String(localized: "Ping")
         }
     }
 
@@ -26,10 +26,10 @@ enum DeviceAction: CaseIterable {
     /// "…" when it asks for more first.
     func menuTitle(for device: DeviceViewModel) -> String {
         switch self {
-        case .findPhone: "Ring \(device.name)"
-        case .sendFiles: "Send Files to \(device.name)…"
-        case .sendClipboard: "Send Clipboard to \(device.name)"
-        case .ping: "Ping \(device.name)"
+        case .findPhone: String(localized: "Ring \(device.name)")
+        case .sendFiles: String(localized: "Send Files to \(device.name)…")
+        case .sendClipboard: String(localized: "Send Clipboard to \(device.name)")
+        case .ping: String(localized: "Ping \(device.name)")
         }
     }
 
@@ -44,10 +44,10 @@ enum DeviceAction: CaseIterable {
 
     func help(for device: DeviceViewModel) -> String {
         switch self {
-        case .findPhone: "Ring \(device.name) at full volume"
-        case .sendFiles: "Choose files to send to \(device.name)"
-        case .sendClipboard: "Send this Mac's clipboard to \(device.name)"
-        case .ping: "Send a ping to \(device.name)"
+        case .findPhone: String(localized: "Ring \(device.name) at full volume")
+        case .sendFiles: String(localized: "Choose files to send to \(device.name)")
+        case .sendClipboard: String(localized: "Send this Mac's clipboard to \(device.name)")
+        case .ping: String(localized: "Send a ping to \(device.name)")
         }
     }
 

@@ -13,7 +13,7 @@ extension View {
         unpair: @escaping (Item) -> Void
     ) -> some View {
         confirmationDialog(
-            "Unpair \(item.wrappedValue.map(name) ?? "device")?",
+            item.wrappedValue.map { Text("Unpair \(name($0))?") } ?? Text("Unpair Device?"),
             isPresented: Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
             presenting: item.wrappedValue
         ) { device in

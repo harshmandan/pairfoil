@@ -123,7 +123,7 @@ private struct CommandEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 TextField("Name", text: $command.name, prompt: Text("Sleep Display"))
-                TextField("Command", text: $command.command, prompt: Text("pmset displaysleepnow"), axis: .vertical)
+                TextField("Command", text: $command.command, prompt: Text(verbatim: "pmset displaysleepnow"), axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .lineLimit(3...8)
             }

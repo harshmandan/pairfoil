@@ -102,7 +102,7 @@ final class TelephonyPlugin: PairfoilPlugin {
             ?? reported.flatMap { Self.isNumberText($0) ? $0 : nil }
         let contact = number.flatMap { PairfoilService.shared.contactsPlugin.contact(for: $0, on: deviceId) }
         let name = Self.contactName(reported: reported, number: number) ?? contact?.name
-        let who = name ?? number ?? "Unknown number"
+        let who = name ?? number ?? Self.unknownCaller
         let photo = packet.string(for: "phoneThumbnail").flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
             ?? contact?.photo
 
@@ -112,7 +112,7 @@ final class TelephonyPlugin: PairfoilPlugin {
             let caller = CallCard.Caller(
                 name: who, isContact: name != nil, number: name != nil ? number : nil,
                 photo: photo,
-                deviceName: connection.peerDeviceInfo?.deviceName ?? "your phone"
+                deviceName: connection.peerDeviceInfo?.deviceName ?? String(localized: "your phone")
             )
             switch event {
             case "ringing": card.ringing(deviceId: deviceId, caller: caller)
@@ -140,6 +140,10 @@ final class TelephonyPlugin: PairfoilPlugin {
         }
     }
 
+    /// Who a call or text is from when the phone gives neither a name nor
+    /// a number.
+    static var unknownCaller: String { String(localized: "Unknown number") }
+
     /// The phone's contact name, unless it's really a number. KDE Connect on
     /// Android puts the number in `contactName` when it may not read the
     /// phone's contacts; shown as a name, it would hide the name from
@@ -166,7 +170,7 @@ final class TelephonyPlugin: PairfoilPlugin {
         switch event {
         case "ringing":
             content.title = who
-            content.subtitle = "Incoming call"
+            content.subtitle = String(localized: "Incoming call")
             if let number { content.body = number }
             content.sound = .default
             content.interruptionLevel = .timeSensitive
@@ -174,21 +178,21 @@ final class TelephonyPlugin: PairfoilPlugin {
             content.userInfo = ["deviceId": deviceId]
         case "missedCall":
             content.title = who
-            content.subtitle = "Missed call"
+            content.subtitle = String(localized: "Missed call")
             if let number { content.body = number }
             content.sound = .default
             // Every banner names its phone, so unpairing it can take them down.
             content.userInfo = ["deviceId": deviceId]
         case "talking":
             content.title = who
-            content.subtitle = "Call in progress"
+            content.subtitle = String(localized: "Call in progress")
             content.userInfo = ["deviceId": deviceId]
         case "sms":
-            content.title = "Message from \(who)"
+            content.title = String(localized: "Message from \(who)")
             content.body = messageBody ?? ""
             content.userInfo = [
                 "deviceId": deviceId,
-                "phoneNumber": number ?? (who == "Unknown number" ? "" : who),
+                "phoneNumber": number ?? (who == unknownCaller ? "" : who),
                 "contactName": number == nil ? "" : who,
                 "text": messageBody ?? "",
                 smsMarker: true

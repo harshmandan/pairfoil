@@ -35,19 +35,19 @@ struct UpdateWindowView: View {
 
     private var title: String {
         switch controller.state {
-        case .available(let release), .installing(let release, _): "Pairfoil \(release.version) is available"
-        case .upToDate: "Pairfoil is up to date"
-        case .failed: "Update failed"
-        case .checking, .idle: "Checking for updates…"
+        case .available(let release), .installing(let release, _): String(localized: "Pairfoil \(release.version) is available")
+        case .upToDate: String(localized: "Pairfoil is up to date")
+        case .failed: String(localized: "Update failed")
+        case .checking, .idle: String(localized: "Checking for updates…")
         }
     }
 
     private var subtitle: String {
         switch controller.state {
-        case .available, .installing: "You have version \(controller.currentVersion)."
-        case .upToDate: "Version \(controller.currentVersion) is the newest version."
+        case .available, .installing: String(localized: "You have version \(controller.currentVersion).")
+        case .upToDate: String(localized: "Version \(controller.currentVersion) is the newest version.")
         case .failed(let message): message
-        case .checking, .idle: "Looking for a newer version on GitHub."
+        case .checking, .idle: String(localized: "Looking for a newer version on GitHub.")
         }
     }
 

@@ -20,8 +20,8 @@ nonisolated enum ADBError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled: "adb isn't installed. Install it with: brew install android-platform-tools"
-        case .unreachable(let detail): "Couldn't reach the phone over wireless debugging. \(detail)"
+        case .notInstalled: String(localized: "adb isn't installed. Install it with: brew install android-platform-tools")
+        case .unreachable(let detail): String(localized: "Couldn't reach the phone over wireless debugging. \(detail)")
         case .failed(let detail): detail
         }
     }

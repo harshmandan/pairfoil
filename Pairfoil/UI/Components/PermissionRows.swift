@@ -78,8 +78,8 @@ struct MacPermissionRows: View {
 }
 
 struct PermissionRow<Action: View>: View {
-    let title: String
-    let detail: String
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
     let systemImage: String
     let status: Permissions.Status
     @ViewBuilder var action: Action

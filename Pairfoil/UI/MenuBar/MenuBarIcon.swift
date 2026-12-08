@@ -22,8 +22,8 @@ enum MenuBarIcon {
         }
         image.isTemplate = true
         image.accessibilityDescription = count > 0
-            ? "\(count) waiting on your phone"
-            : (isConnected ? "Phone connected" : "No phone connected")
+            ? String(localized: "\(count) waiting on your phone")
+            : (isConnected ? String(localized: "Phone connected") : String(localized: "No phone connected"))
         return image
     }
 

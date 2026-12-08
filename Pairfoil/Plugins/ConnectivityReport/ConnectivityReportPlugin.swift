@@ -14,7 +14,7 @@ struct SignalStrength: Sendable, Equatable {
 
     /// Short label for the menu bar, e.g. "LTE" or "5G".
     var shortLabel: String {
-        networkType.isEmpty || networkType == "Unknown" ? "Cellular" : networkType
+        networkType.isEmpty || networkType == "Unknown" ? String(localized: "Cellular") : networkType
     }
 }
 

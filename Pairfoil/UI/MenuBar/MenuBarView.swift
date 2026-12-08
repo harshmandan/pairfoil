@@ -83,7 +83,7 @@ struct MenuBarView: View {
 
             VStack(spacing: 0) {
                 if let release = UpdateController.shared.availableRelease {
-                    MenuRow(title: "Update to Pairfoil \(release.version)…", systemImage: "arrow.down.circle") {
+                    MenuRow(title: "Update to Pairfoil \(release.version.description)…", systemImage: "arrow.down.circle") {
                         closePopover()
                         UpdateController.shared.showWindow()
                     }

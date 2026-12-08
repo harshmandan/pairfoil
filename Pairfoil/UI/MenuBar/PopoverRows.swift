@@ -168,10 +168,10 @@ struct PopoverMessageRow: View {
 /// A full-width row that highlights on hover or keyboard focus, like an
 /// NSMenu item, with a detail or its key equivalent at the trailing edge.
 struct MenuRow: View {
-    let title: String
+    let title: LocalizedStringResource
     let systemImage: String
     /// A count or state shown at the trailing edge ("3", "2 unread").
-    var detail: String?
+    var detail: LocalizedStringResource?
     /// The key pressed with Command, if the row has an equivalent.
     var shortcut: Character?
     let action: () -> Void
@@ -182,11 +182,14 @@ struct MenuRow: View {
     @FocusState private var hasOwnFocus: Bool
 
     private var trailing: String? {
-        detail ?? shortcut.map { "⌘\(String($0).uppercased())" }
+        detail.map { String(localized: $0) } ?? shortcut.map { "⌘\(String($0).uppercased())" }
     }
 
+    /// The row's name in the popover's focus and its order of rows.
+    private var id: String { String(localized: title) }
+
     private var isFocused: Bool {
-        popoverFocus.map { $0.wrappedValue == .row(title) } ?? hasOwnFocus
+        popoverFocus.map { $0.wrappedValue == .row(id) } ?? hasOwnFocus
     }
 
     /// Focus is drawn as a menu draws it, the row highlighted: the hover
@@ -223,7 +226,7 @@ struct MenuRow: View {
         // The whole row takes focus, as a menu item does, so the arrow
         // keys can move to it.
         .focusable()
-        .modifier(MenuRowFocus(popoverFocus: popoverFocus, ownFocus: $hasOwnFocus, title: title))
+        .modifier(MenuRowFocus(popoverFocus: popoverFocus, ownFocus: $hasOwnFocus, title: id))
         .focusEffectDisabled()
         // Return chooses the focused row, as in a menu. Space is left to
         // the button, which takes it when Keyboard Navigation is on.
@@ -233,11 +236,11 @@ struct MenuRow: View {
         }
         .onHover { isHovering = $0 }
         // In order down the popover, for the arrow keys to follow.
-        .preference(key: MenuRowOrder.self, value: [title])
+        .preference(key: MenuRowOrder.self, value: [id])
         // The title and its detail, not the "⌘Q" drawn for the eye:
         // VoiceOver read the glyphs, and announces the shortcut itself.
-        .accessibilityLabel(title)
-        .accessibilityValue(detail ?? "")
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(detail.map { Text($0) } ?? Text(verbatim: ""))
         .modifier(OptionalShortcut(key: shortcut))
     }
 }

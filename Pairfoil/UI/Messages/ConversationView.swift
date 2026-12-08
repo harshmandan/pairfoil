@@ -407,7 +407,7 @@ struct AttachmentView: View {
     }
 
     private var kind: String {
-        UTType(mimeType: attachment.mimeType)?.localizedDescription?.capitalized ?? "Attachment"
+        UTType(mimeType: attachment.mimeType)?.localizedDescription?.capitalized ?? String(localized: "Attachment")
     }
 
     var body: some View {
@@ -465,8 +465,8 @@ enum MessageDate {
     /// time, as in Messages ("Today 3:19 PM").
     static func stamp(_ date: Date) -> Text {
         let day: String = switch Self.day(of: date) {
-        case .today: "Today"
-        case .yesterday: "Yesterday"
+        case .today: String(localized: "Today")
+        case .yesterday: String(localized: "Yesterday")
         case .thisWeek: date.formatted(.dateTime.weekday(.wide))
         case .earlier: date.formatted(date: .abbreviated, time: .omitted)
         }
@@ -477,7 +477,7 @@ enum MessageDate {
     static func short(_ date: Date, now: Date = .now) -> String {
         switch day(of: date, now: now) {
         case .today: date.formatted(date: .omitted, time: .shortened)
-        case .yesterday: "Yesterday"
+        case .yesterday: String(localized: "Yesterday")
         case .thisWeek: date.formatted(.dateTime.weekday(.wide))
         case .earlier: date.formatted(date: .numeric, time: .omitted)
         }

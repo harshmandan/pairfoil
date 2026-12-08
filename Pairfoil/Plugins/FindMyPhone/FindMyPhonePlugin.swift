@@ -14,7 +14,7 @@ final class FindMyPhonePlugin: PairfoilPlugin {
     init() {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        let name = connection.peerDeviceInfo?.deviceName ?? "Your phone"
+        let name = connection.peerDeviceInfo?.deviceName ?? String(localized: "Your phone")
         MacRinger.shared.toggle(from: name)
     }
 

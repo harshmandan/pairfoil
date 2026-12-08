@@ -167,7 +167,7 @@ struct InitialsAvatar: View {
 /// an easy target, with nothing behind it but the list.
 struct SearchPill: View {
     @Binding var text: String
-    var prompt = "Search"
+    var prompt: LocalizedStringKey = "Search"
 
     var body: some View {
         HStack(spacing: 7) {

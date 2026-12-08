@@ -134,7 +134,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 $0.localURL = destinationURL
             }
 
-            notify(title: "File Received", body: "\(destinationURL.lastPathComponent) from \(deviceName)",
+            notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
                    userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""])
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
@@ -211,13 +211,13 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// in the Files pane a drop on the window opens, and a notification
     /// says so for a drop on the menu bar, where transfers aren't listed.
     private func refuseFolders(_ folders: [URL], deviceId: String, deviceName: String) {
-        let reason = "Folders and packages can't be sent. Send the files inside instead."
+        let reason = String(localized: "Folders and packages can't be sent. Send the files inside instead.")
         for folder in folders {
             addTransfer(TransferItem(deviceId: deviceId, deviceName: deviceName, filename: folder.lastPathComponent,
                                      totalBytes: 0, direction: .outgoing, status: .failed(reason), localURL: folder))
         }
-        let what = folders.count == 1 ? folders[0].lastPathComponent : "\(folders.count) folders"
-        notify(title: "Couldn't send \(what)", body: reason)
+        let what = folders.count == 1 ? folders[0].lastPathComponent : String(localized: "\(folders.count) folders")
+        notify(title: String(localized: "Couldn't send \(what)"), body: reason)
         PairfoilLog("[SharePlugin] Refused \(folders.count) folder(s) or package(s) for \(deviceName)")
     }
 
@@ -384,7 +384,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         // the phone as a clipboard change, and joins the phone's recent copies.
         PairfoilService.shared.clipboardPlugin.acceptShared(text, from: deviceId)
         PairfoilLog("[SharePlugin] Received shared text (\(text.count) characters) from \(deviceName)")
-        notify(title: "Text Received from \(deviceName)", body: text, userInfo: ["deviceId": deviceId])
+        notify(title: String(localized: "Text Received from \(deviceName)"), body: text, userInfo: ["deviceId": deviceId])
     }
 
     /// Links a phone may open on this Mac, as KDE Connect desktop allows.
@@ -399,7 +399,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             PairfoilLog("[SharePlugin] Not opening a \(url.scheme ?? "schemeless") link from \(deviceName)")
         }
         PairfoilLog("[SharePlugin] Received a \(url.scheme ?? "schemeless") link from \(deviceName)")
-        notify(title: "Link Received from \(deviceName)", body: url.absoluteString, userInfo: ["deviceId": deviceId])
+        notify(title: String(localized: "Link Received from \(deviceName)"), body: url.absoluteString, userInfo: ["deviceId": deviceId])
     }
 
     /// A banner about something from a device names it in `userInfo`

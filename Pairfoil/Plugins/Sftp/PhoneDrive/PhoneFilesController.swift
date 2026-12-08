@@ -17,8 +17,8 @@ enum PhoneFilesMethod: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .sftp: "KDE Connect (SFTP)"
-        case .adb: "ADB (wireless debugging)"
+        case .sftp: String(localized: "KDE Connect (SFTP)")
+        case .adb: String(localized: "ADB (wireless debugging)")
         }
     }
 }
@@ -206,7 +206,7 @@ final class PhoneFilesController {
         guard method(for: deviceId) == .adb else { return nil }
         let address = adbAddress(for: deviceId)
         guard address.contains(":") else {
-            adbProblem[deviceId] = "Enter the address and port from Wireless debugging."
+            adbProblem[deviceId] = String(localized: "Enter the address and port from Wireless debugging.")
             return nil
         }
         guard isADBInstalled else {
@@ -343,8 +343,8 @@ final class PhoneFilesController {
             // Finder may have finished with the file already, so this is
             // the only place the failure shows.
             let content = UNMutableNotificationContent()
-            content.title = "Couldn't Copy \(name) to \(drive)"
-            content.body = "The phone kept its earlier version, if it had one. \(reason)"
+            content.title = String(localized: "Couldn't Copy \(name) to \(drive)")
+            content.body = String(localized: "The phone kept its earlier version, if it had one. \(reason)")
             content.userInfo = ["deviceId": deviceId]
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
@@ -368,10 +368,10 @@ final class PhoneFilesController {
             if !Task.isCancelled { NSApp.abortModal() }
         }
         let alert = NSAlert()
-        alert.messageText = files == 1 ? "Finishing a Copy to \(drives)" : "Finishing \(files) Copies to \(drives)"
-        alert.informativeText = "Pairfoil quits by itself as soon as they're done. If you quit now, the phone keeps what it had before these copies."
-        alert.addButton(withTitle: "Don't Quit")
-        alert.addButton(withTitle: "Quit Now")
+        alert.messageText = files == 1 ? String(localized: "Finishing a Copy to \(drives)") : String(localized: "Finishing \(files) Copies to \(drives)")
+        alert.informativeText = String(localized: "Pairfoil quits by itself as soon as they're done. If you quit now, the phone keeps what it had before these copies.")
+        alert.addButton(withTitle: String(localized: "Don't Quit"))
+        alert.addButton(withTitle: String(localized: "Quit Now"))
         let response = alert.runModal()
         switch response {
         case .abort:
@@ -430,7 +430,8 @@ actor PhoneFilesRouter {
                 return result
             } catch let error as ADBError {
                 if case .failed = error { throw error }
-                report(error.localizedDescription + " Using KDE Connect instead.")
+                report(String(localized: "\(error.localizedDescription) Using KDE Connect instead.",
+                              comment: "After why ADB failed for the phone drive"))
             }
         }
         return try await operation(sftp)

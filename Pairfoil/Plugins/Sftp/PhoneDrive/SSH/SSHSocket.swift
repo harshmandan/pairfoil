@@ -15,9 +15,9 @@ nonisolated enum SSHSocketError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .connectFailed(let reason): "Couldn't connect: \(reason)"
-        case .closed: "The connection closed."
-        case .timedOut: "The connection timed out."
+        case .connectFailed(let reason): String(localized: "Couldn't connect: \(reason)")
+        case .closed: String(localized: "The connection closed.")
+        case .timedOut: String(localized: "The connection timed out.")
         }
     }
 }

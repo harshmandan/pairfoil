@@ -101,7 +101,7 @@ struct GeneralSettings: View {
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
                 }
-                LabeledContent("Listening on", value: "Port \(viewModel.listeningPort)")
+                LabeledContent("Listening on", value: String(localized: "Port \(viewModel.listeningPort)"))
             }
         }
         .formStyle(.grouped)
@@ -183,12 +183,12 @@ private struct TailscaleSection: View {
     private var statusText: String {
         switch viewModel.tailscaleStatus {
         case .notInstalled:
-            return "Not installed"
+            return String(localized: "Not installed")
         case .notRunning:
-            return "Not connected"
+            return String(localized: "Not connected")
         case .running(let selfIP, let phones):
-            if phones.isEmpty { return "Connected as \(selfIP), no phones online" }
-            return "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))"
+            if phones.isEmpty { return String(localized: "Connected as \(selfIP), no phones online") }
+            return String(localized: "Connected as \(selfIP) · \(phones.map(\.name).formatted(.list(type: .and)))")
         }
     }
 }

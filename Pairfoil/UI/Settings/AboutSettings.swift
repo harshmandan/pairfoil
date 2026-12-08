@@ -42,7 +42,8 @@ struct AboutSettings: View {
 
             Section {
                 LabeledContent("Source code") {
-                    Link("github.com/harshmandan/pairfoil", destination: PairfoilCredits.sourceURL)
+                    // An address, not words: nothing to translate.
+                    Link(destination: PairfoilCredits.sourceURL) { Text(verbatim: "github.com/harshmandan/pairfoil") }
                 }
                 LabeledContent("Found a bug?") {
                     Link("Report an issue", destination: PairfoilCredits.issuesURL)
@@ -65,7 +66,7 @@ struct AboutSettings: View {
             Text("Pairfoil \(release.version.description) is available.")
         } else if let date = updates.lastChecked {
             // Settings can stay open for hours; "now" mustn't stay "now".
-            RelativeTimeText(date) { "Last checked \($0)." }
+            RelativeTimeText(date) { String(localized: "Last checked \($0).") }
         } else {
             Text("Not checked yet.")
         }

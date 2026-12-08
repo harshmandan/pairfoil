@@ -16,7 +16,7 @@ final class PingPlugin: PairfoilPlugin {
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
 
         let content = UNMutableNotificationContent()
-        content.title = "Ping from \(deviceName)"
+        content.title = String(localized: "Ping from \(deviceName)")
         content.body = message
         content.sound = .default
         // Names its phone, so unpairing it can take the banner down.

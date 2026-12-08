@@ -28,10 +28,10 @@ enum MenuBarMessages {
     static func preview(sender: String, snippet: String, unreadCount: Int, hidesPreviews: Bool) -> Preview {
         if hidesPreviews {
             let count = max(1, unreadCount)
-            return Preview(title: "New Message", snippet: count == 1 ? "1 unread message" : "\(count) unread messages")
+            return Preview(title: String(localized: "New Message"), snippet: count == 1 ? String(localized: "1 unread message") : String(localized: "\(count) unread messages"))
         }
         let sender = sender.trimmingCharacters(in: .whitespacesAndNewlines)
         let snippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Preview(title: sender.isEmpty ? "Message" : sender, snippet: snippet.isEmpty ? "Attachment" : snippet)
+        return Preview(title: sender.isEmpty ? String(localized: "Message") : sender, snippet: snippet.isEmpty ? String(localized: "Attachment") : snippet)
     }
 }

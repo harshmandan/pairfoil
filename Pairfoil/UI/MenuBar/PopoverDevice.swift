@@ -83,6 +83,6 @@ struct PopoverActions: View {
     /// way it goes.
     private func help(for action: DeviceAction) -> String {
         guard action == .sendClipboard else { return action.help(for: device) }
-        return clipboardPreview.flatMap { $0.isEmpty ? nil : "Send “\($0)” to \(device.name)" } ?? "Nothing copied on this Mac"
+        return clipboardPreview.flatMap { $0.isEmpty ? nil : String(localized: "Send “\($0)” to \(device.name)") } ?? String(localized: "Nothing copied on this Mac")
     }
 }

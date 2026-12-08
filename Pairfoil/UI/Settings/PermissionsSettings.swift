@@ -72,7 +72,7 @@ private struct PhoneFileAccessRow: View {
         }
     }
 
-    private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> String {
+    private func detail(_ state: PhoneFilesController.DriveState, _ answer: PhoneFileAccess.Answer?) -> LocalizedStringKey {
         if state != .turnedOff {
             switch answer {
             case .refused(let message) where Self.isPermissionError(message):
@@ -100,7 +100,7 @@ private struct PhoneFileAccessRow: View {
         }
     }
 
-    private static func allFilesAccessHelp(_ deviceName: String) -> String {
+    private static func allFilesAccessHelp(_ deviceName: String) -> LocalizedStringKey {
         "KDE Connect on \(deviceName) isn't allowed to share its storage. On the phone, open Settings › Apps › Special app access › All files access, and turn on KDE Connect."
     }
 

@@ -23,6 +23,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private let images: NotificationImages
     private var imageTracker = NotificationImageTracker()
+    private var deduper = NotificationDeduper()
     /// Holds one file of glyphs per device.
     private let glyphsDirectory: URL
 
@@ -33,9 +34,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// Tests pass their own folders so they never touch the real caches.
     init(imagesDirectory: URL? = NotificationImages.defaultDirectory,
-         glyphsDirectory: URL = DeviceStorage.standard.appGlyphsRoot) {
+         glyphsDirectory: URL = DeviceStorage.standard.appGlyphsRoot,
+         preferences: NotificationPreferences = .shared) {
         images = NotificationImages(directory: imagesDirectory)
         self.glyphsDirectory = glyphsDirectory
+        self.preferences = preferences
         super.init()
         setupNotificationCategories()
         UNUserNotificationCenter.current().delegate = self
@@ -50,22 +53,26 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
+    private static let muteAppAction = "PAIRFOIL_MUTE_APP_ACTION"
+    private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "Reply"), options: [],
                                                   textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
         let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: String(localized: "Dismiss on Phone"), options: [.destructive])
         let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
+        // Last, after the actions on the notification itself.
+        let mute = UNNotificationAction(identifier: Self.muteAppAction, title: String(localized: "Mute This App on This Mac"), options: [])
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
         }
         // Reply is offered only where the phone offered it; typing into a
         // field that goes nowhere loses the text.
         UNUserNotificationCenter.current().setNotificationCategories([
-            category(Self.plainCategory, [dismiss]),
-            category(Self.replyCategory, [reply, dismiss]),
-            category(Self.codeCategory, [copyCode, dismiss]),
-            category(Self.codeReplyCategory, [copyCode, reply, dismiss]),
+            category(Self.plainCategory, [dismiss, mute]),
+            category(Self.replyCategory, [reply, dismiss, mute]),
+            category(Self.codeCategory, [copyCode, dismiss, mute]),
+            category(Self.codeReplyCategory, [copyCode, reply, dismiss, mute]),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
                 UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
                 UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
@@ -129,6 +136,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private func startSync(deviceId: String, connection: DeviceConnection) {
         syncingDevices.insert(deviceId)
+        // Kept on purpose, though `request` is called deprecated: what KDE
+        // deprecated is a phone asking a desktop for its notifications (KDE's
+        // plugin warns "Maybe the paired client is very old?" on receiving
+        // one). KDE Connect for Android still sends what it's already
+        // showing only when asked this way (its NotificationsPlugin answers
+        // `request: true` with every active notification, silent), nothing
+        // replaces it, and KDE's desktop still sends it on every connect.
+        // Without it, notifications already on the phone never appear here.
         connection.send(packet: NetworkPacket(
             type: PacketType.notificationRequest,
             body: ["request": true]
@@ -151,6 +166,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 startSync(deviceId: deviceId, connection: connection)
             } else if !enabled, syncingDevices.remove(deviceId) != nil {
                 imageTracker.removeDevice(deviceId)
+                deduper.removeDevice(deviceId)
                 notifications[deviceId] = nil
                 removeDeliveredBanners(deviceId: deviceId, keepingListed: false)
             }
@@ -185,6 +201,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 activeConnections.removeValue(forKey: deviceId)
                 syncingDevices.remove(deviceId)
                 imageTracker.removeDevice(deviceId)
+                // The phone resends what it shows, copies included, when it's back.
+                deduper.removeDevice(deviceId)
                 // The artwork cache stays: after a reconnect the phone names
                 // pictures it already sent by hash and doesn't send them again.
                 // The phone re-sends everything it is still showing on reconnect.
@@ -199,6 +217,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         activeConnections.removeValue(forKey: deviceId)
         syncingDevices.remove(deviceId)
         imageTracker.removeDevice(deviceId)
+        deduper.removeDevice(deviceId)
+        preferences.forget(deviceId: deviceId)
         if notifications[deviceId] != nil { notifications[deviceId] = nil }
         if appGlyphs[deviceId] != nil { appGlyphs[deviceId] = nil }
         images.removeDevice(deviceId)
@@ -269,6 +289,28 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         }
     }
 
+    // MARK: - Muted apps
+
+    /// Stops banners and sounds for this notification's app from this phone.
+    func muteApp(of notification: PhoneNotification) {
+        muteApp(key: notification.glyphKey, name: notification.appName, deviceId: notification.deviceId)
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
+    }
+
+    /// Mutes the app and clears the banners it already left in
+    /// Notification Center; its notifications stay in the list.
+    private func muteApp(key: String, name: String, deviceId: String) {
+        preferences.mute(key: key, name: name, deviceId: deviceId)
+        let banners = (notifications[deviceId] ?? [])
+            .filter { $0.glyphKey == key }
+            .map { Self.identifier(deviceId: deviceId, id: $0.id) }
+        if !banners.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: banners) }
+        PairfoilLog("[NotificationPlugin] Muted \(name) on this Mac")
+    }
+
     /// Presses one of the notification's own buttons on the phone.
     func perform(_ action: String, on notification: PhoneNotification) {
         guard let connection = activeConnections[notification.deviceId] else { return }
@@ -285,10 +327,13 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     private func dismiss(id: String, deviceId: String, over connection: DeviceConnection?) {
-        connection?.send(packet: NetworkPacket(
-            type: PacketType.notificationRequest,
-            body: ["cancel": id]
-        ))
+        let copies = notifications[deviceId]?.first { $0.id == id }.map { deduper.takeCopies(of: $0) } ?? []
+        for target in [id] + copies {
+            connection?.send(packet: NetworkPacket(
+                type: PacketType.notificationRequest,
+                body: ["cancel": target]
+            ))
+        }
         removeLocally(id: id, deviceId: deviceId)
     }
 
@@ -336,16 +381,37 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         guard let notifId = packet.string(for: "id") else { return }
 
         if isCancel {
+            let listed = notifications[deviceId]?.first { $0.id == notifId }
             removeLocally(id: notifId, deviceId: deviceId)
+            // A copy hidden behind it is still on the phone: listed now, quietly.
+            if let standIn = deduper.removed(id: notifId, deviceId: deviceId, listedItem: listed) {
+                var list = notifications[deviceId] ?? []
+                list.append(standIn)
+                list.sort { $0.date > $1.date }
+                notifications[deviceId] = list
+            }
             return
         }
 
-        let silent = packet.bool(for: "silent")
         let item = Self.notification(from: packet, id: notifId, deviceId: deviceId,
                                      image: images.image(deviceId: deviceId, hash: packet.string(for: "payloadHash")))
         rememberGlyph(of: item)
         var list = notifications[deviceId] ?? []
-        let isUpdate = list.contains { $0.id == notifId }
+        let previous = list.first { $0.id == notifId }
+        let isUpdate = previous != nil
+        // The phone marks an update that shouldn't alert again (a download's
+        // progress, a timer) and the current notifications it sends on
+        // request as silent. The deduper also quiets a repeat of the same
+        // words, and hides a second copy of one already listed.
+        let silent: Bool
+        switch deduper.handle(item, previous: previous, listed: list, silent: packet.bool(for: "silent"), now: Date()) {
+        case .hide:
+            PairfoilLog("[NotificationPlugin] Skipped a copy of a notification from \(item.appName) already shown")
+            return
+        case .list(let alerts):
+            // A muted app's notifications are listed but never alert.
+            silent = !alerts || preferences.isMuted(item)
+        }
         list.removeAll { $0.id == notifId }
         list.insert(item, at: 0)
         list.sort { $0.date > $1.date }
@@ -356,9 +422,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         let waitForImage = !silent && !suppressNativeDuplicate && item.imageData == nil && Self.expectsImage(packet)
         let token = imageTracker.begin(key, packetId: packet.id, hash: packet.string(for: "payloadHash"), waiting: waitForImage)
 
-        // The phone marks an update that shouldn't alert again (a download's
-        // progress, a timer) and the current notifications it sends on
-        // request as silent. An update still refreshes its banner, quietly.
+        // An update that doesn't alert still refreshes its banner, quietly.
         if silent {
             if isUpdate, !suppressNativeDuplicate { updateDeliveredBanner(item) }
             return
@@ -507,11 +571,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private func post(_ item: PhoneNotification, quietly: Bool = false) {
         // Recheck after an image wait: WhatsApp may have launched meanwhile.
-        guard !NativeNotificationFilter.shouldSuppress(item) else { return }
+        // Also rechecked: the app may have been muted during an image wait.
+        guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item) else { return }
         let content = UNMutableNotificationContent()
         content.title = item.title.isEmpty ? item.appName : "\(item.appName): \(item.title)"
         content.body = item.text
-        content.sound = quietly ? nil : .default
+        content.sound = quietly ? nil : NotificationPreferences.notificationSound(for: preferences.sound)
         if quietly { content.interruptionLevel = .passive }
         // A chat's banners stack together in Notification Center.
         content.threadIdentifier = "\(item.deviceId)|\(item.threadKey)"
@@ -523,7 +588,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             "title": item.title,
             "text": item.text,
             "replyId": item.replyId ?? "",
-            "code": item.code ?? ""
+            "code": item.code ?? "",
+            // What Mute This App mutes, as the Notifications pane names it.
+            "appKey": item.glyphKey,
         ]
         if let code = item.code {
             content.subtitle = UserDefaults.standard.bool(forKey: OneTimeCode.autoCopyKey)
@@ -554,6 +621,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                     && self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true
                     && TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true
                     && !NativeNotificationFilter.shouldSuppress(item)
+                    && (quietly || !self.preferences.isMuted(item))
             }
             guard isStillWanted() else { return }
             do {
@@ -619,6 +687,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
            response.actionIdentifier == SharePlugin.showInFinderAction
             || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
             SharePlugin.showReceivedFiles(from: userInfo)
+            return
+        }
+
+        // Muting is this Mac's own setting, so it needs no connection either.
+        if response.actionIdentifier == Self.muteAppAction {
+            if let deviceId = userInfo["deviceId"] as? String, let key = userInfo["appKey"] as? String {
+                muteApp(key: key, name: userInfo["appName"] as? String ?? key, deviceId: deviceId)
+            }
             return
         }
 

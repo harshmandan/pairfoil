@@ -90,8 +90,13 @@ private final class SentTexts: DeviceActions {
     func markThreadRead(_ threadId: Int64, on deviceId: String) {}
     func setPhoneVolume(_ volume: Int, deviceId: String) {}
     func mediaAction(_ action: String, deviceId: String) {}
+    func setMediaLoopStatus(_ status: String, deviceId: String) {}
+    func setMediaShuffle(_ on: Bool, deviceId: String) {}
+    func seekMedia(toMilliseconds position: Int, deviceId: String) {}
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {}
     func reply(to notification: PhoneNotification, text: String) {}
     func dismiss(_ notification: PhoneNotification) {}
     func perform(_ action: String, on notification: PhoneNotification) {}
+    func muteApp(of notification: PhoneNotification) {}
+    func unmuteApp(of notification: PhoneNotification) {}
 }

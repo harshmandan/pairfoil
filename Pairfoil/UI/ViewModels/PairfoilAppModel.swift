@@ -390,6 +390,7 @@ final class PairfoilAppModel {
             update(dev, \.nowPlayingArtist, nowPlaying?.artist)
             update(dev, \.nowPlayingAlbum, nowPlaying?.album)
             update(dev, \.nowPlayingIsPlaying, nowPlaying?.isPlaying ?? false)
+            update(dev, \.nowPlayingTrack, nowPlaying)
             update(dev, \.mediaPlayers, media?.players ?? [])
             update(dev, \.currentMediaPlayer, nowPlaying?.player)
             dev.setAlbumArt(media?.albumArt)

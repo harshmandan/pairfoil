@@ -17,6 +17,9 @@ struct SettingsView: View {
             Tab("Devices", systemImage: "iphone.gen3") {
                 DevicesSettings(viewModel: viewModel)
             }
+            Tab("Notifications", systemImage: "bell.badge") {
+                NotificationsSettings(viewModel: viewModel)
+            }
             Tab("Files", systemImage: "folder") {
                 FilesSettings(viewModel: viewModel)
             }

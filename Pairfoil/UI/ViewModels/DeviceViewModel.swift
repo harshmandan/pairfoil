@@ -36,6 +36,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     var nowPlayingArtist: String?
     var nowPlayingAlbum: String?
     var nowPlayingIsPlaying = false
+    /// The shown track's position, speed, repeat and shuffle. Apart from the
+    /// fields above so only the progress bar and its buttons redraw when
+    /// the phone reports a new position.
+    var nowPlayingTrack: NowPlaying?
     /// The phone's media apps, and the one shown.
     var mediaPlayers: [String] = []
     var currentMediaPlayer: String?
@@ -319,6 +323,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
     func nextMedia() { actions?.mediaAction("Next", deviceId: id) }
     func previousMedia() { actions?.mediaAction("Previous", deviceId: id) }
+    /// Moves repeat on a step: off, one, all, off.
+    func cycleMediaLoopStatus() {
+        actions?.setMediaLoopStatus(NowPlaying.loopStatus(after: nowPlayingTrack?.loopStatus), deviceId: id)
+    }
+    func toggleMediaShuffle() { actions?.setMediaShuffle(!(nowPlayingTrack?.shuffle ?? false), deviceId: id) }
+    func seekMedia(toMilliseconds position: Int) { actions?.seekMedia(toMilliseconds: position, deviceId: id) }
     func reply(to notification: PhoneNotification, text: String) { actions?.reply(to: notification, text: text) }
     func dismiss(_ notification: PhoneNotification) { actions?.dismiss(notification) }
     /// The app's glyph for a notification: by package, else by the app
@@ -330,6 +340,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
+    /// Read from the shared preferences, which views observe, so a mute
+    /// made from a banner shows here at once.
+    func isMuted(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isMuted(notification) }
+    func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
+        if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }
+    }
 }
 
 #if DEBUG
@@ -366,6 +382,11 @@ extension DeviceViewModel {
         phone.nowPlayingArtist = "M83"
         phone.nowPlayingAlbum = "Hurry Up, We're Dreaming"
         phone.nowPlayingIsPlaying = true
+        var track = NowPlaying(player: "Spotify", title: "Midnight City", artist: "M83", length: 243_000, position: 81_000,
+                               isPlaying: true, canSeek: true)
+        track.loopStatus = "None"
+        track.shuffle = false
+        phone.nowPlayingTrack = track
         phone.transfers = [
             TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "IMG_2041.HEIC", totalBytes: 3_420_000, transferredBytes: 2_100_000, direction: .incoming, status: .transferring, progress: 0.61),
             TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Quarterly Report.pdf", totalBytes: 15_420_000, transferredBytes: 15_420_000, direction: .outgoing, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-900)),

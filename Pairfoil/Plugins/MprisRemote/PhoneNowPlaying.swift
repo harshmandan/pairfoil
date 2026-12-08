@@ -55,17 +55,24 @@ final class PhoneNowPlaying {
     }
 
     /// The Now Playing fields for a phone's track, artwork aside.
-    nonisolated static func info(for track: NowPlaying) -> [String: Any] {
+    /// `now` is when the info is handed over: macOS runs the elapsed time on
+    /// from then at the playback rate, so both must be the phone's.
+    nonisolated static func info(for track: NowPlaying, at now: Date = Date()) -> [String: Any] {
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.title,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-            MPNowPlayingInfoPropertyPlaybackRate: track.isPlaying ? 1.0 : 0.0,
+            // At 1 for a podcast playing at 2x, the scrubber in Control
+            // Center fell behind by a second every second.
+            MPNowPlayingInfoPropertyPlaybackRate: track.isPlaying ? track.rate : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
         if !track.artist.isEmpty { info[MPMediaItemPropertyArtist] = track.artist }
         if !track.album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = track.album }
         if track.length > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = Double(track.length) / 1000
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(min(max(track.position, 0), track.length)) / 1000
+            // The update can come a moment after the report (it's throttled),
+            // so the position is run forward to now.
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(min(max(track.position(at: now), 0), track.length)) / 1000
         } else {
             info[MPNowPlayingInfoPropertyIsLiveStream] = true
         }
@@ -102,6 +109,29 @@ final class PhoneNowPlaying {
         commands.nextTrackCommand.isEnabled = track.canGoNext
         commands.previousTrackCommand.isEnabled = track.canGoPrevious
         commands.changePlaybackPositionCommand.isEnabled = track.canSeek && track.length > 0
+        // Only for a player that reports them; one that doesn't would
+        // ignore the change and the switch would lie.
+        commands.changeRepeatModeCommand.isEnabled = track.loopStatus != nil
+        commands.changeRepeatModeCommand.currentRepeatType = Self.repeatType(for: track.loopStatus)
+        commands.changeShuffleModeCommand.isEnabled = track.shuffle != nil
+        commands.changeShuffleModeCommand.currentShuffleType = track.shuffle == true ? .items : .off
+    }
+
+    /// MPRIS loop status as macOS's repeat type, and back.
+    nonisolated static func repeatType(for loopStatus: String?) -> MPRepeatType {
+        switch loopStatus {
+        case "Track": .one
+        case "Playlist": .all
+        default: .off
+        }
+    }
+
+    nonisolated static func loopStatus(for repeatType: MPRepeatType) -> String {
+        switch repeatType {
+        case .one: "Track"
+        case .all: "Playlist"
+        default: "None"
+        }
     }
 
     private func clear() {
@@ -115,7 +145,8 @@ final class PhoneNowPlaying {
         let commands = MPRemoteCommandCenter.shared()
         for command in [commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand,
                         commands.nextTrackCommand, commands.previousTrackCommand,
-                        commands.changePlaybackPositionCommand] as [MPRemoteCommand] {
+                        commands.changePlaybackPositionCommand, commands.changeRepeatModeCommand,
+                        commands.changeShuffleModeCommand] as [MPRemoteCommand] {
             command.isEnabled = false
         }
     }
@@ -143,6 +174,18 @@ final class PhoneNowPlaying {
                   let event = event as? MPChangePlaybackPositionCommandEvent,
                   let connection = PairfoilService.shared.connection(for: deviceId, plugin: .mprisremote) else { return .commandFailed }
             PairfoilService.shared.mediaControlPlugin.setPosition(milliseconds: Int(event.positionTime * 1000), connection: connection)
+            return .success
+        }
+        commands.changeRepeatModeCommand.addTarget { [weak self] event in
+            guard let deviceId = self?.deviceId,
+                  let event = event as? MPChangeRepeatModeCommandEvent else { return .commandFailed }
+            PairfoilService.shared.setMediaLoopStatus(Self.loopStatus(for: event.repeatType), deviceId: deviceId)
+            return .success
+        }
+        commands.changeShuffleModeCommand.addTarget { [weak self] event in
+            guard let deviceId = self?.deviceId,
+                  let event = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
+            PairfoilService.shared.setMediaShuffle(event.shuffleType != .off, deviceId: deviceId)
             return .success
         }
     }

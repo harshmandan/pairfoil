@@ -97,9 +97,11 @@ final class TelephonyPlugin: PairfoilPlugin {
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
         // contacts; otherwise the number.
-        let number = packet.string(for: "phoneNumber")
+        let reported = packet.string(for: "contactName")
+        let number = packet.string(for: "phoneNumber").flatMap { $0.isEmpty ? nil : $0 }
+            ?? reported.flatMap { Self.isNumberText($0) ? $0 : nil }
         let contact = number.flatMap { PairfoilService.shared.contactsPlugin.contact(for: $0, on: deviceId) }
-        let name = packet.string(for: "contactName").flatMap { $0.isEmpty ? nil : $0 } ?? contact?.name
+        let name = Self.contactName(reported: reported, number: number) ?? contact?.name
         let who = name ?? number ?? "Unknown number"
         let photo = packet.string(for: "phoneThumbnail").flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
             ?? contact?.photo
@@ -135,6 +137,23 @@ final class TelephonyPlugin: PairfoilPlugin {
                 PairfoilLog("[TelephonyPlugin] Failed to post notification: \(error)")
             }
         }
+    }
+
+    /// The phone's contact name, unless it's really a number. KDE Connect on
+    /// Android puts the number in `contactName` when it may not read the
+    /// phone's contacts; shown as a name, it would hide the name from
+    /// Pairfoil's own copy of the contacts and be labelled as a contact.
+    static func contactName(reported: String?, number: String?) -> String? {
+        guard let name = reported?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        if isNumberText(name) { return nil }
+        if let number, ContactBook.isSameNumber(name, number) { return nil }
+        return name
+    }
+
+    /// Digits and phone punctuation only, in any script's digits: what a
+    /// number looks like however the phone formatted it ("+1 (555) 010-9999").
+    static func isNumberText(_ text: String) -> Bool {
+        text.contains(where: \.isNumber) && !text.contains(where: \.isLetter)
     }
 
     /// The banner for a call event, or nil for an event Pairfoil doesn't show.

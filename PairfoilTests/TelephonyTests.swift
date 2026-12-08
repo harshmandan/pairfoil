@@ -47,6 +47,28 @@ final class FakeCallCard: CallCardShowing {
         #expect(media.status == .notPlaying(app: "com.apple.Music"))
     }
 
+    @Test func aNumberIsNotAContactName() {
+        // Android without contacts permission sends the number as the name.
+        #expect(TelephonyPlugin.contactName(reported: "+15550109999", number: "+15550109999") == nil)
+        // Formatted differently from phoneNumber, still the same number.
+        #expect(TelephonyPlugin.contactName(reported: "+1 (555) 010-9999", number: "5550109999") == nil)
+        #expect(TelephonyPlugin.contactName(reported: "06 12 34 56 78", number: "+33612345678") == nil)
+        // A number with no phoneNumber beside it.
+        #expect(TelephonyPlugin.contactName(reported: "555-0109", number: nil) == nil)
+        #expect(TelephonyPlugin.contactName(reported: "  ", number: "555") == nil)
+        #expect(TelephonyPlugin.contactName(reported: nil, number: "555") == nil)
+    }
+
+    @Test func aRealNameIsKept() {
+        #expect(TelephonyPlugin.contactName(reported: "Ada Lovelace", number: "+15550109999") == "Ada Lovelace")
+        #expect(TelephonyPlugin.contactName(reported: "Mum 2", number: "+15550109999") == "Mum 2")
+        #expect(TelephonyPlugin.contactName(reported: "近藤", number: "09012345678") == "近藤")
+        #expect(TelephonyPlugin.isNumberText("+44 20 7946 0958"))
+        #expect(TelephonyPlugin.isNumberText("٠١٢٣٤٥٦٧٨٩"))
+        #expect(!TelephonyPlugin.isNumberText("Bank"))
+        #expect(!TelephonyPlugin.isNumberText("AX-HDFCBK"))
+    }
+
     @Test func aDropLeavesOtherPhonesCallsAlone() {
         let pauser = FakeMedia(.unknown).pauser()
         let card = FakeCallCard()

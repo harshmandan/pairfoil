@@ -21,6 +21,9 @@ struct GeneralSettings: View {
     @AppStorage(CallCard.settingKey) private var showCallCard = true
     @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
     @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
+    @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
+    @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
+    @AppStorage(LockDevicePlugin.settingKey) private var phoneCanLock = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
 
@@ -68,6 +71,10 @@ struct GeneralSettings: View {
                     Text("The menu bar shows only how many texts are waiting in each conversation.")
                 }
                 .disabled(!showsUnreadMessages)
+                Toggle(isOn: $showsBatteryInMenuBar) {
+                    Text("Show your phone's battery in the menu bar")
+                    Text("Puts your phone's charge next to Pairfoil's icon while it's connected.")
+                }
                 Toggle(isOn: $showPhoneNowPlaying) {
                     Text("Show the phone's music in Now Playing")
                     Text("What's playing on your phone appears in Control Center and the menu bar's Now Playing, and your Mac's media keys control it.")
@@ -80,9 +87,17 @@ struct GeneralSettings: View {
                     Text("Pause media during calls")
                     Text("Pauses what's playing on this Mac while your phone rings or you're on a call, and resumes it afterwards.")
                 }
+                Toggle(isOn: $warnsLowBattery) {
+                    Text("Warn when your phone's battery is low")
+                    Text("Shows a notification when your phone says its battery is running low.")
+                }
                 Toggle(isOn: $lockWhenPhoneLeaves) {
                     Text("Lock this Mac when your phone leaves")
                     Text("Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.")
+                }
+                Toggle(isOn: $phoneCanLock) {
+                    Text("Let your phone lock this Mac")
+                    Text("KDE Connect on your phone can lock the screen. Unlocking still needs your password.")
                 }
             }
 

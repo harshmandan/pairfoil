@@ -374,7 +374,10 @@ struct PairfoilTests {
         // The Mac doesn't control a peer's volume: Android only answers through mpris.
         #expect(!incoming.contains("kdeconnect.systemvolume"))
         #expect(!outgoing.contains("kdeconnect.systemvolume.request"))
-        // Android has no lock plugin, so nothing sends or answers a lock request.
+        // The phone locks the Mac, never the other way: the Mac takes the
+        // request and answers with its state.
+        #expect(incoming.contains("kdeconnect.lock.request"))
+        #expect(outgoing.contains("kdeconnect.lock"))
         #expect(!outgoing.contains("kdeconnect.lock.request"))
         #expect(!incoming.contains("kdeconnect.lock"))
         #expect(!outgoing.contains("kdeconnect.mousepad.echo"))
@@ -414,6 +417,7 @@ struct PairfoilTests {
             PacketType.runcommand,                         // RunCommandPlugin
             PacketType.runcommandOutput,
             PacketType.sftpRequest,                        // SftpPlugin
+            PacketType.lock,                               // LockDevicePlugin
         ]
         #expect(DeviceInfo.defaultOutgoingCapabilities == sent,
                 "advertised but not sent: \(DeviceInfo.defaultOutgoingCapabilities.subtracting(sent).sorted()); sent but not advertised: \(sent.subtracting(DeviceInfo.defaultOutgoingCapabilities).sorted())")

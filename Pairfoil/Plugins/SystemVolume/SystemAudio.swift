@@ -74,6 +74,43 @@ nonisolated enum SystemAudio {
         return name.takeRetainedValue() as String
     }
 
+    /// The device's unique ID, which stays the same when it is unplugged and
+    /// plugged in again, unlike its object ID.
+    static func uid(of device: AudioObjectID) -> String? {
+        guard let uid = get(kAudioDevicePropertyDeviceUID, of: device, initial: Unmanaged<CFString>?.none) ?? nil else { return nil }
+        return uid.takeRetainedValue() as String
+    }
+
+    static var devicesAddress: AudioObjectPropertyAddress { address(kAudioHardwarePropertyDevices) }
+
+    /// Every output the Sound settings offer, in Core Audio's order. Like
+    /// desktop KDE Connect on macOS: a device with output streams that can
+    /// be the default and isn't hidden, so inputs and the virtual devices
+    /// apps install for themselves (Zoom's, Teams') stay out.
+    static func outputDevices() -> [AudioObjectID] {
+        var property = devicesAddress
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &property, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var devices = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &property, 0, nil, &size, &devices) == noErr else { return [] }
+        return devices.filter { device in
+            var streams = address(kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput)
+            var streamsSize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(device, &streams, 0, nil, &streamsSize) == noErr, streamsSize > 0 else { return false }
+            guard (get(kAudioDevicePropertyDeviceCanBeDefaultDevice, scope: kAudioDevicePropertyScopeOutput,
+                      of: device, initial: UInt32(0)) ?? 0) != 0 else { return false }
+            return (get(kAudioDevicePropertyIsHidden, of: device, initial: UInt32(0)) ?? 0) == 0
+        }
+    }
+
+    static func setDefaultOutput(_ device: AudioObjectID) {
+        var address = defaultOutputAddress
+        var device = device
+        AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil,
+                                   UInt32(MemoryLayout<AudioObjectID>.size), &device)
+    }
+
     /// Whether any app is using the default output right now.
     static func isPlaying() -> Bool {
         guard let device = defaultOutputDevice() else { return false }

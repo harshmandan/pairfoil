@@ -29,11 +29,21 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     /// The user's Shortcuts, as commands, when sharing them is on.
     private var shortcutCommands: [RemoteCommand] = []
     private let defaults: UserDefaults
+    private let keepAwake: KeepAwake
 
-    /// Tests pass their own `defaults` so they never touch the saved commands.
-    init(defaults: UserDefaults = .standard) {
+    /// Tests pass their own `defaults` so they never touch the saved
+    /// commands, and their own `keepAwake` so they never hold the Mac awake.
+    init(defaults: UserDefaults = .standard, keepAwake: KeepAwake = .shared) {
         self.defaults = defaults
+        self.keepAwake = keepAwake
         loadCommands()
+    }
+
+    /// Everything the phone's list offers: the user's commands, their
+    /// Shortcuts if shared, and Pairfoil's own. A saved command with a
+    /// built-in's prefix is left out, so its key can't be taken.
+    var phoneCommands: [RemoteCommand] {
+        commands.filter { !BuiltInCommand.isReserved($0.id) } + shortcutCommands + BuiltInCommand.allCases.map(\.command)
     }
 
     func onConnected(connection: DeviceConnection) {
@@ -138,7 +148,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     func sendConfig(to connection: DeviceConnection) {
         var commandMap: [String: [String: String]] = [:]
-        for cmd in commands + shortcutCommands {
+        for cmd in phoneCommands {
             commandMap[cmd.id] = [
                 "name": cmd.name,
                 "command": cmd.command
@@ -169,7 +179,12 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     // MARK: - Process Execution
 
     func startCommand(key: String, connection: DeviceConnection?) {
-        guard let command = (commands + shortcutCommands).first(where: { $0.id == key }) else {
+        if let builtIn = BuiltInCommand(rawValue: key) {
+            run(builtIn, connection: connection)
+            return
+        }
+        guard !BuiltInCommand.isReserved(key),
+              let command = phoneCommands.first(where: { $0.id == key }) else {
             PairfoilLog("[RunCommandPlugin] Unknown command key: \(key)")
             return
         }
@@ -218,6 +233,37 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
             PairfoilLog("[RunCommandPlugin] Failed to run process: \(error)")
             finished(command, id: currentId, exitCode: -1, connection: connection)
         }
+    }
+
+    /// Runs one of Pairfoil's own commands in the app, telling the phone as
+    /// a shell command would: started, what happened, finished.
+    private func run(_ builtIn: BuiltInCommand, connection: DeviceConnection?) {
+        executionCounter += 1
+        let id = executionCounter
+        let name = connection?.peerDeviceInfo?.deviceName ?? "Phone"
+        let succeeded: Bool
+        let outcome: String
+        switch builtIn {
+        case .keepAwake:
+            succeeded = keepAwake.turnOn(requestedBy: name)
+            outcome = succeeded ? "This Mac will stay awake until you let it sleep" : "macOS refused to keep this Mac awake"
+        case .allowSleep:
+            keepAwake.turnOff()
+            succeeded = true
+            outcome = "This Mac may sleep again"
+        }
+        PairfoilLog("[RunCommandPlugin] Built-in [\(id)] \(builtIn.rawValue): \(outcome)")
+        appendLog(commandId: builtIn.rawValue, line: outcome)
+        guard let connection else { return }
+        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
+            "commandStarted": true, "command": builtIn.summary, "id": Int(id),
+        ]))
+        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
+            "commandOutput": true, "stdout": succeeded ? [outcome] : [], "stderr": succeeded ? [] : [outcome], "id": Int(id),
+        ]))
+        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
+            "commandFinished": true, "success": succeeded, "exitCode": succeeded ? 0 : 1, "id": Int(id),
+        ]))
     }
 
     /// A shortcut runs by name, never through the shell: its name is text.

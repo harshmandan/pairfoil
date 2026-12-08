@@ -27,6 +27,74 @@ nonisolated struct NowPlaying: Sendable, Equatable {
     var canGoPrevious: Bool = false
     var canSeek: Bool = false
 
+    /// Playback speed, 1 for normal. The phone reports it so the position
+    /// can be run forward between reports; counting at 1x left a podcast
+    /// at 1.5x or 2x drifting further behind the phone every second.
+    var rate: Double = 1
+    /// When `position` was reported, to run it forward from. Nil for a
+    /// position nobody reported (a track made in a test), which stays put.
+    var positionDate: Date?
+
+    /// "None", "Track" or "Playlist"; nil when the player doesn't say, and
+    /// then there's no repeat button, as on the phone.
+    var loopStatus: String?
+    /// Nil when the player doesn't say, and then there's no shuffle button.
+    var shuffle: Bool?
+
+    /// Where playback is at `date`, in milliseconds: the reported position
+    /// run forward at the reported speed while playing, never past the end.
+    func position(at date: Date) -> Int {
+        guard isPlaying, let positionDate else { return position }
+        let elapsed = max(0, date.timeIntervalSince(positionDate)) * 1000 * rate
+        let now = position + Int(elapsed)
+        return length > 0 ? min(now, length) : now
+    }
+
+    /// The repeat setting a press on the repeat button moves to, in the
+    /// order KDE Connect for Android cycles it.
+    static func loopStatus(after current: String?) -> String {
+        switch current {
+        case "None": "Track"
+        case "Track": "Playlist"
+        default: "None"
+        }
+    }
+
+    /// A player's state after one of its `kdeconnect.mpris` reports. Only
+    /// the fields the packet has change: the phone sends a partial report
+    /// when, say, only the volume moved.
+    static func applying(_ packet: NetworkPacket, to old: NowPlaying, at now: Date = Date()) -> NowPlaying {
+        var state = old
+        if let title = packet.string(for: "title") { state.title = title }
+        if let artist = packet.string(for: "artist") { state.artist = artist }
+        if let album = packet.string(for: "album") { state.album = album }
+        if packet.has("length") { state.length = packet.int(for: "length") }
+        if packet.has("volume") { state.volume = packet.int(for: "volume") }
+        let bools: [(String, WritableKeyPath<NowPlaying, Bool>)] = [
+            ("isPlaying", \.isPlaying), ("canPlay", \.canPlay), ("canPause", \.canPause),
+            ("canGoNext", \.canGoNext), ("canGoPrevious", \.canGoPrevious), ("canSeek", \.canSeek),
+        ]
+        for (key, field) in bools where packet.has(key) { state[keyPath: field] = packet.bool(for: key) }
+        if let loop = packet.string(for: "loopStatus") { state.loopStatus = loop }
+        if packet.has("shuffle") { state.shuffle = packet.bool(for: "shuffle") }
+
+        // A speed of 0 or less isn't a speed (KDE ignores it too). Android
+        // reports 1 while paused, so pausing doesn't lose the speed.
+        let reported = packet.double(for: "rate", default: old.rate)
+        let rate = reported > 0 ? reported : old.rate
+
+        if packet.has("pos") {
+            state.position = packet.int(for: "pos")
+            state.positionDate = now
+        } else if rate != old.rate || state.isPlaying != old.isPlaying {
+            // The time so far ran at the old speed, or while playing; only
+            // what comes next runs at the new speed (KDE does the same).
+            state.position = old.position(at: now)
+            state.positionDate = now
+        }
+        state.rate = rate
+        return state
+    }
 }
 
 /// Controls the phone's media player (upstream's `mprisremote`).
@@ -121,18 +189,8 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         }
 
         guard let player = packet.string(for: "player"), !player.isEmpty else { return }
-        var state = phone.playerStates[player] ?? NowPlaying()
+        var state = NowPlaying.applying(packet, to: phone.playerStates[player] ?? NowPlaying())
         state.player = player
-        if let title = packet.string(for: "title") { state.title = title }
-        if let artist = packet.string(for: "artist") { state.artist = artist }
-        if let album = packet.string(for: "album") { state.album = album }
-        let ints: [(String, WritableKeyPath<NowPlaying, Int>)] = [("length", \.length), ("pos", \.position), ("volume", \.volume)]
-        for (key, field) in ints where packet.body[key] != nil { state[keyPath: field] = packet.int(for: key) }
-        let bools: [(String, WritableKeyPath<NowPlaying, Bool>)] = [
-            ("isPlaying", \.isPlaying), ("canPlay", \.canPlay), ("canPause", \.canPause),
-            ("canGoNext", \.canGoNext), ("canGoPrevious", \.canGoPrevious), ("canSeek", \.canSeek),
-        ]
-        for (key, field) in bools where packet.body[key] != nil { state[keyPath: field] = packet.bool(for: key) }
 
         phone.playerStates[player] = state
         if let url = packet.string(for: "albumArtUrl"), !packet.bool(for: "transferringAlbumArt") {
@@ -238,6 +296,17 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
     /// only an absolute position; it ignores a relative `Seek`.
     func setPosition(milliseconds: Int, connection: DeviceConnection) {
         sendToShownPlayer(["SetPosition": max(0, milliseconds)], connection: connection)
+    }
+
+    /// "None", "Track" or "Playlist". Offered only for a player that
+    /// reported `loopStatus`; a KDE Connect desktop applies it over MPRIS.
+    func setLoopStatus(_ status: String, connection: DeviceConnection) {
+        sendToShownPlayer(["setLoopStatus": status], connection: connection)
+    }
+
+    /// Offered only for a player that reported `shuffle`.
+    func setShuffle(_ on: Bool, connection: DeviceConnection) {
+        sendToShownPlayer(["setShuffle": on], connection: connection)
     }
 
     private func sendToShownPlayer(_ body: [String: Any], connection: DeviceConnection) {

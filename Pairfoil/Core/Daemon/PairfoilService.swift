@@ -197,6 +197,21 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         mediaControlPlugin.sendAction(action, connection: conn)
     }
 
+    func setMediaLoopStatus(_ status: String, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setLoopStatus(status, connection: conn)
+    }
+
+    func setMediaShuffle(_ on: Bool, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setShuffle(on, connection: conn)
+    }
+
+    func seekMedia(toMilliseconds position: Int, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setPosition(milliseconds: position, connection: conn)
+    }
+
     /// KDE Connect for Android takes volume changes only through its media
     /// controls (`kdeconnect.mpris.request` with `setVolume`), applied to the
     /// active player's stream, so this needs a media app with a session.

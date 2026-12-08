@@ -180,7 +180,8 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     func startCommand(key: String, connection: DeviceConnection?) {
         if let builtIn = BuiltInCommand(rawValue: key) {
-            run(builtIn, connection: connection)
+            run(builtIn, deviceName: connection?.peerDeviceInfo?.deviceName ?? "Phone",
+                send: connection.map { connection in { connection.send(packet: $0) } })
             return
         }
         guard !BuiltInCommand.isReserved(key),
@@ -236,32 +237,36 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Runs one of Pairfoil's own commands in the app, telling the phone as
-    /// a shell command would: started, what happened, finished.
-    private func run(_ builtIn: BuiltInCommand, connection: DeviceConnection?) {
+    /// a shell command would: started, what happened, finished. Each one
+    /// replies with the state it leaves, so the phone always gets an answer.
+    /// `send` is the phone's connection; tests pass their own.
+    func run(_ builtIn: BuiltInCommand, deviceName: String, send: ((NetworkPacket) -> Void)?) {
         executionCounter += 1
         let id = executionCounter
-        let name = connection?.peerDeviceInfo?.deviceName ?? "Phone"
-        let succeeded: Bool
-        let outcome: String
+        var errors: [String] = []
         switch builtIn {
+        case .status:
+            break
         case .keepAwake:
-            succeeded = keepAwake.turnOn(requestedBy: name)
-            outcome = succeeded ? "This Mac will stay awake until you let it sleep" : "macOS refused to keep this Mac awake"
+            if !keepAwake.turnOn(requestedBy: deviceName) {
+                errors.append(String(localized: "macOS refused to keep this Mac awake"))
+            }
         case .allowSleep:
             keepAwake.turnOff()
-            succeeded = true
-            outcome = "This Mac may sleep again"
         }
-        PairfoilLog("[RunCommandPlugin] Built-in [\(id)] \(builtIn.rawValue): \(outcome)")
-        appendLog(commandId: builtIn.rawValue, line: outcome)
-        guard let connection else { return }
-        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
+        let status = keepAwake.statusText()
+        PairfoilLog("[RunCommandPlugin] Built-in [\(id)] \(builtIn.rawValue): \((errors + [status]).joined(separator: "; "))")
+        for line in errors { appendLog(commandId: builtIn.rawValue, line: "stderr: \(line)") }
+        appendLog(commandId: builtIn.rawValue, line: status)
+        guard let send else { return }
+        let succeeded = errors.isEmpty
+        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
             "commandStarted": true, "command": builtIn.summary, "id": Int(id),
         ]))
-        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
-            "commandOutput": true, "stdout": succeeded ? [outcome] : [], "stderr": succeeded ? [] : [outcome], "id": Int(id),
+        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
+            "commandOutput": true, "stdout": [status], "stderr": errors, "id": Int(id),
         ]))
-        connection.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
+        send(NetworkPacket(type: PacketType.runcommandOutput, body: [
             "commandFinished": true, "success": succeeded, "exitCode": succeeded ? 0 : 1, "id": Int(id),
         ]))
     }

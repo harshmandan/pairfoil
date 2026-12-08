@@ -51,14 +51,19 @@ final class KeepAwake {
     private(set) var assertion: IOPMAssertionID?
     /// The phone that asked, for the menu bar and the log.
     private(set) var requestedBy: String?
+    /// When the Mac was first kept awake, for the phone's status reply.
+    private(set) var since: Date?
 
     var isOn: Bool { assertion != nil }
 
     @ObservationIgnored private let power: any PowerAssertions
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var quitObserver: NSObjectProtocol?
 
-    init(power: any PowerAssertions = SystemPowerAssertions()) {
+    /// Tests pass their own `now` to fix the time the status reply gives.
+    init(power: any PowerAssertions = SystemPowerAssertions(), now: @escaping () -> Date = Date.init) {
         self.power = power
+        self.now = now
         quitObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             // Delivered on the main queue, as asked above.
@@ -77,6 +82,7 @@ final class KeepAwake {
             return false
         }
         assertion = id
+        since = now()
         PairfoilLog("[KeepAwake] \(name) is keeping this Mac awake")
         return true
     }
@@ -86,7 +92,23 @@ final class KeepAwake {
         power.release(id)
         assertion = nil
         requestedBy = nil
+        since = nil
         PairfoilLog("[KeepAwake] This Mac may sleep again")
+    }
+
+    /// What the phone is told: "Kept awake since 14:20 (from Pixel 9 Pro)"
+    /// or "Sleeping normally". The time is in the user's own format, with
+    /// the date too when it wasn't today, so an overnight one isn't misread.
+    func statusText(locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        guard isOn, let since else { return String(localized: "Sleeping normally") }
+        var calendar = Calendar(identifier: locale.calendar.identifier)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+        let today = calendar.isDate(since, inSameDayAs: now())
+        let time = since.formatted(Date.FormatStyle(date: today ? .omitted : .abbreviated, time: .shortened,
+                                                    locale: locale, calendar: calendar, timeZone: timeZone))
+        guard let requestedBy else { return String(localized: "Kept awake since \(time)") }
+        return String(localized: "Kept awake since \(time) (from \(requestedBy))")
     }
 }
 
@@ -94,7 +116,11 @@ final class KeepAwake {
 /// Their IDs start with a prefix no other command can have: the user's own
 /// commands get UUIDs, shortcuts get "shortcut:", and a saved command that
 /// somehow carries the prefix is left out, so a key never means two things.
+/// The phone lists commands by name, so these sit together as "Is Mac
+/// awake?", "Keep Mac awake", "Let Mac sleep" in English: the status first,
+/// to check before changing it. The order here matches.
 enum BuiltInCommand: String, CaseIterable {
+    case status = "pairfoil:awake-status"
     case keepAwake = "pairfoil:keep-awake"
     case allowSleep = "pairfoil:allow-sleep"
 
@@ -104,6 +130,7 @@ enum BuiltInCommand: String, CaseIterable {
 
     var name: String {
         switch self {
+        case .status: String(localized: "Is Mac awake?")
         case .keepAwake: String(localized: "Keep Mac awake")
         case .allowSleep: String(localized: "Let Mac sleep")
         }
@@ -112,6 +139,7 @@ enum BuiltInCommand: String, CaseIterable {
     /// The phone shows this under the name, where a shell command would be.
     var summary: String {
         switch self {
+        case .status: String(localized: "Built into Pairfoil: tells whether the Mac is kept awake")
         case .keepAwake: String(localized: "Built into Pairfoil: stops the Mac sleeping when idle")
         case .allowSleep: String(localized: "Built into Pairfoil: lets the Mac sleep again")
         }

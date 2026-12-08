@@ -61,6 +61,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let smsPlugin: SMSPlugin
     let contactsPlugin: ContactsPlugin
     let runCommandPlugin = RunCommandPlugin()
+    let lockDevicePlugin = LockDevicePlugin()
     let sftpPlugin = SftpPlugin()
 
     let udpDiscovery: UDPDiscoveryService
@@ -101,6 +102,10 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     nonisolated(unsafe) var activeConnections: [String: DeviceConnection] = [:]
     /// Connections whose plugins have been started, so each starts exactly once.
     var activatedConnections = Set<ObjectIdentifier>()
+    /// The plugin objects started on each activated connection: those its
+    /// device has switched on. Kept so switching one stops or starts just it.
+    var loadedPlugins: [ObjectIdentifier: Set<ObjectIdentifier>] = [:]
+    var pluginSwitchObserver: AnyCancellable?
 
     /// Tests pass their own `storage` and `trustStore`, so nothing they do
     /// reaches the real pairings or what's stored for them.
@@ -134,6 +139,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             smsPlugin,
             contactsPlugin,
             runCommandPlugin,
+            lockDevicePlugin,
             sftpPlugin
         ]
         udpDiscovery.delegate = self
@@ -144,6 +150,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         removalObserver = trustStore.removals.sink { [weak self] deviceId in
             MainActor.assumeIsolated { self?.forgetDevice(deviceId) }
         }
+        // From init too: a switch flipped before start still applies.
+        observePluginSwitches()
     }
 
     func start() {
@@ -188,13 +196,28 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     // MARK: - Remote device actions
 
     func ringPhone(_ deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
+        guard let conn = connection(for: deviceId, plugin: .findmyphone) else { return }
         findMyPhonePlugin.ring(deviceId: deviceId, connection: conn)
     }
 
     func mediaAction(_ action: String, deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
+        guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.sendAction(action, connection: conn)
+    }
+
+    func setMediaLoopStatus(_ status: String, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setLoopStatus(status, connection: conn)
+    }
+
+    func setMediaShuffle(_ on: Bool, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setShuffle(on, connection: conn)
+    }
+
+    func seekMedia(toMilliseconds position: Int, deviceId: String) {
+        guard let conn = connectedDevices[deviceId] else { return }
+        mediaControlPlugin.setPosition(milliseconds: position, connection: conn)
     }
 
     /// KDE Connect for Android takes volume changes only through its media
@@ -203,7 +226,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// It never answers `systemvolume.request`: on Android that plugin is the
     /// phone controlling a computer.
     func setPhoneVolume(_ volume: Int, deviceId: String) {
-        guard let conn = connectedDevices[deviceId],
+        guard let conn = connection(for: deviceId, plugin: .mprisremote),
               !(mediaControlPlugin.media[deviceId]?.players ?? []).isEmpty else { return }
         mediaControlPlugin.setVolume(volume, connection: conn)
     }
@@ -242,17 +265,17 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     }
 
     func sendFiles(_ urls: [URL], to deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
+        guard let conn = connection(for: deviceId, plugin: .share) else { return }
         sharePlugin.sendFiles(urls, to: conn)
     }
 
     func sendText(_ text: String, to deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
+        guard let conn = connection(for: deviceId, plugin: .share) else { return }
         sharePlugin.sendText(text, to: conn)
     }
 
     func sendURL(_ url: URL, to deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
+        guard let conn = connection(for: deviceId, plugin: .share) else { return }
         sharePlugin.sendURL(url, to: conn)
     }
 

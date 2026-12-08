@@ -64,11 +64,16 @@ struct OverviewPane: View {
                 }
             }
 
-            FilesPanel(device: device) { onSelectSection(.files) }
-                .overviewRow(top: 18)
+            if device.isPluginEnabled(.share) {
+                FilesPanel(device: device) { onSelectSection(.files) }
+                    .overviewRow(top: 18)
+            }
 
-            RemoteInputRow()
-                .overviewRow()
+            // Only asks for Accessibility when the phone may use it.
+            if device.isPluginEnabled(.mousepad) || device.isPluginEnabled(.presenter) {
+                RemoteInputRow()
+                    .overviewRow()
+            }
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
@@ -100,19 +105,23 @@ struct OverviewPane: View {
 
             GlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
-                    Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
-                        device.findMyPhone()
-                        isRinging = true
+                    if device.isPluginEnabled(.findmyphone) {
+                        Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
+                            device.findMyPhone()
+                            isRinging = true
+                        }
+                        .symbolEffect(.variableColor.iterative, isActive: isRinging)
+                        .disabled(isRinging)
+                        .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
+                        .task(id: isRinging) {
+                            guard isRinging else { return }
+                            try? await Task.sleep(for: .seconds(10))
+                            isRinging = false
+                        }
                     }
-                    .symbolEffect(.variableColor.iterative, isActive: isRinging)
-                    .disabled(isRinging)
-                    .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
-                    .task(id: isRinging) {
-                        guard isRinging else { return }
-                        try? await Task.sleep(for: .seconds(10))
-                        isRinging = false
+                    if device.isPluginEnabled(.clipboard) {
+                        ClipboardMenu(device: device)
                     }
-                    ClipboardMenu(device: device)
                 }
                 .glassButton()
                 .buttonBorderShape(.capsule)
@@ -272,6 +281,16 @@ private struct NowPlayingPanel: View {
                     .accessibilityElement(children: .combine)
                     Spacer(minLength: 8)
                     HStack(spacing: 18) {
+                        // Shuffle and repeat only for a player that reports
+                        // them, as on the phone; KDE Connect for Android's
+                        // own players don't, a KDE desktop's do.
+                        if let shuffle = device.nowPlayingTrack?.shuffle {
+                            Button(shuffle ? "Shuffle On" : "Shuffle Off", systemImage: "shuffle") {
+                                device.toggleMediaShuffle()
+                            }
+                            .foregroundStyle(shuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                            .font(.body)
+                        }
                         Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
                         Button(device.nowPlayingIsPlaying ? "Pause" : "Play",
                                systemImage: device.nowPlayingIsPlaying ? "pause.fill" : "play.fill") {
@@ -280,10 +299,22 @@ private struct NowPlayingPanel: View {
                         .font(.title2)
                         .contentTransition(.symbolEffect(.replace))
                         Button("Next", systemImage: "forward.fill") { device.nextMedia() }
+                        if let loop = device.nowPlayingTrack?.loopStatus {
+                            Button(Self.repeatLabel(loop), systemImage: loop == "Track" ? "repeat.1" : "repeat") {
+                                device.cycleMediaLoopStatus()
+                            }
+                            .foregroundStyle(loop == "None" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                            .font(.body)
+                            .contentTransition(.symbolEffect(.replace))
+                        }
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .font(.title3)
+                }
+
+                if let track = device.nowPlayingTrack, track.length > 0 {
+                    MediaProgress(track: track) { device.seekMedia(toMilliseconds: $0) }
                 }
 
                 HStack(spacing: 10) {
@@ -324,6 +355,15 @@ private struct NowPlayingPanel: View {
         guard (draftVolume * 100).rounded() != (device.volume * 100).rounded() else { return }
         lastVolumeSent = .now
         device.setVolume(draftVolume)
+    }
+
+    /// Says what repeat is set to, which the icon alone shows only by colour.
+    private static func repeatLabel(_ loopStatus: String) -> LocalizedStringKey {
+        switch loopStatus {
+        case "Track": "Repeat One"
+        case "Playlist": "Repeat All"
+        default: "Repeat Off"
+        }
     }
 
     private var subtitle: String? {

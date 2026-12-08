@@ -31,6 +31,27 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
         Set(addresses).count > 1
     }
 
+    /// Whether this is the conversation with exactly these people, however
+    /// each number is written. A group may also list this phone's own
+    /// number, which Pairfoil doesn't know, so a group may have one address
+    /// more; a one-to-one conversation must match exactly, or a group with
+    /// the person in it would pass for it.
+    func isWith(_ numbers: [String]) -> Bool {
+        let people = Self.unique(numbers)
+        let mine = Self.unique(addresses)
+        guard !people.isEmpty, !mine.isEmpty else { return false }
+        let extra = people.count > 1 ? 1 : 0
+        guard mine.count >= people.count, mine.count <= people.count + extra else { return false }
+        return people.allSatisfy { person in mine.contains { ContactBook.isSameNumber($0, person) } }
+    }
+
+    /// Numbers with each person once, however their number was written.
+    static func unique(_ numbers: [String]) -> [String] {
+        numbers.reduce(into: []) { result, number in
+            if !result.contains(where: { ContactBook.isSameNumber($0, number) }) { result.append(number) }
+        }
+    }
+
     /// Whether a message in a group carries its sender's name: incoming, and
     /// not straight after another message from the same person.
     func showsSender(of message: SMSMessage, after previous: SMSMessage?) -> Bool {

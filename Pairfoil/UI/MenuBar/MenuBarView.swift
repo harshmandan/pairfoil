@@ -88,6 +88,7 @@ struct MenuBarView: View {
                         UpdateController.shared.showWindow()
                     }
                 }
+                PopoverKeepAwake()
                 MenuRow(title: "Open Pairfoil", systemImage: "macwindow") { openMainWindow() }
                 MenuRow(title: "Settings…", systemImage: "gearshape", shortcut: ",") {
                     closePopover()
@@ -206,6 +207,20 @@ struct MenuBarView: View {
 
 private final class ClipboardRead {
     var changeCount: Int?
+}
+
+/// While the phone keeps this Mac awake: says so, and lets it sleep again.
+/// A view of its own, so turning it on or off redraws only this row.
+private struct PopoverKeepAwake: View {
+    var keepAwake = KeepAwake.shared
+
+    var body: some View {
+        if keepAwake.isOn {
+            MenuRow(title: "Let This Mac Sleep", systemImage: "cup.and.saucer", detail: "Kept awake") {
+                keepAwake.turnOff()
+            }
+        }
+    }
 }
 
 #if DEBUG

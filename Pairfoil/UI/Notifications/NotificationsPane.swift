@@ -46,11 +46,23 @@ struct NotificationsPane: View {
                         Text(group.items.count, format: .number)
                             .font(.title3)
                             .foregroundStyle(.secondary)
+                        if let first = group.items.first, device.isMuted(first) {
+                            Image(systemName: "bell.slash.fill")
+                                .foregroundStyle(.secondary)
+                                .help("Muted on this Mac")
+                                .accessibilityLabel("Muted")
+                        }
                         Spacer()
                     }
                     // "WhatsApp, 3", a heading to jump between apps by.
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
+                    .contentShape(.rect)
+                    .contextMenu {
+                        if let first = group.items.first {
+                            MuteAppButton(notification: first, device: device)
+                        }
+                    }
                     .padding(.horizontal, 4)
                     .padding(.top, 20)
                     .padding(.bottom, 6)
@@ -166,6 +178,27 @@ private struct NotificationRow: View {
             Button("Copy Text") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(notification.text, forType: .string)
+            }
+            Divider()
+            MuteAppButton(notification: notification, device: device)
+        }
+    }
+}
+
+/// Mutes or unmutes the notification's app on this Mac. Its notifications
+/// stay listed; only the banners and sounds stop.
+private struct MuteAppButton: View {
+    let notification: PhoneNotification
+    let device: DeviceViewModel
+
+    var body: some View {
+        if device.isMuted(notification) {
+            Button("Unmute \(notification.appName)", systemImage: "bell") {
+                device.setMuted(false, appOf: notification)
+            }
+        } else {
+            Button("Mute \(notification.appName) on This Mac", systemImage: "bell.slash") {
+                device.setMuted(true, appOf: notification)
             }
         }
     }

@@ -28,6 +28,11 @@ struct PairfoilCommands: Commands {
 
             Button("Look for Devices") { appModel.refreshDiscovery() }
                 .keyboardShortcut("r")
+
+            Button("Can't Find Your Phone?") {
+                openWindow(id: "main")
+                appModel.isShowingDiagnostics = true
+            }
         }
 
         // No File menu: emptying its groups removes it.
@@ -57,7 +62,8 @@ struct PairfoilCommands: Commands {
         let button = Button(device.map(action.menuTitle(for:)) ?? action.title) {
             if let device { action.perform(on: device) }
         }
-        .disabled(device == nil)
+        // Also off when the device has the action's plugin turned off.
+        .disabled(device.map { !$0.isPluginEnabled(action.plugin) } ?? true)
         return Group {
             if let key { button.keyboardShortcut(key, modifiers: modifiers) } else { button }
         }

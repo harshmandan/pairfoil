@@ -68,10 +68,13 @@ struct MenuBarMessagesTests {
 private final class SentTexts: DeviceActions {
     var sent: [(addresses: [String], text: String, threadId: Int64?)] = []
 
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String) {
         sent.append((addresses, text, threadId))
     }
 
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {}
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool { false }
     func sendPing(to deviceId: String) {}
     func sendClipboard(to deviceId: String) {}
     func copyReceivedClipboard(_ text: String) {}
@@ -90,8 +93,13 @@ private final class SentTexts: DeviceActions {
     func markThreadRead(_ threadId: Int64, on deviceId: String) {}
     func setPhoneVolume(_ volume: Int, deviceId: String) {}
     func mediaAction(_ action: String, deviceId: String) {}
+    func setMediaLoopStatus(_ status: String, deviceId: String) {}
+    func setMediaShuffle(_ on: Bool, deviceId: String) {}
+    func seekMedia(toMilliseconds position: Int, deviceId: String) {}
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {}
     func reply(to notification: PhoneNotification, text: String) {}
     func dismiss(_ notification: PhoneNotification) {}
     func perform(_ action: String, on notification: PhoneNotification) {}
+    func muteApp(of notification: PhoneNotification) {}
+    func unmuteApp(of notification: PhoneNotification) {}
 }

@@ -2,10 +2,12 @@
 //  FilesSettings.swift
 //  Pairfoil
 //
-//  Settings › Files: phones as drives in Finder, and how each one is reached.
+//  Settings › Files: where received files go, phones as drives in Finder,
+//  and how each one is reached.
 //
 
 import SwiftUI
+import AppKit
 
 struct FilesSettings: View {
     @Bindable var viewModel: SettingsViewModel
@@ -13,6 +15,8 @@ struct FilesSettings: View {
 
     var body: some View {
         Form {
+            ReceivedFilesSection()
+
             Section {
                 Toggle("Mount phones as drives", isOn: $files.isEnabled)
             } footer: {
@@ -27,6 +31,48 @@ struct FilesSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// Where files phones send are saved. One folder for every phone.
+private struct ReceivedFilesSection: View {
+    private let folder = DownloadFolder.shared
+
+    var body: some View {
+        Section {
+            LabeledContent("Save received files to") {
+                HStack(spacing: 6) {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: folder.folder.path))
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                        .accessibilityHidden(true)
+                    Text(folder.displayName)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            HStack {
+                if folder.chosen != nil {
+                    Button("Use Downloads") { folder.useDownloads() }
+                }
+                Spacer()
+                Button("Show in Finder") { folder.showInFinder() }
+                Button("Choose…") { folder.chooseWithPanel() }
+            }
+            if let missing = folder.unavailable {
+                // Kept, not forgotten: a folder on a drive that's ejected
+                // is used again once the drive is back.
+                Label("\(missing.path) can't be found, so files are saved to Downloads until it's back.",
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Received Files")
+        } footer: {
+            Text("Files from all your phones are saved here.")
+                .foregroundStyle(.secondary)
+        }
+        .onAppear { folder.refresh() }
     }
 }
 

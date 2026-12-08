@@ -23,7 +23,10 @@ protocol DeviceActions: AnyObject {
     func executeCommand(_ commandId: String, on deviceId: String)
     func saveCommand(_ command: RemoteCommand, on deviceId: String)
     func deleteCommand(_ commandId: String, on deviceId: String)
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String)
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String)
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String)
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool
     func refreshMessages(on deviceId: String)
     func openThread(_ threadId: Int64, on deviceId: String)
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String)
@@ -31,18 +34,25 @@ protocol DeviceActions: AnyObject {
     func markThreadRead(_ threadId: Int64, on deviceId: String)
     func setPhoneVolume(_ volume: Int, deviceId: String)
     func mediaAction(_ action: String, deviceId: String)
+    func setMediaLoopStatus(_ status: String, deviceId: String)
+    func setMediaShuffle(_ on: Bool, deviceId: String)
+    func seekMedia(toMilliseconds position: Int, deviceId: String)
     func chooseMediaPlayer(_ player: String?, on deviceId: String)
     func reply(to notification: PhoneNotification, text: String)
     func dismiss(_ notification: PhoneNotification)
     func perform(_ action: String, on notification: PhoneNotification)
+    /// Banners and sounds for the notification's app, from its phone, on this Mac.
+    func muteApp(of notification: PhoneNotification)
+    func unmuteApp(of notification: PhoneNotification)
 }
 
 extension PairfoilService: DeviceActions {
     /// To this device only, and even with clipboard sync off: it was asked
     /// for. Broadcasting reached every phone but this one when its sync was off.
+    /// Not with the Clipboard plugin off: that turns sending off entirely.
     func sendClipboard(to deviceId: String) {
         guard let text = NSPasteboard.general.string(forType: .string),
-              let conn = connection(for: deviceId) else { return }
+              let conn = connection(for: deviceId, plugin: .clipboard) else { return }
         clipboardPlugin.send(text, to: conn)
     }
 
@@ -62,42 +72,53 @@ extension PairfoilService: DeviceActions {
     }
 
     func executeCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId))
+        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func saveCommand(_ command: RemoteCommand, on deviceId: String) {
         if runCommandPlugin.commands.contains(where: { $0.id == command.id }) {
-            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId))
+            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
         } else {
-            runCommandPlugin.addCommand(command, connection: connection(for: deviceId))
+            runCommandPlugin.addCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
         }
     }
 
     func deleteCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId))
+        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
-        smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, connection: conn)
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String) {
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
+        smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, attachments: attachments,
+                          connection: conn)
+    }
+
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
+        smsPlugin.retry(messageId: messageId, threadId: threadId, connection: conn)
+    }
+
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool {
+        smsPlugin.canRetry(message)
     }
 
     func refreshMessages(on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.requestAllConversations(connection: conn)
     }
 
     func openThread(_ threadId: Int64, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.openThread(threadId: threadId, connection: conn)
     }
 
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String) {
-        smsPlugin.openAttachment(attachment, deviceId: deviceId, connection: connection(for: deviceId))
+        smsPlugin.openAttachment(attachment, deviceId: deviceId, connection: connection(for: deviceId, plugin: .sms))
     }
 
     func loadEarlierMessages(_ threadId: Int64, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.requestEarlierMessages(threadId: threadId, connection: conn)
     }
 
@@ -106,7 +127,7 @@ extension PairfoilService: DeviceActions {
     }
 
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.choosePlayer(player, connection: conn)
     }
 
@@ -120,5 +141,93 @@ extension PairfoilService: DeviceActions {
 
     func perform(_ action: String, on notification: PhoneNotification) {
         notificationPlugin.perform(action, on: notification)
+    }
+
+    func muteApp(of notification: PhoneNotification) {
+        notificationPlugin.muteApp(of: notification)
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        notificationPlugin.unmuteApp(of: notification)
+    }
+}
+
+// MARK: - For Shortcuts
+
+/// What App Intents ask of the service. Intents run in this process, so they
+/// reach the live connections directly; these keep them off plugin internals.
+extension PairfoilService {
+    /// A paired device as an intent's device picker shows it.
+    struct IntentDevice: Equatable, Sendable {
+        let id: String
+        let name: String
+        let isConnected: Bool
+        let lastSeen: Date?
+    }
+
+    /// Every paired device, connected or not: a shortcut made while the phone
+    /// was away should still be able to name it.
+    func intentDevices() -> [IntentDevice] {
+        trustStore.pairedDevices.values.map { paired in
+            let conn = connectedDevices[paired.deviceId]
+            return IntentDevice(
+                id: paired.deviceId,
+                name: conn?.peerDeviceInfo?.deviceName ?? paired.deviceName,
+                isConnected: isVerifiedConnection(paired.deviceId),
+                lastSeen: paired.lastSeenDate)
+        }
+    }
+
+    /// Connected and its certificate checked, as the window counts it.
+    private func isVerifiedConnection(_ deviceId: String) -> Bool {
+        guard let conn = connectedDevices[deviceId] else { return false }
+        return !conn.isDisconnected && conn.pairState == .paired
+    }
+
+    /// A shortcut can start Pairfoil, and the phone needs a moment to connect
+    /// after that (or after the Mac wakes), so an action waits briefly
+    /// instead of failing at once.
+    func waitUntilConnected(_ deviceId: String, timeout: Duration = .seconds(6)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !isVerifiedConnection(deviceId) {
+            guard clock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return true
+    }
+
+    func phoneBattery(_ deviceId: String) -> DeviceBatteryInfo? {
+        batteryPlugin.deviceBatteries[deviceId]
+    }
+
+    /// The phone's SIMs, numbered as the Messages screen numbers them.
+    func phoneSIMs(_ deviceId: String) -> [PhoneSIM] {
+        (connectivityReportPlugin.subscriptions[deviceId] ?? [:])
+            .sorted { $0.key < $1.key }
+            .enumerated()
+            .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
+    }
+
+    /// Whether the phone said it takes SMS send requests. KDE Connect lists
+    /// it only while its SMS plugin is on. A phone that lists nothing at all
+    /// is given the benefit of the doubt.
+    func canSendSMS(_ deviceId: String) -> Bool {
+        guard let capabilities = connectedDevices[deviceId]?.peerDeviceInfo?.incomingCapabilities else { return false }
+        return capabilities.isEmpty || capabilities.contains(PacketType.smsRequest)
+    }
+
+    /// Media keys only reach a player the phone reported; without one the
+    /// request would be dropped without a word.
+    func hasPhoneMediaPlayer(_ deviceId: String) -> Bool {
+        !(mediaControlPlugin.media[deviceId]?.players ?? []).isEmpty
+    }
+
+    func phoneDriveState(_ deviceId: String) -> PhoneFilesController.DriveState {
+        PhoneFilesController.shared.driveState(for: deviceId)
+    }
+
+    func showPhoneDrive(_ deviceId: String) {
+        PhoneFilesController.shared.showInFinder(deviceId)
     }
 }

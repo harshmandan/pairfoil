@@ -2,14 +2,14 @@
 //  SocketTLS.swift
 //  Pairfoil
 //
-//  Shared helpers for the SecureTransport-over-BSD-socket stack used by both the
-//  packet connection and payload transfers.
+//  Socket helpers for the packet connection, and the certificate fingerprints
+//  both it and payload transfers pin.
 //
 //  KDE Connect upgrades an already-open TCP stream to TLS after a plaintext
-//  identity line, which Network.framework cannot express, so the raw socket and
-//  SecureTransport stay. What these helpers change is how we wait: instead of
-//  sleeping in a loop and hoping the socket is ready, we block in poll() until
-//  the kernel says it is, bounded by an explicit deadline.
+//  identity line, which Network.framework cannot express, so the packet
+//  connection keeps a raw socket until TLS starts (see TLSStream). Waiting is
+//  done in poll() until the kernel says the socket is ready, bounded by an
+//  explicit deadline, rather than by sleeping in a loop.
 //
 
 import Foundation
@@ -18,13 +18,6 @@ import Darwin
 import CryptoKit
 
 nonisolated enum SocketTLS {
-    /// Longest single poll() while re-driving a handshake.
-    ///
-    /// SecureTransport does not say whether a would-block handshake step is
-    /// waiting to read or to write. Reads are by far the common case, so we wait
-    /// for readability but cap each wait so a pending write is retried promptly.
-    private static let handshakeStepWait: TimeInterval = 0.05
-
     /// Blocks until `fd` reports any of `events` or `deadline` passes.
     ///
     /// - Returns: `true` if the socket became ready, `false` on timeout or error.
@@ -49,7 +42,7 @@ nonisolated enum SocketTLS {
 
     /// Reads one newline-terminated line from a non-blocking socket, without
     /// the newline, and nothing after it: the bytes that follow are the TLS
-    /// handshake, which SecureTransport must read itself.
+    /// handshake, which the TLS stream must read itself.
     ///
     /// The whole line has to arrive by `deadline`, so a peer that trickles
     /// bytes can't hold the connection open. Each wait peeks at what has
@@ -121,69 +114,6 @@ nonisolated enum SocketTLS {
         }
     }
 
-    /// Drives `SSLHandshake` to completion, sleeping in poll() between steps.
-    ///
-    /// Peer authentication is deliberately left to the caller: KDE Connect peers
-    /// use self-signed certificates that are pinned by fingerprint after the
-    /// handshake, so `errSSLPeerAuthCompleted` / `errSSLClientCertRequested` are
-    /// simply stepped past here.
-    static func handshake(_ ctx: SSLContext, fd: Int32, deadline: Date) -> OSStatus {
-        var status: OSStatus = errSSLWouldBlock
-        while status == errSSLWouldBlock
-            || status == errSSLPeerAuthCompleted
-            || status == errSSLClientCertRequested {
-            guard Date() < deadline else { return errSSLWouldBlock }
-
-            status = SSLHandshake(ctx)
-            if status == errSSLWouldBlock {
-                let stepDeadline = min(deadline, Date().addingTimeInterval(handshakeStepWait))
-                wait(fd: fd, for: POLLIN, until: stepDeadline)
-            }
-        }
-        return status
-    }
-
-    /// Writes the whole buffer to the socket or fails; never returns having
-    /// written part of it.
-    ///
-    /// A short write on a framed stream corrupts every packet after it, so a
-    /// non-`noErr` result means the connection must be torn down.
-    ///
-    /// When the socket buffer fills, SecureTransport accepts the rest of the
-    /// data into its own buffer and returns `errSSLWouldBlock` with the full
-    /// byte count. Those bytes have not reached the socket yet, so keep calling
-    /// `SSLWrite` with no new data until it reports `noErr`. Closing before that
-    /// silently drops them (a file arrived cut off at the 128 KB socket buffer).
-    static func writeAll(_ ctx: SSLContext, fd: Int32, _ data: Data, deadline: Date) -> OSStatus {
-        var status: OSStatus = noErr
-        data.withUnsafeBytes { raw in
-            guard var ptr = raw.baseAddress else { return }
-            var remaining = data.count
-            while remaining > 0 {
-                var written = 0
-                status = SSLWrite(ctx, ptr, remaining, &written)
-                if written > 0 {
-                    remaining -= written
-                    ptr = ptr.advanced(by: written)
-                }
-                if status == errSSLWouldBlock {
-                    guard wait(fd: fd, for: POLLOUT, until: deadline) else { return }
-                    continue
-                }
-                if status != noErr { return }
-            }
-        }
-        guard status == noErr || status == errSSLWouldBlock else { return status }
-
-        // Flush whatever SecureTransport is still holding.
-        while status == errSSLWouldBlock {
-            guard wait(fd: fd, for: POLLOUT, until: deadline) else { return errSSLWouldBlock }
-            var written = 0
-            status = SSLWrite(ctx, nil, 0, &written)
-        }
-        return status
-    }
-
     /// Notices within about a minute that a phone has vanished without
     /// closing the connection (Wi-Fi turned off, out of range), so it stops
     /// showing as connected. macOS's defaults take minutes: a probe every 75 s,
@@ -209,22 +139,13 @@ nonisolated enum SocketTLS {
         set(IPPROTO_TCP, TCP_RXT_CONNDROPTIME, 60)
     }
 
-    /// The peer's leaf certificate, once the handshake has finished.
-    static func peerCertificate(_ ctx: SSLContext) -> SecCertificate? {
-        var trust: SecTrust?
-        guard SSLCopyPeerTrust(ctx, &trust) == noErr, let trust,
-              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate] else { return nil }
-        return chain.first
-    }
-
-    /// SHA-256 fingerprint of the peer's leaf certificate, lowercase hex with colons.
-    static func peerFingerprint(_ ctx: SSLContext) -> String? {
-        peerCertificate(ctx).map(fingerprint(of:))
-    }
-
     static func fingerprint(of certificate: SecCertificate) -> String {
-        let digest = SHA256.hash(data: SecCertificateCopyData(certificate) as Data)
-        return digest.map { String(format: "%02x", $0) }.joined(separator: ":")
+        fingerprint(ofDER: SecCertificateCopyData(certificate) as Data)
+    }
+
+    /// SHA-256 of a DER certificate, lowercase hex with colons, as KDE Connect shows it.
+    static func fingerprint(ofDER certificate: Data) -> String {
+        SHA256.hash(data: certificate).map { String(format: "%02x", $0) }.joined(separator: ":")
     }
 
     /// Fingerprints are compared case-insensitively: older builds stored them in

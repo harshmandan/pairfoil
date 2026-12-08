@@ -28,15 +28,56 @@ nonisolated struct MacNowPlaying: Sendable, Equatable {
     var timestamp = Date()
     /// Names the track's artwork once it's been read, for the phone to ask for.
     var artworkURL: String?
+    /// Playback speed, 1 for normal. MediaRemote reports 0 while paused,
+    /// which isn't a speed (the phone would stop counting time with it).
+    var rate: Double = 1
+    /// MediaRemote's repeat mode (1 off, 2 one, 3 all), nil when the app
+    /// doesn't report one.
+    var repeatMode: Int?
+    /// MediaRemote's shuffle mode (1 off, 2 albums, 3 tracks), nil when the
+    /// app doesn't report one.
+    var shuffleMode: Int?
 
     /// Changes when the track does.
     var trackKey: String { "\(app)|\(title)|\(artist)|\(album)" }
 
-    /// Where playback is now, estimated from the last report.
+    /// Where playback is now, estimated from the last report at its speed.
     var position: Double {
-        let now = elapsed + (isPlaying ? Date().timeIntervalSince(timestamp) : 0)
+        let now = elapsed + (isPlaying ? Date().timeIntervalSince(timestamp) * rate : 0)
         return duration > 0 ? min(now, duration) : now
     }
+
+    /// MPRIS's loop status for a MediaRemote repeat mode, nil for one it
+    /// doesn't know (0, unknown), which the phone then doesn't offer.
+    static func loopStatus(repeatMode: Int?) -> String? {
+        switch repeatMode {
+        case 1: "None"
+        case 2: "Track"
+        case 3: "Playlist"
+        default: nil
+        }
+    }
+
+    static func repeatMode(loopStatus: String) -> Int? {
+        switch loopStatus {
+        case "None": 1
+        case "Track": 2
+        case "Playlist": 3
+        default: nil
+        }
+    }
+
+    /// MPRIS has shuffle on or off; MediaRemote's albums and tracks are both on.
+    static func shuffle(shuffleMode: Int?) -> Bool? {
+        switch shuffleMode {
+        case 1: false
+        case 2, 3: true
+        default: nil
+        }
+    }
+
+    /// Shuffling tracks, the one every player that shuffles has.
+    static func shuffleMode(shuffle: Bool) -> Int { shuffle ? 3 : 1 }
 }
 
 /// Whether the Mac is playing something, as far as the reader knows.
@@ -140,6 +181,18 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         try? Self.perl([script.path, framework.path, "seek", String(Int64(max(seconds, 0) * 1_000_000))]).run()
     }
 
+    /// Sets the Now Playing app's repeat mode (1 off, 2 one, 3 all).
+    func setRepeat(mode: Int) {
+        guard let script, let framework else { return }
+        try? Self.perl([script.path, framework.path, "repeat", String(mode)]).run()
+    }
+
+    /// Sets the Now Playing app's shuffle mode (1 off, 2 albums, 3 tracks).
+    func setShuffle(mode: Int) {
+        guard let script, let framework else { return }
+        try? Self.perl([script.path, framework.path, "shuffle", String(mode)]).run()
+    }
+
     private static func perl(_ arguments: [String], output: Any = FileHandle.nullDevice) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
@@ -234,6 +287,11 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         state.isPlaying = payload["playing"] as? Bool ?? false
         state.duration = payload["duration"] as? Double ?? 0
         state.elapsed = payload["elapsedTime"] as? Double ?? 0
+        if let rate = (payload["playbackRate"] as? NSNumber)?.doubleValue, rate > 0 { state.rate = rate }
+        // Only apps that support them report these, in the numbering the
+        // adapter's repeat and shuffle commands take.
+        state.repeatMode = (payload["repeatMode"] as? NSNumber)?.intValue
+        state.shuffleMode = (payload["shuffleMode"] as? NSNumber)?.intValue
         if let stamp = payload["timestamp"] as? String, let date = Self.isoFormatter.date(from: stamp) {
             state.timestamp = date
         }
@@ -244,6 +302,9 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         var state = state
         let newTrack = state?.trackKey != current?.trackKey
         if !newTrack { state?.artworkURL = current?.artworkURL }
+        // Paused reads as speed 0, which parse leaves at 1; the speed it was
+        // playing at still holds for when it resumes.
+        if !newTrack, state?.isPlaying == false, let rate = current?.rate { state?.rate = rate }
         guard state != current else { return }
         current = state
         onChange?(state)

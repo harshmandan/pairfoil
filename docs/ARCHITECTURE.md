@@ -26,6 +26,8 @@ Pairfoil/
     Messages/  Notifications/  Files/  Commands/  Calls/
   Resources/           files shipped in the app bundle
 PairfoilShare/         the Share menu extension
+PairfoilWidgets/       desktop widgets, and Control Center controls on macOS 26
+Shared/                code built into both the app and PairfoilWidgets
 PairfoilTests/  PairfoilUITests/
 ```
 
@@ -35,6 +37,7 @@ PairfoilTests/  PairfoilUITests/
 |---|---|---|
 | `App/` | `PairfoilApp` (the scenes), menu commands, Dock presence, quitting on SIGTERM | `app/main.cpp`, `daemon/kdeconnectd.cpp` |
 | `App/Updates/` | Checks the release feed, verifies and installs updates | none (KDE leaves this to the system) |
+| `App/Widgets/` | Writes the widgets' snapshot and carries out their buttons | none |
 | `Core/NetworkPacket.swift`, `PacketType.swift`, `PairState.swift` | The packet, the packet type names, pairing states | `core/networkpacket.*`, `core/networkpackettypes.h`, `core/pairstate.h` |
 | `Core/Device/` | `DeviceInfo` (identity packet, capabilities), `PairedDevice` (a trusted device we remember) | `core/deviceinfo.h`, `core/device.*` |
 | `Core/Backends/Lan/` | UDP and mDNS discovery, the TCP listener, one TLS `DeviceConnection` per device (it also runs the pairing handshake), payload upload and download | `core/backends/lan/` (`lanlinkprovider`, `server`, `mdnsdiscovery`, `landevicelink`, `uploadjob`), `core/backends/pairinghandler.*`, `core/filetransferjob.*` |
@@ -76,7 +79,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 1. **Backend.** `UDPDiscoveryService`, `MDNSDiscovery` or `TailscaleDiscovery`
    finds the phone. `TCPListenerService` accepts it, or Pairfoil dials out.
    Either way a `DeviceConnection` does the identity exchange and TLS, then
-   reads packets on its own queue.
+   reads packets on its own queue (see [The TLS layer](#the-tls-layer)).
 2. **Daemon.** `DeviceConnection` calls its delegate, `PairfoilService`
    (`Core/Daemon/PairfoilService+Connections.swift`). The service hops to the
    main actor and hands the packet to every plugin whose `supportedPacketTypes`
@@ -94,6 +97,44 @@ Plugin folder names are KDE's, in UpperCamelCase:
 Going the other way, a view calls a `DeviceViewModel` method, which calls
 the service (`PairfoilService+DeviceActions.swift`), which calls the plugin,
 which sends a packet.
+
+## The TLS layer
+
+KDE Connect sends a plaintext identity line first, then starts TLS on the
+same TCP connection with the roles inverted: the side that dialled is the
+TLS server, the side that accepted is the TLS client
+(`lanlinkprovider.cpp`, `tcpSocketConnected` and `tcpPacketReceived`).
+`DeviceConnection` reads the identity line from a raw socket
+(`SocketTLS.readLine`, which stops at the newline so the handshake bytes stay
+in the socket) and then hands the socket to a `TLSStream`
+(`Core/Backends/Lan/TLSStream.swift`): handshake, read, write, close.
+`DeviceConnection` doesn't know which TLS library is underneath.
+
+The one implementation is `SecureTransportTLSStream`, on Apple's
+SecureTransport: TLS 1.2, which is as far as SecureTransport goes. Apple
+deprecated it in macOS 10.15, so its warnings are kept to that one file and
+nothing else calls the `SSL*` API. Why SecureTransport:
+
+- **Not Network.framework.** It can't start TLS partway through a
+  connection or swap the roles, and KDE Connect does both. (Payload
+  transfers are TLS from their first byte, in the usual roles, so they do
+  use Network.framework: `PayloadTransfer.swift`.)
+- **Not SwiftNIO SSL.** It would bring TLS 1.3, but SwiftNIO and SwiftNIO
+  SSL are Apache-2.0 and the BoringSSL they bundle carries OpenSSL-licensed
+  code, neither of which sits with Pairfoil's GPL-2.0. And KDE Connect for
+  Android stops at TLS 1.2 today, so 1.3 would rarely be negotiated. If a
+  TLS 1.3 stack is wanted later, it goes behind `TLSStream` without
+  `DeviceConnection` changing.
+
+The stream presents this Mac's self-signed certificate, requires the
+peer's, and accepts any certificate during the handshake: whether the peer
+is the paired device is decided afterwards, from the certificate's SHA-256
+fingerprint and the identity sent inside TLS
+(`DeviceConnection.checkTrustStatus`). A paired device ID with another
+certificate is not trusted and the user is warned; an unpaired peer gets
+only identity and pair packets until pairing pins its fingerprint. The
+negotiated version and cipher are logged once per connection, and Settings ›
+Devices shows the version of each connected device.
 
 ## Threading
 
@@ -129,6 +170,64 @@ which sends a packet.
   a data race is a compile error and a closure that runs off the actor it was
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
+
+## Widgets
+
+`PairfoilWidgets` is a WidgetKit extension embedded in the app: phone battery
+(small), unread texts with the latest sender (small, medium), and now playing
+with play/pause and next (medium). On macOS 26 it also offers two Control
+Center and menu bar controls, Ring Phone and Play/Pause Phone, behind
+`#available(macOS 26, *)`; on macOS 15 the bundle has the widgets only.
+
+A widget extension must be sandboxed, and without an Apple team ID there's
+no App Group to share a container with it. So:
+
+- **Data goes app → widget as a file.** `WidgetBridge` (`App/Widgets/`)
+  writes `~/Library/Application Support/Pairfoil/Widgets/snapshot.json`
+  (format in `Shared/WidgetSnapshot.swift`: device name, battery, unread count
+  and latest sender, now playing, time written; no message text) and calls
+  `WidgetCenter.shared.reloadAllTimelines()`. The extension reads it through
+  a read-only `temporary-exception.files.home-relative-path` entitlement for
+  that one folder. Temporary exceptions are plain entitlements: they need no
+  provisioning profile, so self-signing keeps them. Writing into the
+  extension's own container instead would need the app to reach into another
+  app's container, which macOS 14 and later guard with a privacy prompt.
+- **Reloads are throttled.** A battery-only change waits until 30 seconds
+  have passed since the last reload; a text, a track change, or the phone
+  connecting or leaving reloads at once (`WidgetReloadThrottle`).
+- **Buttons go widget → app as distributed notifications**
+  (`WidgetShared.Command`), with the device ID as the object, since a
+  sandboxed sender can't attach userInfo. The Shortcuts actions in
+  `App/Intents` can't run in the extension: they need the phone connection,
+  which lives in the app. Any process can post these notifications, so only
+  harmless actions (play/pause, next, ring) are allowed.
+- The extension shows "Open Pairfoil" when Pairfoil isn't running, as the
+  snapshot would be stale.
+
+To drop the widgets, remove the `PairfoilWidgets` target and folder, `Shared/`,
+`App/Widgets/`, the `WidgetBridge` calls in `PairfoilApp` and
+`PairfoilAppModel`, and the extension from `scripts/release.sh`.
+
+### Testing by hand
+
+WidgetKit only offers widgets from an app that Launch Services has
+registered, so this needs the installed app.
+
+1. Build Release (or `scripts/release.sh`) and copy `Pairfoil.app` to
+   `/Applications`, replacing the old copy. Remove other copies (build
+   folders, DerivedData) so only one Pairfoil is registered.
+2. Open Pairfoil once and connect the phone.
+3. Check the extension registered: `pluginkit -m -v -i com.harshmandan.Pairfoil.Widgets`
+   should list it. If not, `pluginkit -a /Applications/Pairfoil.app/Contents/PlugIns/PairfoilWidgets.appex`.
+4. Right-click the desktop › Edit Widgets, search "Pairfoil", and add Phone
+   Battery, Unread Texts and Phone Now Playing.
+5. Check the battery, the unread count and latest sender (send yourself a
+   text), and the track. Play/pause and next must act on the phone.
+6. Quit Pairfoil: within 15 minutes the widgets say to open it.
+7. macOS 26: Control Center › Edit Controls (or System Settings › Menu Bar),
+   add Ring Phone and Play/Pause Phone, and try both.
+8. If a widget shows nothing: `log stream --predicate 'subsystem == "com.apple.chronod" OR process == "PairfoilWidgets"'`,
+   and look for sandbox denials with `log stream --predicate 'sender == "Sandbox"' | grep PairfoilWidgets`.
 
 ## Text and translation
 

@@ -5,9 +5,11 @@
 
 import SwiftUI
 import AppKit
+import QuickLook
 
 struct FilesPane: View {
     let device: DeviceViewModel
+    private let folder = DownloadFolder.shared
 
     var body: some View {
         GlassPage {
@@ -15,20 +17,27 @@ struct FilesPane: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 PanelHeader("Transfers") {
-                    Button("Open Downloads") {
-                        if let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
-                            NSWorkspace.shared.open(downloads)
-                        }
-                    }
-                    .buttonStyle(.link)
+                    Button("Open \(folder.displayName)") { folder.showInFinder() }
+                        .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
-                Text("Files from \(device.name) are saved to your Downloads folder.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 4)
+                Group {
+                    if let missing = folder.unavailable {
+                        Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
+                              systemImage: "exclamationmark.triangle")
+                    } else if folder.chosen == nil {
+                        Text("Files from \(device.name) are saved to your Downloads folder.")
+                    } else {
+                        Text("Files from \(device.name) are saved to \(folder.displayName).")
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
             }
         }
+        // The folder may have gone, or come back, since this was last shown.
+        .onAppear { folder.refresh() }
     }
 }
 
@@ -38,6 +47,10 @@ struct FilesPane: View {
 struct TransfersCard: View {
     let device: DeviceViewModel
     var limit: Int?
+    /// The row the space bar previews, as in Finder.
+    @FocusState private var focusedItem: UUID?
+    /// The file in the Quick Look panel, if it's open.
+    @State private var previewURL: URL?
 
     private var items: [TransferItem] {
         limit.map { Array(device.transfers.prefix($0)) } ?? device.transfers
@@ -62,14 +75,32 @@ struct TransfersCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            ForEach(items) { item in
+            if let batch = device.incomingBatch {
                 Divider().padding(.leading, 16)
-                TransferRow(item: item) { device.cancelTransfer(item.id) }
+                IncomingBatchRow(batch: batch, deviceName: device.name)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
             }
+
+            ForEach(items) { item in
+                Divider().padding(.leading, 16)
+                let file = item.previewableFile
+                TransferRow(item: item, onCancel: { device.cancelTransfer(item.id) },
+                            onQuickLook: file.map { file in { previewURL = file } })
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .focusable(file != nil)
+                    .focused($focusedItem, equals: item.id)
+                    .onKeyPress(.space) {
+                        guard let file else { return .ignored }
+                        // Space again closes it, as in Finder.
+                        previewURL = previewURL == nil ? file : nil
+                        return .handled
+                    }
+            }
         }
         .contentCard()
+        .quickLookPreview($previewURL)
     }
 }
 
@@ -147,10 +178,44 @@ private struct PhoneDriveSection: View {
     }
 }
 
+/// How far a share of several files has got, over the rows of its files:
+/// each row only knows its own file, and the phone sends them one by one.
+struct IncomingBatchRow: View {
+    let batch: IncomingBatch
+    let deviceName: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "square.stack.3d.down.right")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Receiving files from \(deviceName)")
+                    .lineLimit(1)
+                ProgressView(value: batch.fraction)
+                    .controlSize(.small)
+                Text(batch.summary)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.primary.opacity(0.7))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(batch.fraction, format: .percent.precision(.fractionLength(0)))
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct TransferRow: View {
     let item: TransferItem
     /// Stops the transfer; nil where it can't be stopped from here.
     var onCancel: (() -> Void)? = nil
+    /// Opens the file in Quick Look; nil until there's a file to look at.
+    var onQuickLook: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -189,12 +254,16 @@ struct TransferRow: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .contain)
-        .onTapGesture(count: 2) {
-            if let url = item.localURL, item.status == .completed { NSWorkspace.shared.open(url) }
-        }
+        // A look first, as a double click in Finder's Quick Look would
+        // be; Open in the menu starts an app.
+        .onTapGesture(count: 2) { onQuickLook?() }
+        .accessibilityAction(named: "Quick Look") { onQuickLook?() }
         .contextMenu {
             if let url = item.localURL {
                 Button("Open") { NSWorkspace.shared.open(url) }
+                if let onQuickLook {
+                    Button("Quick Look", action: onQuickLook)
+                }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }

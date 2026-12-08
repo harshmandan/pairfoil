@@ -51,8 +51,18 @@ enum DeviceAction: CaseIterable {
         }
     }
 
+    /// The plugin behind the action, which can be turned off per device.
+    var plugin: PluginID {
+        switch self {
+        case .findPhone: .findmyphone
+        case .sendFiles: .share
+        case .sendClipboard: .clipboard
+        case .ping: .ping
+        }
+    }
+
     func isAvailable(on device: DeviceViewModel) -> Bool {
-        device.isConnected
+        device.isConnected && device.isPluginEnabled(plugin)
     }
 
     func perform(on device: DeviceViewModel) {

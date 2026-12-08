@@ -109,10 +109,14 @@ extension PairfoilService {
                 }
                 if connection.pairState == .paired, self.activatedConnections.remove(ObjectIdentifier(old)) != nil {
                     // A swap, not a new arrival: plugins keep what they know.
+                    // Only the ones running move; the switches decide the rest.
                     self.activatedConnections.insert(ObjectIdentifier(connection))
-                    for plugin in self.plugins {
+                    let loaded = self.loadedPlugins.removeValue(forKey: ObjectIdentifier(old)) ?? []
+                    self.loadedPlugins[ObjectIdentifier(connection)] = loaded
+                    for plugin in self.plugins where loaded.contains(ObjectIdentifier(plugin)) {
                         plugin.onConnectionReplaced(old: old, new: connection)
                     }
+                    self.reconcilePlugins(for: connection)
                 } else {
                     self.activatePlugins(for: connection)
                     self.deactivatePlugins(for: old)
@@ -161,6 +165,7 @@ extension PairfoilService {
             // inbound connections to one of the two devices are blocked.
             if connection.isOutgoing, connection.peerDeviceInfo == nil, let deviceId = connection.targetDeviceId {
                 PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
+                DiscoveryEvents.shared.record(.dialFailed(deviceId: deviceId), host: connection.host)
                 self.reachOut(to: deviceId, host: connection.host)
             }
         }
@@ -172,11 +177,14 @@ extension PairfoilService {
         // has already checked the phone is paired, and mousepad requests
         // carry no payload.
         if packet.type == PacketType.mousepadRequest {
+            // The switch is checked here too, as the dispatcher would.
+            let device = connection.peerDeviceInfo.flatMap { self.trustStore.pairedDevice(for: $0.deviceId) }
+            guard PluginCatalog.accepts(incoming: packet.type, from: device) else { return }
             InputSynthesizer.shared.enqueue(packet)
             return
         }
         Task { @MainActor in
-            let handlers = self.plugins.filter { $0.supportedPacketTypes.contains(packet.type) }
+            let handlers = self.handlers(for: packet.type, from: connection.peerDeviceInfo?.deviceId)
             for plugin in handlers {
                 plugin.handlePacket(connection: connection, packet: packet)
             }
@@ -309,14 +317,19 @@ extension PairfoilService {
               activatedConnections.insert(ObjectIdentifier(connection)).inserted else { return }
         // Only a verified connection counts as the phone being here.
         AwayLock.shared.phoneConnected(id)
-        for plugin in plugins {
+        // Like KDE's reloadPlugins: a plugin switched off for this device
+        // isn't started, so it never hears of the connection.
+        let running = plugins(runningFor: id)
+        loadedPlugins[ObjectIdentifier(connection)] = Set(running.map(ObjectIdentifier.init))
+        for plugin in running {
             plugin.onConnected(connection: connection)
         }
     }
 
     func deactivatePlugins(for connection: DeviceConnection) {
         guard activatedConnections.remove(ObjectIdentifier(connection)) != nil else { return }
-        for plugin in plugins {
+        let loaded = loadedPlugins.removeValue(forKey: ObjectIdentifier(connection)) ?? []
+        for plugin in plugins where loaded.contains(ObjectIdentifier(plugin)) {
             plugin.onDisconnected(connection: connection)
         }
     }

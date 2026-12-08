@@ -211,6 +211,9 @@ struct OfflineDeviceView: View {
             }
             .controlSize(.large)
 
+            Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
+                .buttonStyle(.link)
+
             Button("Unpair…", role: .destructive) { deviceToUnpair = device }
                 .buttonStyle(.link)
                 .foregroundStyle(.red)
@@ -290,6 +293,8 @@ struct OnboardingView: View {
                         .foregroundStyle(.secondary)
                 }
                 Button("Phone not showing up? Connect by Address…", action: onConnectByIP)
+                    .buttonStyle(.link)
+                Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                     .buttonStyle(.link)
             }
         }

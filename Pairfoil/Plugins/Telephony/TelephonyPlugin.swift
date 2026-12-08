@@ -205,7 +205,7 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     /// Asks the phone to silence its ringer, from the incoming-call notification.
     static func muteRinger(deviceId: String) {
-        guard let connection = PairfoilService.shared.connection(for: deviceId) else { return }
+        guard let connection = PairfoilService.shared.connection(for: deviceId, plugin: .telephony) else { return }
         connection.send(packet: NetworkPacket(type: PacketType.telephonyRequestMute))
         PairfoilLog("[TelephonyPlugin] Asked the phone to mute its ringer")
     }

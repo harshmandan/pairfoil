@@ -87,6 +87,16 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
             reader.seek(to: state.position + Double(packet.int64(for: "Seek")) / 1_000_000)
         }
 
+        // From the repeat and shuffle buttons KDE Connect for Android shows
+        // once this player reports loopStatus and shuffle. The reader's
+        // stream then reports the new mode, which goes back to the phone.
+        if let loop = packet.string(for: "setLoopStatus"), let mode = MacNowPlaying.repeatMode(loopStatus: loop) {
+            reader.setRepeat(mode: mode)
+        }
+        if packet.has("setShuffle") {
+            reader.setShuffle(mode: MacNowPlaying.shuffleMode(shuffle: packet.bool(for: "setShuffle")))
+        }
+
         if packet.has("setVolume"), let device = SystemAudio.defaultOutputDevice() {
             SystemAudio.setVolume(Float32(packet.int(for: "setVolume")) / 100, on: device)
         }
@@ -123,12 +133,19 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
 
     private func nowPlaying(_ state: MacNowPlaying?) -> NetworkPacket {
         let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volumePercent(of:)) ?? 0
-        return NetworkPacket(type: PacketType.mpris, body: [
+        return NetworkPacket(type: PacketType.mpris, body: Self.nowPlayingBody(
+            state, volume: volume, isPlaying: state?.isPlaying ?? SystemAudio.isPlaying()))
+    }
+
+    /// The `kdeconnect.mpris` report for what's playing; `isPlaying` is the
+    /// system's guess when the reader can't tell.
+    static func nowPlayingBody(_ state: MacNowPlaying?, volume: Int, isPlaying: Bool) -> [String: Any] {
+        var body: [String: Any] = [
             "player": Self.playerName,
             "title": state?.title ?? String(localized: "Media on this Mac"),
             "artist": state?.artist ?? "",
             "album": state?.album ?? "",
-            "isPlaying": state?.isPlaying ?? SystemAudio.isPlaying(),
+            "isPlaying": isPlaying,
             "canPause": true,
             "canPlay": true,
             "canGoNext": true,
@@ -140,7 +157,16 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
             "length": Int64((state?.duration ?? 0) * 1000),
             "volume": volume,
             "albumArtUrl": state?.artworkURL ?? "",
-        ])
+        ]
+        guard let state else { return body }
+        // The phone runs the position forward at this speed between
+        // reports; without it a video at 2x fell behind on the phone.
+        body["rate"] = state.rate
+        // Sent only when the app says, as KDE does for MPRIS players: the
+        // phone shows the repeat and shuffle buttons for a player that sent them.
+        if let loop = MacNowPlaying.loopStatus(repeatMode: state.repeatMode) { body["loopStatus"] = loop }
+        if let shuffle = MacNowPlaying.shuffle(shuffleMode: state.shuffleMode) { body["shuffle"] = shuffle }
+        return body
     }
 
     // MARK: - Artwork

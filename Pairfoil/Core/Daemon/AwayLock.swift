@@ -8,6 +8,7 @@
 //  network the phone didn't go anywhere, so neither locks.
 //
 
+import CoreGraphics
 import Foundation
 import Network
 
@@ -59,18 +60,36 @@ final class AwayLock {
                 return
             }
             PairfoilLog("[AwayLock] \(name) left; locking this Mac")
-            Self.lockScreen()
+            ScreenLock.lock()
         }
     }
+}
 
-    /// The same lock as the menu bar's Lock Screen.
-    private static func lockScreen() {
+/// Locking the Mac's screen, and whether it is locked. Shared by AwayLock
+/// and the phone's lock request, so both lock the same way.
+nonisolated enum ScreenLock {
+    /// The same lock as the menu bar's Lock Screen. Returns false when this
+    /// macOS doesn't offer it.
+    @discardableResult
+    static func lock() -> Bool {
         typealias Lock = @convention(c) () -> Void
         guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
               let symbol = dlsym(handle, "SACLockScreenImmediate") else {
-            PairfoilLog("[AwayLock] Locking isn't available on this macOS")
-            return
+            PairfoilLog("[ScreenLock] Locking isn't available on this macOS")
+            return false
         }
         unsafeBitCast(symbol, to: Lock.self)()
+        return true
     }
+
+    /// Whether the login window is covering the session. The window server
+    /// sets this key only while the screen is locked.
+    static var isLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue ?? false
+    }
+
+    /// Posted by the system when the screen locks and unlocks.
+    static let lockedNotification = Notification.Name("com.apple.screenIsLocked")
+    static let unlockedNotification = Notification.Name("com.apple.screenIsUnlocked")
 }

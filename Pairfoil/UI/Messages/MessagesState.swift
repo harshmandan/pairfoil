@@ -8,6 +8,7 @@
 //  conversation you were reading and your search.
 //
 
+import Foundation
 import Observation
 
 @Observable
@@ -28,7 +29,53 @@ final class MessagesState {
     /// The conversation to go back to when a new message is cancelled.
     var threadBeforeComposing: Int64?
     /// Who a new message went to, until its conversation shows up to select.
-    var pendingRecipient: String?
+    /// Several for a group.
+    var pendingRecipients: [String]?
+    /// An `sms:` link waiting for the page to show it.
+    var link: SMSLink?
+    /// Who the new message being started is to, as a link named them; taken
+    /// by the new message when it appears.
+    var composeRecipients: [String] = []
+    /// Changes whenever a link starts a new message, so one already open
+    /// starts over with the link's people.
+    private(set) var composeRevision = 0
+    /// Changes whenever a link put text in a draft, so a composer already
+    /// showing that draft reads it again.
+    private(set) var prefillRevision = 0
+
+    /// Hands a link to the page, which shows it now if it's open, or when it opens.
+    func open(_ link: SMSLink) {
+        self.link = link
+    }
+
+    /// What a link left for a new message: who it's to, once.
+    func takeComposeRecipients() -> [String] {
+        defer { composeRecipients = [] }
+        return composeRecipients
+    }
+
+    /// Shows the link's conversation, or a new message to its people when
+    /// there's none yet, with its text in the field. Nothing is sent.
+    func showLink(in device: DeviceViewModel) {
+        guard let link else { return }
+        self.link = nil
+        let existing = link.recipients.isEmpty ? nil : device.smsThreads.first { $0.isWith(link.recipients) }
+        if let body = link.body {
+            MessageDrafts.set(body, for: MessageDrafts.key(deviceId: device.id, threadId: existing?.threadId))
+        }
+        if let existing {
+            isComposing = false
+            choose(existing.threadId)
+        } else {
+            composeRecipients = link.recipients
+            if selectedThreadId != Self.draftTag { threadBeforeComposing = selectedThreadId }
+            pendingRecipients = nil
+            isComposing = true
+            choose(Self.draftTag)
+            composeRevision += 1
+        }
+        prefillRevision += 1
+    }
 
     /// Opens a conversation someone chose: clicked, arrowed to, asked for
     /// from a notification, or started by a new message.

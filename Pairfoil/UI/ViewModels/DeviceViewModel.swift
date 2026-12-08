@@ -36,6 +36,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     var nowPlayingArtist: String?
     var nowPlayingAlbum: String?
     var nowPlayingIsPlaying = false
+    /// The shown track's position, speed, repeat and shuffle. Apart from the
+    /// fields above so only the progress bar and its buttons redraw when
+    /// the phone reports a new position.
+    var nowPlayingTrack: NowPlaying?
     /// The phone's media apps, and the one shown.
     var mediaPlayers: [String] = []
     var currentMediaPlayer: String?
@@ -53,6 +57,8 @@ final class DeviceViewModel: Identifiable, Hashable {
             if activeTransfer != active.first { activeTransfer = active.first }
         }
     }
+    /// Several files the phone is sending as one share, while they arrive.
+    var incomingBatch: IncomingBatch?
     /// Files on the move, for the sidebar's badge.
     private(set) var activeTransferCount = 0
     /// The first file on the move, for the menu bar's progress row.
@@ -126,6 +132,23 @@ final class DeviceViewModel: Identifiable, Hashable {
     var canSetVolume = false
     /// Connected through Tailscale rather than the local network.
     var isViaTailscale = false
+    /// The plugins turned off for this device in Settings › Devices, whose
+    /// pages and buttons are hidden.
+    var disabledPlugins: Set<PluginID> = []
+
+    func isPluginEnabled(_ id: PluginID) -> Bool { !disabledPlugins.contains(id) }
+
+    /// Whether a page of the device has anything to show: Files covers both
+    /// sending files and browsing the phone.
+    func shows(_ section: DeviceSection) -> Bool {
+        switch section {
+        case .overview: true
+        case .messages: isPluginEnabled(.sms)
+        case .notifications: isPluginEnabled(.notifications)
+        case .files: isPluginEnabled(.share) || isPluginEnabled(.sftp)
+        case .commands: isPluginEnabled(.runcommand)
+        }
+    }
 
     /// Carries out what the views ask for; nil in previews and demo data.
     @ObservationIgnored var actions: (any DeviceActions)?
@@ -190,8 +213,17 @@ final class DeviceViewModel: Identifiable, Hashable {
     func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
     func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
     func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
-    func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil) {
-        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, from: id)
+    func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil,
+                 attachments: [OutgoingAttachment] = []) {
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id)
+    }
+    /// Sends a failed text again, in place of the failed copy.
+    func retrySMS(_ message: SMSMessage) { actions?.retrySMS(message.id, threadId: message.threadId, on: id) }
+    /// Whether a failed text can be sent again: one with files only while
+    /// Pairfoil still holds them. Demo data, with no actions, goes by the
+    /// words alone.
+    func canRetrySMS(_ message: SMSMessage) -> Bool {
+        actions?.canRetrySMS(message, on: id) ?? SMSPlugin.canRetry(message)
     }
 
     /// The SIM to offer for a conversation: the one it last used, else the one
@@ -300,6 +332,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
     func nextMedia() { actions?.mediaAction("Next", deviceId: id) }
     func previousMedia() { actions?.mediaAction("Previous", deviceId: id) }
+    /// Moves repeat on a step: off, one, all, off.
+    func cycleMediaLoopStatus() {
+        actions?.setMediaLoopStatus(NowPlaying.loopStatus(after: nowPlayingTrack?.loopStatus), deviceId: id)
+    }
+    func toggleMediaShuffle() { actions?.setMediaShuffle(!(nowPlayingTrack?.shuffle ?? false), deviceId: id) }
+    func seekMedia(toMilliseconds position: Int) { actions?.seekMedia(toMilliseconds: position, deviceId: id) }
     func reply(to notification: PhoneNotification, text: String) { actions?.reply(to: notification, text: text) }
     func dismiss(_ notification: PhoneNotification) { actions?.dismiss(notification) }
     /// The app's glyph for a notification: by package, else by the app
@@ -311,6 +349,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
+    /// Read from the shared preferences, which views observe, so a mute
+    /// made from a banner shows here at once.
+    func isMuted(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isMuted(notification) }
+    func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
+        if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }
+    }
 }
 
 #if DEBUG
@@ -347,6 +391,11 @@ extension DeviceViewModel {
         phone.nowPlayingArtist = "M83"
         phone.nowPlayingAlbum = "Hurry Up, We're Dreaming"
         phone.nowPlayingIsPlaying = true
+        var track = NowPlaying(player: "Spotify", title: "Midnight City", artist: "M83", length: 243_000, position: 81_000,
+                               isPlaying: true, canSeek: true)
+        track.loopStatus = "None"
+        track.shuffle = false
+        phone.nowPlayingTrack = track
         phone.transfers = [
             TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "IMG_2041.HEIC", totalBytes: 3_420_000, transferredBytes: 2_100_000, direction: .incoming, status: .transferring, progress: 0.61),
             TransferItem(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", filename: "Quarterly Report.pdf", totalBytes: 15_420_000, transferredBytes: 15_420_000, direction: .outgoing, status: .completed, progress: 1, timestamp: now.addingTimeInterval(-900)),

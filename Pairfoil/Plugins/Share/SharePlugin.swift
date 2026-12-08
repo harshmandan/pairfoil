@@ -18,6 +18,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     }
 
     @Published private(set) var transfers: [TransferItem] = []
+    /// Files arriving together, by device, while they arrive.
+    @Published private(set) var incomingBatches: [String: IncomingBatch] = [:]
 
     nonisolated private let lock = NSLock()
     // nonisolated(unsafe) is safe for these three: every access holds `lock`.
@@ -31,6 +33,14 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
+
+        if packet.type == Self.shareUpdateType {
+            // More files joined a share that's under way. Only the batch's
+            // figures change; the files themselves are announced as usual.
+            incomingBatches[deviceId]?.update(numberOfFiles: Self.numberOfFiles(in: packet),
+                                              totalPayloadSize: Self.totalPayloadSize(in: packet))
+            return
+        }
 
         if let text = packet.string(for: "text"), !text.isEmpty {
             handleReceivedText(text, from: deviceName, deviceId: deviceId)
@@ -58,16 +68,18 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 self.pendingIncomingItems[packet.id] = item
             }
             addTransfer(item)
+            joinBatch(item, packet: packet)
             PairfoilLog("[SharePlugin] Incoming file '\(cleanFilename)' (\(size) bytes) announced from \(deviceName)")
         }
     }
 
     func handlePayloadProgress(connection: DeviceConnection, packet: NetworkPacket, fraction: Double) {
-        guard let itemId = lock.withLock({ pendingIncomingItems[packet.id]?.id }) else { return }
-        updateTransfer(itemId) {
+        guard let item = lock.withLock({ pendingIncomingItems[packet.id] }) else { return }
+        updateTransfer(item.id) {
             $0.progress = fraction
             $0.transferredBytes = Int64(Double($0.totalBytes) * fraction)
         }
+        incomingBatches[item.deviceId]?.progress(item.id, bytes: Int64(Double(item.totalBytes) * fraction))
     }
 
     func handlePayloadFailure(connection: DeviceConnection, packet: NetworkPacket, error: Error) {
@@ -75,6 +87,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             activeDownloads[packet.id] = nil
             return pendingIncomingItems.removeValue(forKey: packet.id)
         }) else { return }
+        endBatch(after: item, savedTo: nil, bytes: 0, deviceName: item.deviceName, failed: true)
         updateTransfer(item.id) {
             if case PayloadError.cancelled = error {
                 $0.status = .cancelled
@@ -103,6 +116,99 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         transfers.remove(at: oldestFinished)
     }
 
+    // MARK: - Received notifications
+
+    /// The "File Received" notifications, which offer Show in Finder.
+    nonisolated static let receivedCategory = "PAIRFOIL_FILE_RECEIVED_CATEGORY"
+    nonisolated static let showInFinderAction = "PAIRFOIL_SHOW_IN_FINDER_ACTION"
+
+    /// The saved files a received notification names, those still there.
+    /// A single file is "filePath", a batch "filePaths".
+    nonisolated static func receivedFiles(in userInfo: [AnyHashable: Any], fileManager: FileManager = .default) -> [URL] {
+        var paths = userInfo["filePaths"] as? [String] ?? []
+        if let path = userInfo["filePath"] as? String { paths.append(path) }
+        return paths.filter { fileManager.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Selects a received notification's files in Finder. False when it
+    /// names none, so the caller handles the click some other way.
+    @discardableResult
+    static func showReceivedFiles(from userInfo: [AnyHashable: Any]) -> Bool {
+        let files = receivedFiles(in: userInfo)
+        guard !files.isEmpty else { return false }
+        NSWorkspace.shared.activateFileViewerSelecting(files)
+        return true
+    }
+
+    // MARK: - Batches
+
+    nonisolated static func numberOfFiles(in packet: NetworkPacket) -> Int? {
+        packet.has("numberOfFiles") ? packet.int(for: "numberOfFiles") : nil
+    }
+
+    nonisolated static func totalPayloadSize(in packet: NetworkPacket) -> Int64? {
+        packet.has("totalPayloadSize") ? packet.int64(for: "totalPayloadSize") : nil
+    }
+
+    /// Adds an announced file to its device's running batch, or starts one
+    /// when the packet says more files are coming.
+    private func joinBatch(_ item: TransferItem, packet: NetworkPacket) {
+        let count = Self.numberOfFiles(in: packet)
+        let size = Self.totalPayloadSize(in: packet)
+        if var batch = incomingBatches[item.deviceId], batch.isOpen {
+            batch.update(numberOfFiles: count, totalPayloadSize: size)
+            batch.add(item.id)
+            incomingBatches[item.deviceId] = batch
+        } else if var batch = IncomingBatch.announced(numberOfFiles: count, totalPayloadSize: size) {
+            batch.add(item.id)
+            incomingBatches[item.deviceId] = batch
+        } else {
+            incomingBatches[item.deviceId] = nil
+        }
+    }
+
+    /// Records a batch file as done and updates the batch's notification.
+    /// The batch ends when its last file is in, or when one fails: the phone
+    /// gives up on the rest of a share when one file of it fails, so waiting
+    /// for them would leave "4 of 10" showing for good.
+    private func endBatch(after item: TransferItem, savedTo url: URL?, bytes: Int64, deviceName: String, failed: Bool) {
+        guard var batch = incomingBatches[item.deviceId], batch.contains(item.id) else { return }
+        batch.finish(item.id, bytes: bytes, savedTo: url)
+        let isOver = failed || !batch.isOpen
+        incomingBatches[item.deviceId] = isOver ? nil : batch
+        notifyBatch(batch, deviceId: item.deviceId, deviceName: deviceName, isOver: isOver)
+    }
+
+    /// One notification per batch, replaced as files arrive, rather than a
+    /// banner per file: a phone's 40 photos would bury everything else.
+    private func notifyBatch(_ batch: IncomingBatch, deviceId: String, deviceName: String, isOver: Bool) {
+        let content = UNMutableNotificationContent()
+        let saved = batch.savedFiles
+        if isOver {
+            guard !saved.isEmpty else {
+                // Nothing to show; the failed row in the Files pane says why.
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [batch.notificationIdentifier])
+                return
+            }
+            content.title = saved.count == batch.numberOfFiles
+                ? String(localized: "\(saved.count) Files Received")
+                : String(localized: "\(saved.count) of \(batch.numberOfFiles) Files Received")
+            content.body = String(localized: "From \(deviceName)")
+            content.sound = .default
+            content.categoryIdentifier = Self.receivedCategory
+        } else {
+            content.title = String(localized: "Receiving Files from \(deviceName)")
+            content.body = batch.summary
+            // Each update replaces the last; passive keeps them from
+            // sounding or lighting the screen once per file.
+            content.interruptionLevel = .passive
+        }
+        var userInfo: [String: Any] = ["deviceId": deviceId]
+        if !saved.isEmpty { userInfo["filePaths"] = saved.map(\.path) }
+        content.userInfo = userInfo
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: batch.notificationIdentifier, content: content, trigger: nil))
+    }
+
     /// Remembers a download so it can be cancelled.
     nonisolated func track(_ handle: PayloadDownloader.Handle, forPacket packetId: Int64) {
         lock.withLock { activeDownloads[packetId] = handle }
@@ -116,7 +222,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
 
         let filename = matchingItem?.filename ?? SafeFilename.sanitize(packet.string(for: "filename"))
-        let downloadsDir = URL.downloadsDirectory
+        // Settings › Files, or Downloads when that folder is gone.
+        let downloadsDir = DownloadFolder.shared.folderForReceivedFile()
         let itemId = matchingItem?.id
 
         do {
@@ -124,6 +231,9 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             // name finishing together don't both pick "name" and lose one.
             let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: downloadsDir, for: filename)
             Quarantine.mark(destinationURL, from: deviceName)
+            // After the move: moving keeps the temporary file's dates, which
+            // are the download's.
+            ReceivedFileDates.apply(from: packet, to: destinationURL)
             let size = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
             PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
 
@@ -134,10 +244,17 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 $0.localURL = destinationURL
             }
 
-            notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
-                   userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""])
+            // A file of a batch is told about in the batch's notification.
+            if let matchingItem, incomingBatches[matchingItem.deviceId]?.contains(matchingItem.id) == true {
+                endBatch(after: matchingItem, savedTo: destinationURL, bytes: size, deviceName: deviceName, failed: false)
+            } else {
+                notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
+                       userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""],
+                       category: Self.receivedCategory)
+            }
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
+            if let matchingItem { endBatch(after: matchingItem, savedTo: nil, bytes: 0, deviceName: deviceName, failed: true) }
             updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
         }
     }
@@ -340,8 +457,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// The device was unpaired: files still on their way to or from it stop,
-    /// and its transfers leave the list. Files already saved in Downloads
-    /// are the user's and stay.
+    /// and its transfers leave the list. Files already saved are the
+    /// user's and stay.
     func forget(deviceId: String) {
         for item in transfers where item.deviceId == deviceId && item.status == .transferring {
             cancelTransfer(id: item.id)
@@ -349,6 +466,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         lock.withLock {
             pendingIncomingItems = pendingIncomingItems.filter { $0.value.deviceId != deviceId }
         }
+        incomingBatches[deviceId] = nil
         transfers.removeAll { $0.deviceId == deviceId }
     }
 
@@ -404,12 +522,13 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// A banner about something from a device names it in `userInfo`
     /// ("deviceId"), so unpairing the device can take the banner down.
-    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
+    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = userInfo
+        if let category { content.categoryIdentifier = category }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

@@ -75,6 +75,9 @@ struct MessageComposer: View {
     /// The conversation being replied to, which picks the SIM; nil when new.
     let thread: SMSConversation?
     var isEnabled = true
+    /// Replying in an RCS chat through the phone's notification, which
+    /// carries words only: no files, and no SIM to pick.
+    var isRCSReply = false
     var isFocused: FocusState<Bool>.Binding
     let send: (ComposedMessage) -> Void
 
@@ -102,15 +105,17 @@ struct MessageComposer: View {
                     .padding(.leading, 4)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                Button("Attach Files", systemImage: "paperclip") { isChoosingFiles = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.title3)
-                    .help("Attach photos or files")
-                    .disabled(!isEnabled)
-                    .padding(.bottom, 7)
+                if !isRCSReply {
+                    Button("Attach Files", systemImage: "paperclip") { isChoosingFiles = true }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .font(.title3)
+                        .help("Attach photos or files")
+                        .disabled(!isEnabled)
+                        .padding(.bottom, 7)
+                }
 
-                TextField("Text Message", text: $draft, axis: .vertical)
+                TextField(isRCSReply ? "RCS Message" : "Text Message", text: $draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
                     .focused(isFocused)
@@ -126,7 +131,7 @@ struct MessageComposer: View {
 
                 // Centred on the send button, which stays level with the field's last line.
                 HStack(alignment: .center, spacing: 8) {
-                    SIMPicker(device: device, selection: $sim)
+                    if !isRCSReply { SIMPicker(device: device, selection: $sim) }
                     if isPreparing {
                         ProgressView()
                             .controlSize(.small)
@@ -151,11 +156,12 @@ struct MessageComposer: View {
             if case .success(let urls) = result { add(urls) }
         }
         .dropDestination(for: URL.self) { urls, _ in
-            guard isEnabled else { return false }
+            guard isEnabled, !isRCSReply else { return false }
             add(urls)
             return true
         } isTargeted: { isDropTargeted = $0 }
-        .modifier(PasteAttachments(isActive: { isEnabled && isFocused.wrappedValue }, addFiles: add, addImage: addImage))
+        .modifier(PasteAttachments(isActive: { isEnabled && !isRCSReply && isFocused.wrappedValue },
+                                   addFiles: add, addImage: addImage))
         .onChange(of: thread?.threadId, initial: true) { oldThreadId, _ in
             sim = device.defaultSIM(for: thread)
             // The conversation changes under a composer only in a new
@@ -181,13 +187,16 @@ struct MessageComposer: View {
 
     private var trimmedDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftKey: String { MessageDrafts.key(device: device, thread: thread) }
-    private var canSend: Bool { isEnabled && !isPreparing && (!draft.isBlank || !attachments.isEmpty) }
+    private var canSend: Bool {
+        isEnabled && !isPreparing && (!draft.isBlank || (!isRCSReply && !attachments.isEmpty))
+    }
 
     private func submit() {
         let text = trimmedDraft
         guard canSend else { return }
         let chosenSIM = device.sims.count > 1 ? sim : nil
-        guard !attachments.isEmpty else {
+        // Files attached before the thread turned to RCS can't go along.
+        guard !attachments.isEmpty, !isRCSReply else {
             send(ComposedMessage(text: text, sim: chosenSIM, attachments: []))
             draft = ""
             isFocused.wrappedValue = true

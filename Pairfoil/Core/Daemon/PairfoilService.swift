@@ -122,7 +122,8 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         batteryPlugin = BatteryPlugin(defaults: storage.defaults)
         smsPlugin = SMSPlugin(
             readState: storage.isStandard ? .shared : SMSReadStateStore(defaults: storage.defaults),
-            attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore)
+            attachmentsRoot: storage.attachmentsRoot, trustStore: trustStore,
+            rcsChats: RCSChatStore(root: storage.rcsChatsRoot, defaults: storage.defaults))
         contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
         doNotDisturbPlugin = DoNotDisturbPlugin(defaults: storage.defaults)
         udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
@@ -159,6 +160,14 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         }
         // From init too: a switch flipped before start still applies.
         observePluginSwitches()
+        // Messaging notifications feed Messages' RCS chats, while the SMS
+        // plugin decides whether the device wants them.
+        notificationPlugin.onMessagingNotification = { [weak self] notification in
+            self?.smsPlugin.handleMessagingNotification(notification)
+        }
+        notificationPlugin.onNotificationRemoved = { [weak self] deviceId, id in
+            self?.smsPlugin.messagingNotificationRemoved(id: id, deviceId: deviceId)
+        }
     }
 
     func start() {

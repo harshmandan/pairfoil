@@ -206,7 +206,11 @@ final class CallCard: CallCardShowing {
             context.duration = 0.2
             panel.animator().alphaValue = 0
         } completionHandler: {
-            panel.orderOut(nil)
+            // AppKit runs the completion handler on the main thread, but the
+            // SDK declares it as a plain @Sendable closure.
+            MainActor.assumeIsolated {
+                panel.orderOut(nil)
+            }
         }
     }
 

@@ -114,7 +114,10 @@ final class Permissions {
     func turnOnAccessibility() {
         if !hasAskedForAccessibility {
             hasAskedForAccessibility = true
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            // The value of kAXTrustedCheckOptionPrompt. The constant is a
+            // global `var` in the C header, which Swift 6 refuses to read
+            // from the main actor; the key itself never changes.
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             if !AXIsProcessTrustedWithOptions(options) { return }
         }
         openSystemSettings("com.apple.preference.security?Privacy_Accessibility")

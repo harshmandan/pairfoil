@@ -125,9 +125,9 @@ which sends a packet.
   main actor. A closure written in main-actor code and handed to an API that
   isn't annotated for concurrency is taken to be main-actor code; in Swift 6
   mode it traps if the API calls it elsewhere.
-- The app, share extension and unit tests build with
-  `SWIFT_STRICT_CONCURRENCY = complete` (still Swift 5 mode). Keep them free
-  of concurrency warnings. Use `nonisolated(unsafe)` only with a comment
+- The app, share extension and both test targets build in Swift 6 mode, so
+  a data race is a compile error and a closure that runs off the actor it was
+  written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
 
 ## Adding a plugin

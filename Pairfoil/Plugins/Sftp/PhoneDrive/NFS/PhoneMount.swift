@@ -82,7 +82,22 @@ final class PhoneMount {
         startWatcher()
     }
 
+    /// Tells `observer` how many files are on their way to the phone, and
+    /// which couldn't be copied.
+    func observeUploads(_ observer: @escaping @Sendable (PhoneNFSServer.UploadEvent) -> Void) async {
+        await server.setObserver(observer)
+    }
+
+    /// Finishes the uploads under way without waiting for Finder to go quiet.
+    func finishUploads() async {
+        await server.finishUploads()
+    }
+
     nonisolated static func mountOptions(port: UInt16) -> String {
+        // The timeouts stay as they were: the server now answers every call
+        // within a few seconds (PhoneNFSServer.maxReplyWait) however long an
+        // upload takes, so a longer timeout would only make a server that
+        // really stopped answering hang Finder for longer.
         [
             "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
             "soft", "intr", "timeo=100", "retrans=5",       // give up after ~50 s, never hang

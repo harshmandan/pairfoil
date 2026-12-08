@@ -238,6 +238,21 @@ nonisolated enum SocketTLS {
 // MARK: - Untrusted file names
 
 nonisolated enum SafeFilename {
+    /// The longest name `sanitize` returns, in UTF-8 bytes. APFS allows 255;
+    /// the rest leaves room for the " (12)" `uniqueURL` may add, and for the
+    /// "._" macOS puts in front of a name when it copies one to a drive that
+    /// keeps metadata in separate files.
+    static let maxNameBytes = 200
+    /// An extension longer than this isn't kept whole when a name is cut.
+    private static let maxExtensionBytes = 20
+
+    /// Characters that reorder how text is drawn. In a file name they make it
+    /// show something other than what it is: "invoice<U+202E>fdp.app" reads
+    /// as "invoice" + "ppa.pdf". No real name needs them.
+    static let bidiControls = Set(
+        "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}".unicodeScalars
+    )
+
     /// Reduces a peer-supplied name to a single path component that cannot
     /// escape the directory it is joined to.
     static func sanitize(_ raw: String?, fallback: String = "ReceivedFile") -> String {
@@ -245,31 +260,62 @@ nonisolated enum SafeFilename {
             .components(separatedBy: CharacterSet(charactersIn: "/\\:\0"))
             .last { !$0.isEmpty } ?? ""
 
-        var name = candidate.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        // Bidi controls and control characters (tab, newline, bell...) go
+        // wherever they are, not only at the ends, before the checks below
+        // look at the name. Other invisible format characters stay: emoji
+        // such as 👩‍👩‍👧 are joined by them, and Persian names use them too.
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: candidate.unicodeScalars.filter {
+            !bidiControls.contains($0) && $0.properties.generalCategory != .control
+        })
+        var name = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
         // A leading dot would hide the file; "." and ".." would point elsewhere.
         while name.hasPrefix(".") { name.removeFirst() }
         if name.isEmpty { return fallback }
+        return shortened(name, toBytes: maxNameBytes)
+    }
 
-        // Keep under the 255-byte APFS component limit, preserving the extension.
-        if name.utf8.count > 200 {
-            let ext = (name as NSString).pathExtension
-            let base = String((name as NSString).deletingPathExtension.prefix(150))
-            name = ext.isEmpty ? base : "\(base).\(ext.prefix(20))"
+    /// `name` cut to at most `limit` UTF-8 bytes, keeping its extension when
+    /// that's short. Counted in bytes because that's what the file system
+    /// limits: 150 characters of Chinese are 450 bytes, of emoji about 600.
+    /// Cut between whole characters, so no emoji or accent is split.
+    static func shortened(_ name: String, toBytes limit: Int) -> String {
+        guard name.utf8.count > limit else { return name }
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, ext.utf8.count <= maxExtensionBytes else { return prefix(of: name, bytes: limit) }
+        let base = (name as NSString).deletingPathExtension
+        return prefix(of: base, bytes: limit - ext.utf8.count - 1) + "." + ext
+    }
+
+    /// The longest run of whole characters from the start of `text` that fits in `bytes`.
+    private static func prefix(of text: String, bytes: Int) -> String {
+        var used = 0
+        var end = text.startIndex
+        for character in text {
+            used += character.utf8.count
+            guard used <= bytes else { break }
+            end = text.index(after: end)
         }
-        return name
+        return String(text[..<end])
+    }
+
+    /// The name itself for 0, else the name with " (counter)" before its extension.
+    private static func numbered(_ clean: String, _ counter: Int) -> String {
+        guard counter > 0 else { return clean }
+        let base = (clean as NSString).deletingPathExtension
+        let ext = (clean as NSString).pathExtension
+        return ext.isEmpty ? "\(base) (\(counter))" : "\(base) (\(counter)).\(ext)"
     }
 
     /// Joins `filename` (sanitised) to `directory`, appending " (n)" until unused.
+    /// Only a guess: something else can take the name before the caller uses
+    /// it. To put a file there, use `moveToUniqueURL`, which can't lose that race.
     static func uniqueURL(in directory: URL, for filename: String) -> URL {
         let clean = sanitize(filename)
-        let base = (clean as NSString).deletingPathExtension
-        let ext = (clean as NSString).pathExtension
-
         var target = directory.appendingPathComponent(clean, isDirectory: false)
         var counter = 1
         while FileManager.default.fileExists(atPath: target.path) {
-            let name = ext.isEmpty ? "\(base) (\(counter))" : "\(base) (\(counter)).\(ext)"
-            target = directory.appendingPathComponent(name, isDirectory: false)
+            target = directory.appendingPathComponent(numbered(clean, counter), isDirectory: false)
             counter += 1
         }
 
@@ -278,6 +324,41 @@ nonisolated enum SafeFilename {
         guard parent == directory.standardizedFileURL.path else {
             return directory.appendingPathComponent(UUID().uuidString, isDirectory: false)
         }
+        return target
+    }
+
+    /// Moves `source` into `directory` as `filename` (sanitised), or as
+    /// "name (n)" if that's taken, and returns where it went. The move itself
+    /// claims the name (a rename with RENAME_EXCL fails if the name exists),
+    /// so two files of the same name arriving together each get their own;
+    /// checking first and moving after let the second move fail.
+    static func moveToUniqueURL(_ source: URL, in directory: URL, for filename: String) throws -> URL {
+        let clean = sanitize(filename)
+        let folder = directory.standardizedFileURL.path
+        for counter in 0..<10_000 {
+            let target = directory.appendingPathComponent(numbered(clean, counter), isDirectory: false)
+            guard target.deletingLastPathComponent().standardizedFileURL.path == folder else { break }
+            if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
+            let error = errno
+            switch error {
+            case EEXIST:
+                continue
+            case EXDEV:
+                // Another volume: copy across. moveItem refuses an existing
+                // name too, so the loop still goes on to the next one.
+                do {
+                    try FileManager.default.moveItem(at: source, to: target)
+                    return target
+                } catch CocoaError.fileWriteFileExists {
+                    continue
+                }
+            default:
+                throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+            }
+        }
+        // Every numbered name is taken: a random one can't be.
+        let target = directory.appendingPathComponent(UUID().uuidString + "-" + clean, isDirectory: false)
+        try FileManager.default.moveItem(at: source, to: target)
         return target
     }
 }

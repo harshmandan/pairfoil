@@ -198,6 +198,80 @@ nonisolated enum PayloadTLS {
     }
 }
 
+// MARK: - How many at once
+
+/// Runs at most `limit` transfers at once and queues the rest in arrival
+/// order. A running transfer keeps a thread blocked on the network from
+/// start to end, so a burst (a phone posting many notifications with icons,
+/// a conversation's MMS attachments) would otherwise park dozens of threads.
+/// GCD caps its pool, and the network callbacks those threads wait for need
+/// threads too, so enough of them at once could stall everything.
+nonisolated final class PayloadTransferLimiter: @unchecked Sendable {
+    typealias Work = @Sendable (_ done: @escaping @Sendable () -> Void) -> Void
+
+    /// Downloads and uploads are counted apart, so a long send to the phone
+    /// can't hold up what the phone is sending.
+    static let downloads = PayloadTransferLimiter(limit: 4)
+    static let uploads = PayloadTransferLimiter(limit: 4)
+
+    let limit: Int
+    private let lock = NSLock()
+    private var running = 0
+    private var waiting: [Work] = []
+    private var nextWaiting = 0
+
+    init(limit: Int) {
+        self.limit = max(1, limit)
+    }
+
+    var runningCount: Int { lock.withLock { running } }
+    var waitingCount: Int { lock.withLock { waiting.count - nextWaiting } }
+
+    /// Calls `work` as soon as fewer than `limit` are running: on the calling
+    /// thread if there's room now, else on a global queue when a slot frees.
+    /// `work` gets a `done` to call when its transfer has ended; calls after
+    /// the first are ignored.
+    func run(_ work: @escaping Work) {
+        let startNow = lock.withLock { () -> Bool in
+            guard running < limit else {
+                waiting.append(work)
+                return false
+            }
+            running += 1
+            return true
+        }
+        if startNow { work(doneOnce()) }
+    }
+
+    private func doneOnce() -> @Sendable () -> Void {
+        let once = OnceFlag()
+        return { [weak self] in if once.take() { self?.finishOne() } }
+    }
+
+    /// Hands the slot straight to the next in line, if any.
+    private func finishOne() {
+        let next = lock.withLock { () -> Work? in
+            guard nextWaiting < waiting.count else {
+                running -= 1
+                return nil
+            }
+            let work = waiting[nextWaiting]
+            nextWaiting += 1
+            // Drop the ones already started now and then, not on every pop.
+            if nextWaiting >= 64 || nextWaiting == waiting.count {
+                waiting.removeFirst(nextWaiting)
+                nextWaiting = 0
+            }
+            return work
+        }
+        // Off this thread: it may be inside the previous transfer's teardown.
+        if let next {
+            let done = doneOnce()
+            DispatchQueue.global(qos: .userInitiated).async { next(done) }
+        }
+    }
+}
+
 // MARK: - Upload (we send a payload: we are the TLS server)
 
 /// Announces a payload and streams the bytes once the peer connects.
@@ -217,6 +291,8 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
     private var connection: NWConnection?
     private var isFinished = false
     private var onComplete: ((Result<Void, Error>) -> Void)?
+    /// Gives this upload's place in PayloadTransferLimiter.uploads to the next.
+    private var slotDone: (@Sendable () -> Void)?
 
     /// Keeps the uploader alive for the duration of a transfer: a caller may
     /// drop its reference right after `start`.
@@ -249,17 +325,41 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
             onComplete(.failure(PayloadError.fileUnreadable(fileURL)))
             return
         }
+        stateLock.withLock {
+            self.onComplete = onComplete
+            self.selfReference = self
+        }
+        // Waits its turn before taking a port: the phone is only told about
+        // the file once the port is open, so waiting here costs nothing.
+        PayloadTransferLimiter.uploads.run { [self] done in
+            let proceed = stateLock.withLock { () -> Bool in
+                guard !isFinished else { return false } // cancelled while waiting
+                slotDone = done
+                return true
+            }
+            guard proceed else { return done() }
+            offer(fileURL: fileURL, size: size, expectedPeerFingerprint: expectedPeerFingerprint,
+                  onReady: onReady, onProgress: onProgress)
+        }
+    }
+
+    private func offer(fileURL: URL, size: Int64, expectedPeerFingerprint: String?,
+                       onReady: @escaping (Offer) -> Void, onProgress: @escaping (Double) -> Void) {
         let parameters = PayloadTLS.parameters(isServer: true, expectedPeerFingerprint: expectedPeerFingerprint,
                                                check: check, label: "server", queue: queue)
         guard let (listener, port) = Self.listen(using: parameters, queue: queue) else {
-            onComplete(.failure(PayloadError.noPortAvailable))
+            finish(.failure(PayloadError.noPortAvailable))
             return
         }
 
-        stateLock.withLock {
+        let stillWanted = stateLock.withLock { () -> Bool in
+            guard !isFinished else { return false }
             self.listener = listener
-            self.onComplete = onComplete
-            self.selfReference = self
+            return true
+        }
+        guard stillWanted else {
+            listener.cancel()
+            return
         }
         // One receiver per offer; anyone after it is turned away.
         listener.newConnectionHandler = { [weak self] connection in
@@ -365,15 +465,18 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
 
     /// Reports once, and lets go of the listener and connection.
     private func finish(_ result: Result<Void, Error>) {
-        let teardown = stateLock.withLock { () -> (NWListener?, NWConnection?, ((Result<Void, Error>) -> Void)?, PayloadUploader?)? in
+        typealias Teardown = (NWListener?, NWConnection?, ((Result<Void, Error>) -> Void)?, PayloadUploader?,
+                              (@Sendable () -> Void)?)
+        let teardown = stateLock.withLock { () -> Teardown? in
             guard !isFinished else { return nil }
             isFinished = true
-            defer { listener = nil; connection = nil; onComplete = nil; selfReference = nil }
-            return (listener, connection, onComplete, selfReference)
+            defer { listener = nil; connection = nil; onComplete = nil; selfReference = nil; slotDone = nil }
+            return (listener, connection, onComplete, selfReference, slotDone)
         }
-        guard let (listener, connection, onComplete, retained) = teardown else { return }
+        guard let (listener, connection, onComplete, retained, slotDone) = teardown else { return }
         listener?.cancel()
         if case .success = result { connection?.cancel() } else { connection?.forceCancel() }
+        slotDone?()
         onComplete?(result)
         _ = retained
     }
@@ -383,10 +486,40 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
 
 nonisolated enum PayloadDownloader {
 
-    /// Where in-flight downloads are written before a plugin claims them.
+    /// Holds one folder of in-flight downloads per running Pairfoil process.
+    static var incomingRoot: URL {
+        URL.cachesDirectory.appendingPathComponent("PairfoilIncoming", isDirectory: true)
+    }
+
+    /// Where this process writes in-flight downloads before a plugin claims
+    /// them. Per process because several can run at once: the app, the copy
+    /// of it that hosts unit tests, and the one UI tests launch. When they
+    /// shared one folder, each one clearing leftovers at launch deleted the
+    /// others' downloads mid-transfer.
     static var incomingDirectory: URL {
-        let caches = URL.cachesDirectory
-        return caches.appendingPathComponent("PairfoilIncoming", isDirectory: true)
+        incomingRoot.appendingPathComponent(String(getpid()), isDirectory: true)
+    }
+
+    /// Deletes what earlier Pairfoil processes left in `root` when they quit
+    /// or crashed mid-transfer: folders of processes that are gone, plus the
+    /// loose files older versions kept at the top. Folders of processes still
+    /// running are theirs and stay. This process's own folder goes too, since
+    /// nothing has started downloading yet.
+    static func removeLeftovers(in root: URL = incomingRoot,
+                                isRunning: (pid_t) -> Bool = PayloadDownloader.isProcessRunning) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+        let me = getpid()
+        for name in entries {
+            if let pid = pid_t(name), pid > 0, pid != me, isRunning(pid) { continue }
+            try? fm.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+
+    /// Whether a process with this ID exists. EPERM means it does but
+    /// belongs to someone else, which still counts: its ID isn't free.
+    static func isProcessRunning(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
     }
 
     /// Stops a download in progress.
@@ -425,6 +558,8 @@ nonisolated enum PayloadDownloader {
     ///   - size: Expected byte count from the packet's `payloadSize`.
     ///   - expectedPeerFingerprint: Pinned certificate of the paired device; the
     ///     transfer is refused if the payload server presents anything else.
+    ///   - directory: Where the temporary file goes. Tests pass their own, so
+    ///     tests running side by side can tell their files apart.
     ///   - completion: Receives the temporary file. The caller owns it and must
     ///     move or delete it.
     @discardableResult
@@ -433,20 +568,27 @@ nonisolated enum PayloadDownloader {
         port: UInt16,
         size: Int64,
         expectedPeerFingerprint: String?,
+        into directory: URL = incomingDirectory,
         onProgress: @escaping @Sendable (Double) -> Void = { _ in },
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
     ) -> Handle {
         let handle = Handle()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let destination = incomingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: false)
-            let result: Result<URL, Error>
-            if size == 0 {
-                // Nothing to fetch: an empty file is the whole file.
-                try? FileManager.default.createDirectory(at: incomingDirectory, withIntermediateDirectories: true)
-                result = FileManager.default.createFile(atPath: destination.path, contents: Data())
-                    ? .success(destination) : .failure(PayloadError.fileUnwritable(destination))
-            } else {
-                result = performDownload(
+        let destination = directory.appendingPathComponent(UUID().uuidString, isDirectory: false)
+        if size == 0 {
+            // Nothing to fetch: an empty file is the whole file, and needs no turn.
+            DispatchQueue.global(qos: .userInitiated).async {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                completion(FileManager.default.createFile(atPath: destination.path, contents: Data())
+                    ? .success(destination) : .failure(PayloadError.fileUnwritable(destination)))
+            }
+            return handle
+        }
+        // A download that waits its turn past the phone's 10 s accept timeout
+        // fails as one the phone gave up on. Most payloads (icons,
+        // attachments) take well under a second, so the line moves quickly.
+        PayloadTransferLimiter.downloads.run { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = performDownload(
                     host: host,
                     port: port,
                     size: size,
@@ -455,11 +597,12 @@ nonisolated enum PayloadDownloader {
                     handle: handle,
                     onProgress: onProgress
                 )
+                done()
+                if case .failure = result {
+                    try? FileManager.default.removeItem(at: destination)
+                }
+                completion(result)
             }
-            if case .failure = result {
-                try? FileManager.default.removeItem(at: destination)
-            }
-            completion(result)
         }
         return handle
     }

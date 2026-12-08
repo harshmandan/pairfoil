@@ -32,6 +32,7 @@ actor FakePhone: PhoneFileTransport {
     var heldUploadCount: Int { heldUploads.count }
 
     func setHoldUploads(_ hold: Bool) { holdUploads = hold }
+    func add(_ path: String, _ data: Data) { files[path] = data }
 
     func releaseUploads() {
         holdUploads = false
@@ -73,18 +74,67 @@ actor FakePhone: PhoneFileTransport {
         return data.subdata(in: start..<min(start + length, data.count))
     }
 
-    func upload(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
-                modified: Date?) async throws -> RemoteFile {
+    /// Whether uploads write into the temporary file as they go, as SFTP
+    /// does, or send the whole file at the end, as ADB does.
+    var streamsUploads = false
+    /// Every write a streaming upload made, as (temporary path, offset, size).
+    private(set) var uploadWrites: [(path: String, offset: Int64, count: Int)] = []
+    /// While set, putting an upload in place fails, as a full phone or a
+    /// dropped connection would.
+    var failFinishing = false
+    /// While set, streaming writes wait for `releaseWrites()`.
+    private var holdWrites = false
+    private var heldWrites: [CheckedContinuation<Void, Never>] = []
+
+    func setStreamsUploads(_ value: Bool) { streamsUploads = value }
+    func setFailFinishing(_ value: Bool) { failFinishing = value }
+    func setHoldWrites(_ value: Bool) { holdWrites = value }
+    func releaseWrites() {
+        holdWrites = false
+        heldWrites.forEach { $0.resume() }
+        heldWrites.removeAll()
+    }
+
+    func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
+        let temporary = joinPath(folder, PhoneUpload.temporaryName(for: name))
+        files[temporary] = Data()
+        return FakeWriter(phone: self, temporary: temporary, streams: streamsUploads)
+    }
+
+    fileprivate func write(_ data: Data, at offset: Int64, to path: String) async throws {
+        uploadWrites.append((path, offset, data.count))
+        if holdWrites { await withCheckedContinuation { heldWrites.append($0) } }
+        guard var contents = files[path] else { throw SFTPError.noSuchFile }
+        let end = Int(offset) + data.count
+        if contents.count < end { contents.append(Data(count: end - contents.count)) }
+        contents.replaceSubrange(Int(offset)..<end, with: data)
+        files[path] = contents
+    }
+
+    fileprivate func finish(_ temporary: String, from fileDescriptor: Int32?, size: Int64,
+                            folder: String, name: String) async throws -> RemoteFile {
         let path = joinPath(folder, name)
-        changes.append("upload \(path)")
         if holdUploads { await withCheckedContinuation { heldUploads.append($0) } }
-        var data = Data(count: Int(size))
-        let read = data.withUnsafeMutableBytes { pread(fileDescriptor, $0.baseAddress, $0.count, 0) }
-        data = data.prefix(max(0, read))
-        uploads[path] = data
-        files[path] = data
+        if let fileDescriptor {
+            var data = Data(count: Int(size))
+            let read = data.withUnsafeMutableBytes { pread(fileDescriptor, $0.baseAddress, $0.count, 0) }
+            files[temporary] = data.prefix(max(0, read))
+        } else if let contents = files[temporary], contents.count > Int(size) {
+            files[temporary] = contents.prefix(Int(size))
+        }
+        uploads[path] = files[temporary]
+        if failFinishing { throw SFTPError.failure("the phone is full") }
+        changes.append("upload \(path)")
+        files[path] = files.removeValue(forKey: temporary)
         return entry(path)!
     }
+
+    fileprivate func removeTemporary(_ path: String) { files.removeValue(forKey: path) }
+
+    /// What `space` answers; nil, like an SFTP server without statvfs.
+    var reportedSpace: PhoneSpace?
+    func setReportedSpace(_ value: PhoneSpace?) { reportedSpace = value }
+    func space(_ path: String) async throws -> PhoneSpace? { reportedSpace }
 
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {
         let path = joinPath(folder, name)
@@ -108,6 +158,32 @@ actor FakePhone: PhoneFileTransport {
     }
 
     func close() async {}
+}
+
+actor FakeWriter: PhoneFileWriter {
+    let phone: FakePhone
+    let temporary: String
+    nonisolated let writesAsItGoes: Bool
+
+    init(phone: FakePhone, temporary: String, streams: Bool) {
+        self.phone = phone
+        self.temporary = temporary
+        writesAsItGoes = streams
+    }
+
+    func write(_ data: Data, at offset: Int64) async throws {
+        try await phone.write(data, at: offset, to: temporary)
+    }
+
+    func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
+                modified: Date?) async throws -> RemoteFile {
+        try await phone.finish(temporary, from: writesAsItGoes ? nil : fileDescriptor, size: size,
+                               folder: folder, name: name)
+    }
+
+    func abort() async {
+        await phone.removeTemporary(temporary)
+    }
 }
 
 actor FakeRouter: PhoneFileRouting {
@@ -295,12 +371,39 @@ struct MountedServer {
         try nfs(14) { $0.opaque(root); $0.string(from); $0.opaque(root); $0.string(to) }.status
     }
 
-    func write(_ handle: Data, _ data: Data) throws -> UInt32 {
-        try nfs(7) { $0.opaque(handle); $0.uint64(0); $0.uint32(UInt32(data.count)); $0.uint32(0); $0.opaque(data) }.status
+    func write(_ handle: Data, _ data: Data, at offset: UInt64 = 0, on client: RPCTestClient? = nil) throws -> UInt32 {
+        try nfs(7, on: client) {
+            $0.opaque(handle); $0.uint64(offset); $0.uint32(UInt32(data.count)); $0.uint32(0); $0.opaque(data)
+        }.status
     }
 
     func commit(_ handle: Data, on client: RPCTestClient? = nil) throws -> UInt32 {
         try nfs(21, on: client) { $0.opaque(handle); $0.uint64(0); $0.uint32(0) }.status
+    }
+
+    struct Page {
+        var status: UInt32
+        var entries: [(name: String, cookie: UInt64)] = []
+        var verifier: UInt64 = 0
+        var eof = false
+    }
+
+    /// One READDIR page of the root, with room for about `count` bytes of entries.
+    func readdir(cookie: UInt64 = 0, verifier: UInt64 = 0, count: UInt32 = 1024) throws -> Page {
+        var (status, body) = try nfs(16) {
+            $0.opaque(root); $0.uint64(cookie); $0.uint64(verifier); $0.uint32(count)
+        }
+        var page = Page(status: status)
+        guard status == NFSTest.ok else { return page }
+        if try body.bool() { _ = try body.fixed(84) } // directory attributes
+        page.verifier = try body.uint64()
+        while try body.bool() {
+            _ = try body.uint64() // fileid
+            let name = try body.string()
+            page.entries.append((name, try body.uint64()))
+        }
+        page.eof = try body.bool()
+        return page
     }
 }
 
@@ -548,7 +651,8 @@ struct MountedServer {
         let churn = try Self.churnDescriptors(mounted)
 
         await mounted.phone.releaseUploads()
-        _ = await commit.value // OK, or an I/O error now that the file is gone; either is fine
+        _ = await commit.value // COMMIT doesn't wait for the upload, which goes on by itself
+        try await Self.waitUntil { await mounted.phone.uploads["/sdcard/upload.bin"] != nil }
         let uploaded = await mounted.phone.uploads["/sdcard/upload.bin"]
         #expect(uploaded == Self.contents, "the upload read another file's bytes")
         withExtendedLifetime(churn) {}
@@ -577,6 +681,297 @@ struct MountedServer {
         #expect(await mounted.phone.uploads["/sdcard/upload.bin"] == Self.contents)
         _ = await commit.value
         withExtendedLifetime(churn) {}
+    }
+}
+
+// MARK: - Uploads
+
+private nonisolated final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var failures: [String] = []
+    private var counts: [Int] = []
+
+    func record(_ event: PhoneNFSServer.UploadEvent) {
+        lock.withLock {
+            switch event {
+            case .count(let count): counts.append(count)
+            case .failed(let name, _): failures.append(name)
+            }
+        }
+    }
+
+    var failed: [String] { lock.withLock { failures } }
+    var lastCount: Int? { lock.withLock { counts.last } }
+}
+
+@Suite(.serialized) struct NFSUploadTests {
+    private static func waitUntil(seconds: Double = 10, _ condition: () async -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("timed out")
+    }
+
+    private static func pattern(_ count: Int, seed: Int) -> Data {
+        Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ seed &+ $0 >> 9) })
+    }
+
+    /// Writes `data` as Finder does, in pieces, in order.
+    private static func writeInPieces(_ mounted: MountedServer, _ handle: Data, _ data: Data, piece: Int = 256 * 1024) throws {
+        for start in stride(from: 0, to: data.count, by: piece) {
+            let status = try mounted.write(handle, data.subdata(in: start..<min(start + piece, data.count)), at: UInt64(start))
+            #expect(status == NFSTest.ok)
+        }
+    }
+
+    /// Bytes go to a hidden temporary file on the phone while they're
+    /// written, and replace the real file only once writing has stopped.
+    @Test(.timeLimit(.minutes(1)))
+    func streamsToATemporaryFileThenReplacesTheOriginal() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setStreamsUploads(true)
+        let original = await mounted.phone.files["/sdcard/hello.txt"]
+
+        let contents = Self.pattern(3_000_000, seed: 1)
+        let (status, created) = try mounted.create("hello.txt")
+        #expect(status == NFSTest.ok)
+        let handle = try #require(created)
+        try Self.writeInPieces(mounted, handle, contents)
+        #expect(try mounted.commit(handle) == NFSTest.ok)
+
+        // Sent as it was written, before the file is complete...
+        let temporary = "/sdcard/" + PhoneUpload.temporaryName(for: "hello.txt")
+        try await Self.waitUntil { await mounted.phone.files[temporary]?.count == contents.count }
+        #expect(await mounted.phone.uploadWrites.allSatisfy { $0.path == temporary })
+        // ...while the phone's file stays as it was.
+        #expect(await mounted.phone.files["/sdcard/hello.txt"] == original)
+        // The temporary file never shows in the drive.
+        #expect(try mounted.lookup(PhoneUpload.temporaryName(for: "hello.txt")) == NFSTest.noEntry)
+
+        try await Self.waitUntil { await mounted.phone.changes.contains("upload /sdcard/hello.txt") }
+        #expect(await mounted.phone.files["/sdcard/hello.txt"] == contents)
+        #expect(await mounted.phone.files[temporary] == nil)
+        // Each byte went once: nothing was rewritten.
+        #expect(await mounted.phone.uploadWrites.reduce(0) { $0 + $1.count } == contents.count)
+    }
+
+    /// The phone refuses the finished file (full, say): the original is
+    /// untouched, the temporary file is gone, Finder hears of it, and so
+    /// does the app.
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedUploadLeavesTheOriginalIntact() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        let events = EventLog()
+        await mounted.server.setObserver { events.record($0) }
+        await mounted.phone.setStreamsUploads(true)
+        await mounted.phone.setFailFinishing(true)
+        let original = try #require(await mounted.phone.files["/sdcard/hello.txt"])
+
+        let (_, created) = try mounted.create("hello.txt")
+        let handle = try #require(created)
+        try Self.writeInPieces(mounted, handle, Self.pattern(1_000_000, seed: 2))
+
+        try await Self.waitUntil { !events.failed.isEmpty }
+        #expect(events.failed == ["hello.txt"])
+        #expect(events.lastCount == 0)
+        #expect(await mounted.phone.files["/sdcard/hello.txt"] == original)
+        #expect(await mounted.phone.files.keys.allSatisfy { !PhoneUpload.isTemporaryName(($0 as NSString).lastPathComponent) })
+        #expect(try mounted.commit(handle) == 5) // NFS3ERR_IO
+        #expect(try mounted.write(handle, Data("more".utf8)) == 5)
+
+        // Copying it again starts afresh.
+        await mounted.phone.setFailFinishing(false)
+        let again = try #require(try mounted.create("hello.txt").handle)
+        #expect(try mounted.write(again, Data("second try".utf8)) == NFSTest.ok)
+        try await Self.waitUntil { await mounted.phone.files["/sdcard/hello.txt"] == Data("second try".utf8) }
+    }
+
+    /// A phone that has stopped taking data doesn't hold COMMIT past what
+    /// the mount waits for: it answers within its few seconds.
+    @Test(.timeLimit(.minutes(1)))
+    func commitAnswersInTimeWhileThePhoneIsStuck() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setStreamsUploads(true)
+        await mounted.phone.setHoldWrites(true)
+
+        let (_, created) = try mounted.create("big.bin")
+        let handle = try #require(created)
+        try Self.writeInPieces(mounted, handle, Self.pattern(4_000_000, seed: 3))
+        let started = Date()
+        #expect(try mounted.commit(handle) == NFSTest.ok)
+        #expect(Date().timeIntervalSince(started) < 8)
+
+        await mounted.phone.releaseWrites()
+        try await Self.waitUntil { await mounted.phone.files["/sdcard/big.bin"]?.count == 4_000_000 }
+    }
+
+    /// Renamed while still going to the phone: it lands under the new name,
+    /// and nothing is left under the old one.
+    @Test(.timeLimit(.minutes(1)))
+    func aFileRenamedMidUploadLandsUnderItsNewName() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setStreamsUploads(true)
+
+        let contents = Self.pattern(500_000, seed: 4)
+        let (_, created) = try mounted.create("draft.tmp")
+        try Self.writeInPieces(mounted, try #require(created), contents)
+        #expect(try mounted.rename("draft.tmp", to: "final.bin") == NFSTest.ok)
+
+        try await Self.waitUntil { await mounted.phone.files["/sdcard/final.bin"] == contents }
+        #expect(await mounted.phone.files["/sdcard/draft.tmp"] == nil)
+        #expect(try mounted.lookup("final.bin") == NFSTest.ok)
+        #expect(try mounted.lookup("draft.tmp") == NFSTest.noEntry)
+    }
+
+    /// Deleted while uploading: nothing of it reaches the phone.
+    @Test(.timeLimit(.minutes(1)))
+    func aFileDeletedMidUploadLeavesNothing() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setStreamsUploads(true)
+        await mounted.phone.setHoldWrites(true)
+
+        let (_, created) = try mounted.create("gone.bin")
+        try Self.writeInPieces(mounted, try #require(created), Self.pattern(300_000, seed: 5))
+        try await Self.waitUntil { !(await mounted.phone.uploadWrites.isEmpty) }
+        #expect(try mounted.remove("gone.bin") == NFSTest.ok)
+        await mounted.phone.releaseWrites()
+
+        try await Self.waitUntil { await mounted.phone.files.keys.sorted() == ["/sdcard/hello.txt"] }
+        try await Task.sleep(for: .seconds(3)) // past the idle wait: still nothing lands
+        #expect(await mounted.phone.files.keys.sorted() == ["/sdcard/hello.txt"])
+    }
+
+    @Test func byteRangesMergeAndSplit() {
+        var ranges = ByteRanges()
+        ranges.insert(10..<20)
+        ranges.insert(30..<40)
+        ranges.insert(20..<30)
+        #expect(ranges.ranges == [10..<40])
+        ranges.insert(0..<5)
+        ranges.insert(3..<12)
+        #expect(ranges.ranges == [0..<40])
+        ranges.remove(15..<25)
+        #expect(ranges.ranges == [0..<15, 25..<40])
+        #expect(ranges.byteCount == 30)
+        #expect(ranges.first(limit: 4) == 0..<4)
+        #expect(ranges.first(limit: 100) == 0..<15)
+        ranges.remove(0..<Int64.max)
+        #expect(ranges.isEmpty)
+        ranges.insert(5..<5)
+        #expect(ranges.isEmpty)
+    }
+}
+
+// MARK: - Listings
+@Suite(.serialized) struct NFSSpaceTests {
+    /// FSSTAT's total and free bytes.
+    private static func fsstat(_ mounted: MountedServer) throws -> (total: UInt64, free: UInt64) {
+        var (status, body) = try mounted.nfs(18) { $0.opaque(mounted.root) }
+        #expect(status == NFSTest.ok)
+        if try body.bool() { _ = try body.fixed(84) }
+        let total = try body.uint64()
+        let free = try body.uint64()
+        return (total, free)
+    }
+
+    @Test func reportsThePhonesRealFreeSpace() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setReportedSpace(PhoneSpace(total: 128_000_000_000, free: 3_500_000_000))
+        let space = try Self.fsstat(mounted)
+        #expect(space.total == 128_000_000_000)
+        #expect(space.free == 3_500_000_000)
+    }
+
+    @Test func reportsAGenerousGuessWhenThePhoneDoesntSay() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        let space = try Self.fsstat(mounted)
+        #expect(space.total == PhoneNFSServer.unknownSpace.total)
+        #expect(space.free == PhoneNFSServer.unknownSpace.free)
+    }
+
+    @Test func parsesADBsFreeSpace() {
+        #expect(ADBTransport.parseSpace(Data("4096 30000000 1000000\n".utf8)) == PhoneSpace(total: 122_880_000_000, free: 4_096_000_000))
+        #expect(ADBTransport.parseSpace(Data("stat: bad\n".utf8)) == nil)
+    }
+}
+
+@Suite(.serialized) struct NFSListingTests {
+    private static func mountedWithPhotos(_ count: Int) async throws -> MountedServer {
+        let mounted = try await MountedServer.start()
+        for index in 0..<count {
+            await mounted.phone.add(String(format: "/sdcard/IMG_%04d.jpg", index), Data([UInt8(index % 256)]))
+        }
+        return mounted
+    }
+
+    /// Reads every page, starting from `first` if given.
+    private static func readAll(_ mounted: MountedServer, from first: MountedServer.Page? = nil,
+                                between: (Int) async throws -> Void = { _ in }) async throws -> [String] {
+        var page = try first ?? mounted.readdir()
+        var names = page.entries.map(\.name)
+        var pages = 1
+        while !page.eof {
+            try await between(pages)
+            let last = try #require(page.entries.last)
+            page = try mounted.readdir(cookie: last.cookie, verifier: page.verifier)
+            #expect(page.status == NFSTest.ok)
+            names += page.entries.map(\.name)
+            pages += 1
+        }
+        #expect(pages > 2, "the listing should take several pages")
+        return names
+    }
+
+    @Test func listsEveryEntryOnceInFinderOrder() async throws {
+        let mounted = try await Self.mountedWithPhotos(120)
+        defer { Task { await mounted.stop() } }
+
+        let names = try await Self.readAll(mounted)
+        let photos = (0..<120).map { String(format: "IMG_%04d.jpg", $0) }
+        #expect(names == [".", ".."] + (photos + ["hello.txt"]).sorted { $0.localizedStandardCompare($1) == .orderedAscending })
+        for name in ["IMG_0000.jpg", "IMG_0119.jpg", "hello.txt"] { #expect(try mounted.lookup(name) == NFSTest.ok) }
+        #expect(try mounted.lookup("IMG_0120.jpg") == NFSTest.noEntry)
+    }
+
+    /// A folder that changes while a client pages through it (here a file
+    /// created before the first entry) must not make it skip or repeat
+    /// entries: later pages come from the listing the first page did.
+    @Test func cookiesStayValidWhenTheFolderChangesMidListing() async throws {
+        let mounted = try await Self.mountedWithPhotos(120)
+        defer { Task { await mounted.stop() } }
+        let before = try await Self.readAll(mounted)
+
+        let names = try await Self.readAll(mounted) { page in
+            if page == 1 {
+                let created = try mounted.create("AAA first.txt").status
+                #expect(created == NFSTest.ok)
+            }
+        }
+        #expect(names == before)
+        #expect(Set(names).count == names.count)
+
+        // A fresh listing has the new file.
+        let after = try await Self.readAll(mounted)
+        #expect(after.contains("AAA first.txt"))
+        #expect(after.count == before.count + 1)
+    }
+
+    @Test func refusesACookieFromAListingNoLongerKept() async throws {
+        let mounted = try await Self.mountedWithPhotos(40)
+        defer { Task { await mounted.stop() } }
+        let first = try mounted.readdir()
+        let last = try #require(first.entries.last)
+        let page = try mounted.readdir(cookie: last.cookie, verifier: first.verifier &+ 1_000)
+        #expect(page.status == 10003) // NFS3ERR_BAD_COOKIE: the client starts over
     }
 }
 

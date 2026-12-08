@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import UserNotifications
 
 enum PhoneFilesMethod: String, CaseIterable, Identifiable {
     case sftp
@@ -45,6 +46,8 @@ final class PhoneFilesController {
     private(set) var mountedDevices = Set<String>()
     /// Phones being mounted right now.
     private(set) var mountingDevices = Set<String>()
+    /// How many files are on their way to each phone's drive.
+    private(set) var uploadingCount: [String: Int] = [:]
     /// Phones whose drive was ejected (in Finder or in Pairfoil). They stay
     /// unmounted until mounted again by hand or the phone reconnects.
     private(set) var ejectedDevices = Set<String>()
@@ -125,6 +128,7 @@ final class PhoneFilesController {
             PairfoilLog("[Files] \(mount.name) was ejected")
             mounts.removeValue(forKey: deviceId)
             mountedDevices.remove(deviceId)
+            uploadingCount[deviceId] = nil
             ejectedDevices.insert(deviceId)
             Task {
                 await mount.stopAfterEject()
@@ -232,6 +236,7 @@ final class PhoneFilesController {
         adbProblem[deviceId] = nil
         mountError[deviceId] = nil
         mountedDevices.remove(deviceId)
+        uploadingCount[deviceId] = nil
         let mount = mounts.removeValue(forKey: deviceId)
         let router = routers.removeValue(forKey: deviceId)
         Task {
@@ -281,6 +286,9 @@ final class PhoneFilesController {
         defer { mountingDevices.remove(deviceId) }
 
         let mount = PhoneMount(deviceId: deviceId, name: name, router: router(for: deviceId))
+        await mount.observeUploads { event in
+            Task { @MainActor in PhoneFilesController.shared.uploadEvent(event, deviceId: deviceId, drive: name) }
+        }
         do {
             try await mount.mount()
             // Unpaired while it was mounting: it isn't wanted any more.
@@ -300,8 +308,61 @@ final class PhoneFilesController {
     private func unmount(_ deviceId: String) async {
         guard let mount = mounts.removeValue(forKey: deviceId) else { return }
         mountedDevices.remove(deviceId)
+        uploadingCount[deviceId] = nil
         await mount.unmount()
         if let router = routers[deviceId] { await router.close() }
+    }
+
+    private func uploadEvent(_ event: PhoneNFSServer.UploadEvent, deviceId: String, drive: String) {
+        switch event {
+        case .count(let count):
+            uploadingCount[deviceId] = count > 0 ? count : nil
+        case .failed(let name, let reason):
+            // Finder may have finished with the file already, so this is
+            // the only place the failure shows.
+            let content = UNMutableNotificationContent()
+            content.title = "Couldn't Copy \(name) to \(drive)"
+            content.body = "The phone kept its earlier version, if it had one. \(reason)"
+            content.userInfo = ["deviceId": deviceId]
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    /// Asked when Pairfoil is about to quit. Quitting mid-upload would leave
+    /// the phone without the file (its earlier version stays, but the new one
+    /// is lost), so while files are still going it asks first, and quits by
+    /// itself once they're done.
+    func shouldTerminate() -> NSApplication.TerminateReply {
+        let busy = mounts.filter { (uploadingCount[$0.key] ?? 0) > 0 }
+        guard !busy.isEmpty else { return .terminateNow }
+        let files = busy.keys.reduce(0) { $0 + (uploadingCount[$1] ?? 0) }
+        let drives = busy.values.map(\.name).sorted().formatted(.list(type: .and))
+
+        let finishing = Task { @MainActor in
+            await withTaskGroup(of: Void.self) { group in
+                for mount in busy.values { group.addTask { await mount.finishUploads() } }
+            }
+            // Ends the alert below, if it's still up.
+            if !Task.isCancelled { NSApp.abortModal() }
+        }
+        let alert = NSAlert()
+        alert.messageText = files == 1 ? "Finishing a Copy to \(drives)" : "Finishing \(files) Copies to \(drives)"
+        alert.informativeText = "Pairfoil quits by itself as soon as they're done. If you quit now, the phone keeps what it had before these copies."
+        alert.addButton(withTitle: "Don't Quit")
+        alert.addButton(withTitle: "Quit Now")
+        let response = alert.runModal()
+        switch response {
+        case .abort:
+            return .terminateNow
+        case .alertSecondButtonReturn:
+            finishing.cancel()
+            return .terminateNow
+        default:
+            // Carries on as before; the uploads finish without waiting for
+            // Finder to go quiet, which does no harm.
+            finishing.cancel()
+            return .terminateCancel
+        }
     }
 
     /// Opens the phone's drive in Finder. Through `open` on another thread:
@@ -332,25 +393,41 @@ actor PhoneFilesRouter {
         self.adb = adb
     }
 
-    func setADB(_ transport: ADBTransport?) { adb = transport }
+    func setADB(_ transport: ADBTransport?) async {
+        let old = adb
+        adb = transport
+        // Settings cleared the problem when it reconfigured.
+        reported = nil
+        // Stops its reads still copying and deletes their files.
+        await old?.close()
+    }
 
     func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
         if let adb {
             do {
                 let result = try await operation(adb)
-                await report(nil)
+                report(nil)
                 return result
             } catch let error as ADBError {
                 if case .failed = error { throw error }
-                await report(error.localizedDescription + " Using KDE Connect instead.")
+                report(error.localizedDescription + " Using KDE Connect instead.")
             }
         }
         return try await operation(sftp)
     }
 
-    private func report(_ problem: String?) async {
+    /// What Settings was last told, so only a change goes to the main actor.
+    private var reported: String??
+
+    /// Tells Settings about ADB trouble, without waiting. Waiting for the
+    /// main actor after every operation put each 128 KB read behind whatever
+    /// the main thread was doing, and while it was busy unmounting at quit,
+    /// reads stalled until the NFS timeout.
+    private func report(_ problem: String?) {
+        guard reported != .some(problem) else { return }
+        reported = .some(problem)
         let deviceId = deviceId
-        await MainActor.run { PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
+        Task { @MainActor in PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
     }
 
     func close() async {

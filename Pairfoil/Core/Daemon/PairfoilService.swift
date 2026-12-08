@@ -149,9 +149,10 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         guard !isRunning else { return }
         isRunning = true
         PhoneNowPlaying.shared.start()
-        // Nothing is downloading yet, so anything here was cut off when
-        // Pairfoil last quit or crashed mid-transfer.
-        try? FileManager.default.removeItem(at: PayloadDownloader.incomingDirectory)
+        // Nothing is downloading yet, so what an earlier run left was cut off
+        // when it quit or crashed mid-transfer. Another Pairfoil running now
+        // (a test host, a UI test's copy) keeps its own folder.
+        PayloadDownloader.removeLeftovers()
         let attachmentsRoot = storage.attachmentsRoot
         DispatchQueue.global(qos: .utility).async { SMSPlugin.removeUnsortedAttachments(in: attachmentsRoot) }
 

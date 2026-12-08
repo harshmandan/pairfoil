@@ -5,8 +5,9 @@
 
 import Foundation
 import Combine
+import UserNotifications
 
-struct DeviceBatteryInfo: Sendable, Equatable {
+nonisolated struct DeviceBatteryInfo: Sendable, Equatable {
     let currentCharge: Int // 0 - 100
     let isCharging: Bool
     let thresholdBatteryEvent: Int?
@@ -18,6 +19,31 @@ struct DeviceBatteryInfo: Sendable, Equatable {
     }
 }
 
+/// Decides when the phone's low battery deserves a banner. The phone marks
+/// its reports "low" (thresholdEvent 1) and repeats its last report each
+/// time it reconnects, so a banner per packet would nag: one is shown when
+/// the battery becomes low, and another only after it has been on the
+/// charger or reported not low in between.
+nonisolated struct LowBatteryAlerts: Sendable {
+    /// KDE Connect's ThresholdBatteryLow.
+    static let lowThreshold = 1
+
+    private var warned: Set<String> = []
+
+    /// Whether this report should show the banner, remembering that it did.
+    mutating func shouldAlert(deviceId: String, info: DeviceBatteryInfo) -> Bool {
+        // Desktop KDE's rule: reported low, and not already on the charger.
+        let isLow = info.thresholdBatteryEvent == Self.lowThreshold && !info.isCharging
+        guard isLow else {
+            warned.remove(deviceId)
+            return false
+        }
+        return warned.insert(deviceId).inserted
+    }
+
+    mutating func forget(deviceId: String) { warned.remove(deviceId) }
+}
+
 /// The phone's battery for the Mac, and this Mac's battery for the phone.
 final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     let supportedPacketTypes = [PacketType.battery]
@@ -26,6 +52,13 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
     private var lastSent: MacBatteryStatus?
     private let defaults: UserDefaults
+    private var lowAlerts = LowBatteryAlerts()
+
+    /// Settings › General › "Warn when your phone's battery is low". On by
+    /// default, as in desktop KDE Connect.
+    static let lowBatteryAlertsKey = "pairfoil_low_battery_alerts"
+    /// Shows the banner; tests replace it to see what would be shown.
+    var postLowBattery: @MainActor (_ deviceId: String, _ deviceName: String, _ charge: Int) -> Void = BatteryPlugin.postLowBatteryBanner
 
     /// Tests pass their own `defaults` so they never touch the saved charges.
     init(defaults: UserDefaults = .standard) {
@@ -65,6 +98,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
     /// The device was unpaired: its last charge isn't kept.
     func forget(deviceId: String) {
+        lowAlerts.forget(deviceId: deviceId)
         deviceBatteries.removeValue(forKey: deviceId)
         defaults.removeObject(forKey: Self.key(deviceId))
     }
@@ -88,6 +122,32 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
         defaults.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
         if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
+
+        // Tracked with the setting off too, so turning it on doesn't warn
+        // about a battery that went low an hour ago.
+        if lowAlerts.shouldAlert(deviceId: deviceId, info: info), lowBatteryAlertsEnabled {
+            postLowBattery(deviceId, connection.peerDeviceInfo?.deviceName ?? "Phone", charge)
+        }
+    }
+
+    private var lowBatteryAlertsEnabled: Bool {
+        defaults.object(forKey: Self.lowBatteryAlertsKey) as? Bool ?? true
+    }
+
+    private static func postLowBatteryBanner(deviceId: String, deviceName: String, charge: Int) {
+        PairfoilLog("[Battery] \(deviceName) battery low: \(charge)%")
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "\(deviceName): Battery Low")
+        content.body = String(localized: "Battery at \(charge)%")
+        content.sound = .default
+        // Names its phone, so unpairing it can take the banner down.
+        content.userInfo = ["deviceId": deviceId]
+        // One per phone: a newer warning replaces the last instead of piling up.
+        let request = UNNotificationRequest(identifier: "pairfoil-battery-low-\(deviceId)", content: content, trigger: nil)
+        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+        UNUserNotificationCenter.current().add(request) { @Sendable error in
+            if let error { PairfoilLog("[Battery] Couldn't show the low-battery warning: \(error)") }
+        }
     }
 
     // MARK: - This Mac

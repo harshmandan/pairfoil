@@ -21,6 +21,7 @@ struct GeneralSettings: View {
     @AppStorage(CallCard.settingKey) private var showCallCard = true
     @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
     @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
+    @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
 
@@ -79,6 +80,10 @@ struct GeneralSettings: View {
                 Toggle(isOn: $pauseMediaDuringCalls) {
                     Text("Pause media during calls")
                     Text("Pauses what's playing on this Mac while your phone rings or you're on a call, and resumes it afterwards.")
+                }
+                Toggle(isOn: $warnsLowBattery) {
+                    Text("Warn when your phone's battery is low")
+                    Text("Shows a notification when your phone says its battery is running low.")
                 }
                 Toggle(isOn: $lockWhenPhoneLeaves) {
                     Text("Lock this Mac when your phone leaves")

@@ -61,6 +61,16 @@ final class FakeMedia {
         try await Task.sleep(for: .milliseconds(150))
     }
 
+    /// Waits for `condition` instead of a fixed time: under load (several
+    /// builds at once) the pauser's short delays and main-actor hops can take
+    /// longer than any fixed sleep.
+    private func waitUntil(timeout: Duration = .seconds(5), _ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     @Test func pausesWhatIsPlayingAndResumesItAfterTheCall() async throws {
         let fake = FakeMedia(.playing(app: "com.apple.Music"))
         let pauser = fake.pauser()
@@ -164,11 +174,11 @@ final class FakeMedia {
         fake.ignoresCommands = true
         let pauser = fake.pauser()
         pauser.callStarted("phone")
-        try await settle()
+        try await waitUntil { fake.toggles == 1 }
         #expect(fake.toggles == 1)
         #expect(fake.status == .notPlaying(app: "com.apple.Safari"))
         pauser.callEnded("phone")
-        try await settle()
+        try await waitUntil { fake.toggles == 2 }
         #expect(fake.toggles == 2)
         #expect(fake.status == .playing(app: "com.apple.Safari"))
     }

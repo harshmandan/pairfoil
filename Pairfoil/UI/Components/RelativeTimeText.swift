@@ -19,7 +19,7 @@ struct RelativeTimeText: View {
     init(_ date: Date) {
         self.date = date
         cadence = .relative
-        label = { date, now in Self.formatter.localizedString(for: date, relativeTo: now) }
+        label = { date, now in Self.words(for: date, at: now) }
     }
 
     /// A relative time inside a longer line, such as "Last seen 5 minutes
@@ -27,17 +27,16 @@ struct RelativeTimeText: View {
     init(_ date: Date, line: @escaping (_ relative: String) -> String) {
         self.date = date
         cadence = .relative
-        label = { date, now in line(Self.formatter.localizedString(for: date, relativeTo: now)) }
+        label = { date, now in line(Self.words(for: date, at: now)) }
     }
 
     /// Words as `.relative(presentation: .named)` has them, but measured
-    /// from the time the timeline draws at rather than the moment of the call.
-    private static let formatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.dateTimeStyle = .named
-        formatter.unitsStyle = .full
-        return formatter
-    }()
+    /// from the time the timeline draws at rather than the moment of the
+    /// call. RelativeDateTimeFormatter words them differently ("last week"
+    /// for 10 days ago, "1 minute ago" for 90 seconds), so it isn't used.
+    nonisolated static func words(for date: Date, at now: Date) -> String {
+        Date.AnchoredRelativeFormatStyle(anchor: date, presentation: .named, unitsStyle: .wide).format(now)
+    }
 
     /// A label that only changes with the day, such as "Yesterday" or a
     /// weekday: redrawn just after each midnight. `label` gets the date and

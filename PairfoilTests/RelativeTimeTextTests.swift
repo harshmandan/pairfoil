@@ -27,6 +27,14 @@ struct RelativeTimeTextTests {
         #expect(wait(at: 10, mode: .lowFrequency) == 60)
     }
 
+    @Test func wordsTimesAsTheSystemFormatDoes() {
+        let now = Date()
+        for age: TimeInterval in [30, 90, 10_800, 108_000, 864_000, 3_456_000] {
+            let date = now.addingTimeInterval(-age)
+            #expect(RelativeTimeText.words(for: date, at: now) == date.formatted(.relative(presentation: .named)))
+        }
+    }
+
     @Test func dailyLabelsRedrawAtMidnight() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!

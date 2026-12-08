@@ -16,13 +16,6 @@ struct PairRequestViewModel: Identifiable, Sendable {
     let deviceName: String
     let deviceType: DeviceType
     let fingerprint: String?
-
-    init(id: String, deviceName: String, deviceType: DeviceType = .phone, fingerprint: String? = nil) {
-        self.id = id
-        self.deviceName = deviceName
-        self.deviceType = deviceType
-        self.fingerprint = fingerprint
-    }
 }
 
 @Observable
@@ -41,7 +34,6 @@ final class PairfoilAppModel {
     var isShowingConnectByIP = false
     /// Set by the menu bar popover; the main window shows it and clears it.
     var sectionRequest: SectionRequest?
-    var isRunning: Bool = false
     /// Opens or brings forward the main window, from outside a view (a
     /// notification click). Set by the app, which holds `openWindow`.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
@@ -89,11 +81,6 @@ final class PairfoilAppModel {
 
     private func setupLiveSubscriptions() {
         let service = PairfoilService.shared
-
-        service.$isRunning
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] running in self?.isRunning = running }
-            .store(in: &cancellables)
 
         service.$incomingPairRequest
             .receive(on: DispatchQueue.main)
@@ -317,7 +304,6 @@ final class PairfoilAppModel {
             }
             if let signal = service.connectivityReportPlugin.signalStrength[id] {
                 update(dev, \.networkType, signal.networkType)
-                update(dev, \.cellularSignalStrength, signal.strength)
             }
             let sims = (service.connectivityReportPlugin.subscriptions[id] ?? [:])
                 .sorted { $0.key < $1.key }
@@ -461,7 +447,6 @@ final class PairfoilAppModel {
 extension PairfoilAppModel {
     static func mock() -> PairfoilAppModel {
         let model = PairfoilAppModel(isMock: true)
-        model.isRunning = true
         model.connectedDevices = [.mockConnectedPhone(), .mockConnectedTablet()]
         model.availableDevices = [.mockAvailablePhone()]
         model.offlineDevices = [.mockOfflinePhone()]
@@ -470,9 +455,7 @@ extension PairfoilAppModel {
     }
 
     static func mockEmpty() -> PairfoilAppModel {
-        let model = PairfoilAppModel(isMock: true)
-        model.isRunning = true
-        return model
+        PairfoilAppModel(isMock: true)
     }
 
     static func mockPairRequest() -> PairfoilAppModel {

@@ -19,6 +19,11 @@ struct MenuBarView: View {
     @State private var isDropTargeted = false
     /// What Send Clipboard would send, read when the popover opens.
     @State private var clipboardPreview: String?
+    /// The popover's own window, to tell its showing from another window's.
+    @State private var popoverWindow = WindowReference()
+    /// The pasteboard's change count when it was last read. Not observed:
+    /// it only decides whether to read again.
+    @State private var clipboardRead = ClipboardRead()
 
     init(appModel: PairfoilAppModel) {
         self.appModel = appModel
@@ -115,15 +120,23 @@ struct MenuBarView: View {
         // opening counts as the user looking. This one ran only on the
         // first opening, and doubled the service's.
         .onAppear(perform: readClipboard)
+        .readingWindow(into: popoverWindow)
         // The popover is kept between openings, so onAppear runs only once;
-        // the clipboard is read again each time it's shown.
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            readClipboard()
+        // the clipboard is read again each time it's shown. Only when the
+        // popover is: it was read whenever any window became key, the main
+        // window, Settings and open panels included.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if popoverWindow.isSender(of: note) { readClipboard() }
         }
     }
 
+    /// Reads what's copied, unless nothing was copied since the last read:
+    /// the change count says so without reading the pasteboard's contents.
     private func readClipboard() {
-        let preview = NSPasteboard.general.string(forType: .string).map { $0.firstLine(limit: 120) }
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != clipboardRead.changeCount else { return }
+        clipboardRead.changeCount = pasteboard.changeCount
+        let preview = pasteboard.string(forType: .string).map { $0.firstLine(limit: 120) }
         if preview != clipboardPreview { clipboardPreview = preview }
     }
 
@@ -148,6 +161,10 @@ struct MenuBarView: View {
             if popover?.isVisible == true { popover?.close() }
         }
     }
+}
+
+private final class ClipboardRead {
+    var changeCount: Int?
 }
 
 #if DEBUG

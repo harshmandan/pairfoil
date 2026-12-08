@@ -173,10 +173,17 @@ struct MenuRow: View {
     var shortcut: Character?
     let action: () -> Void
     @State private var isHovering = false
-    @FocusState private var isFocused: Bool
+    /// The popover's focus, which the arrow keys move from row to row.
+    @Environment(\.popoverFocus) private var popoverFocus
+    /// Focus outside a popover, where nothing moves it but Tab.
+    @FocusState private var hasOwnFocus: Bool
 
     private var trailing: String? {
         detail ?? shortcut.map { "⌘\(String($0).uppercased())" }
+    }
+
+    private var isFocused: Bool {
+        popoverFocus.map { $0.wrappedValue == .row(title) } ?? hasOwnFocus
     }
 
     /// Focus is drawn as a menu draws it, the row highlighted: the hover
@@ -210,14 +217,63 @@ struct MenuRow: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .focused($isFocused)
+        // The whole row takes focus, as a menu item does, so the arrow
+        // keys can move to it.
+        .focusable()
+        .modifier(MenuRowFocus(popoverFocus: popoverFocus, ownFocus: $hasOwnFocus, title: title))
         .focusEffectDisabled()
+        // Return chooses the focused row, as in a menu. Space is left to
+        // the button, which takes it when Keyboard Navigation is on.
+        .onKeyPress(.return) {
+            action()
+            return .handled
+        }
         .onHover { isHovering = $0 }
+        // In order down the popover, for the arrow keys to follow.
+        .preference(key: MenuRowOrder.self, value: [title])
         // The title and its detail, not the "⌘Q" drawn for the eye:
         // VoiceOver read the glyphs, and announces the shortcut itself.
         .accessibilityLabel(title)
         .accessibilityValue(detail ?? "")
         .modifier(OptionalShortcut(key: shortcut))
+    }
+}
+
+/// Where keyboard focus is in the popover: on the popover itself, which
+/// shows nothing, or on a menu row, named by its title.
+enum PopoverFocus: Hashable {
+    case popover
+    case row(String)
+}
+
+extension EnvironmentValues {
+    /// Set by the popover, so its menu rows share one focus that the arrow
+    /// keys can move.
+    @Entry var popoverFocus: FocusState<PopoverFocus?>.Binding? = nil
+}
+
+/// The titles of the menu rows on show, top to bottom. Preferences are
+/// gathered in the order the views are laid out, so the arrow keys follow
+/// whichever rows the popover has at the moment.
+struct MenuRowOrder: PreferenceKey {
+    static var defaultValue: [String] { [] }
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value += nextValue()
+    }
+}
+
+private struct MenuRowFocus: ViewModifier {
+    let popoverFocus: FocusState<PopoverFocus?>.Binding?
+    let ownFocus: FocusState<Bool>.Binding
+    let title: String
+
+    func body(content: Content) -> some View {
+        if let popoverFocus {
+            content.focused(popoverFocus, equals: .row(title))
+        } else {
+            content.focused(ownFocus)
+        }
     }
 }
 

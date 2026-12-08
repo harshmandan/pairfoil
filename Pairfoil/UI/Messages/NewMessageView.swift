@@ -30,8 +30,13 @@ struct NewConversationView: View {
     @FocusState private var isToFocused: Bool
     @FocusState private var isMessageFocused: Bool
 
-    private var suggestions: [(name: String, number: String)] {
-        recipient == nil ? device.contacts.search(query) : []
+    /// Worked out when the query, the recipient or the contacts change, not
+    /// in the body: a search sorts every contact, and the body runs again on
+    /// every hover over a suggestion.
+    @State private var suggestions: [(name: String, number: String)] = []
+
+    private func updateSuggestions() {
+        suggestions = recipient == nil ? device.contacts.search(query) : []
     }
 
     /// The text in the To field when it's a phone number.
@@ -84,7 +89,12 @@ struct NewConversationView: View {
         }
         .onAppear { isToFocused = true }
         .onChange(of: existingThread?.threadId) { if let id = existingThread?.threadId { device.openThread(id) } }
-        .onChange(of: query) { highlighted = 0 }
+        .onChange(of: query, initial: true) {
+            highlighted = 0
+            updateSuggestions()
+        }
+        .onChange(of: recipient) { updateSuggestions() }
+        .onChange(of: device.contacts) { updateSuggestions() }
     }
 
     private var toField: some View {

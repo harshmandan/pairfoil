@@ -224,8 +224,10 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
 
         let filename = matchingItem?.filename ?? SafeFilename.sanitize(packet.string(for: "filename"))
-        // Settings › Files, or Downloads when that folder is gone.
-        let downloadsDir = DownloadFolder.shared.folderForReceivedFile()
+        // The phone's own folder, else Settings › Files, or Downloads when
+        // that folder is gone.
+        let downloadsDir = DownloadFolder.shared.folderForReceivedFile(
+            deviceId: connection.peerDeviceInfo?.deviceId ?? "", deviceName: deviceName)
         let itemId = matchingItem?.id
 
         do {
@@ -582,8 +584,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// something) is only shown in the notification.
     nonisolated static let openableSchemes: Set<String> = ["http", "https", "mailto"]
 
+    /// Whether a link from the device opens by itself: one of the schemes
+    /// above, and the device's "Open links automatically" on.
+    nonisolated static func opensAutomatically(_ url: URL, from device: PairedDevice?) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), openableSchemes.contains(scheme) else { return false }
+        return device?.opensLinksAutomatically ?? true
+    }
+
     private func handleReceivedURL(_ url: URL, from deviceName: String, deviceId: String) {
-        if let scheme = url.scheme?.lowercased(), Self.openableSchemes.contains(scheme) {
+        if Self.opensAutomatically(url, from: TrustStore.shared.pairedDevice(for: deviceId)) {
             NSWorkspace.shared.open(url)
         } else {
             PairfoilLog("[SharePlugin] Not opening a \(url.scheme ?? "schemeless") link from \(deviceName)")

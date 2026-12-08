@@ -118,7 +118,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         // Before any plugin reads a setting that moved to each phone.
         SettingsMigration.run(defaults: storage.defaults, trustStore: trustStore)
         runCommandPlugin = RunCommandPlugin(defaults: storage.defaults, trustStore: trustStore)
-        clipboardPlugin = ClipboardPlugin(defaults: storage.defaults)
+        clipboardPlugin = ClipboardPlugin(defaults: storage.defaults, trustStore: trustStore)
         notificationPlugin = NotificationPlugin(
             imagesDirectory: storage.isStandard ? NotificationImages.defaultDirectory : storage.notificationImagesRoot,
             glyphsDirectory: storage.appGlyphsRoot)

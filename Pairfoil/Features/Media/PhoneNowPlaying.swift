@@ -43,12 +43,40 @@ final class PhoneNowPlaying {
         }
     }
 
+    /// The phone to show: one that's playing, staying on the one already
+    /// shown when several play; otherwise the one already shown while it
+    /// still has a track. A paused phone that isn't shown never takes over.
+    nonisolated static func pick(from nowPlaying: [String: NowPlaying], current: String?) -> String? {
+        let playing = nowPlaying.filter { !$0.value.title.isEmpty && $0.value.isPlaying }
+        if let current, playing[current] != nil { return current }
+        if let first = playing.keys.sorted().first { return first }
+        if let current, nowPlaying[current]?.title.isEmpty == false { return current }
+        return nil
+    }
+
+    /// The Now Playing fields for a phone's track, artwork aside.
+    nonisolated static func info(for track: NowPlaying) -> [String: Any] {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: track.title,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackRate: track.isPlaying ? 1.0 : 0.0,
+        ]
+        if !track.artist.isEmpty { info[MPMediaItemPropertyArtist] = track.artist }
+        if !track.album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = track.album }
+        if track.length > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = Double(track.length) / 1000
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(min(max(track.position, 0), track.length)) / 1000
+        } else {
+            info[MPNowPlayingInfoPropertyIsLiveStream] = true
+        }
+        return info
+    }
+
     private func update() {
         let plugin = PairfoilService.shared.mediaControlPlugin
-        // The phone that's playing, else one with a track.
-        let candidates = plugin.nowPlaying.filter { !$0.value.title.isEmpty }
-        let pick = candidates.first { $0.value.isPlaying } ?? candidates.first
-        guard Self.isEnabled, let (id, track) = pick else {
+        guard Self.isEnabled,
+              let id = Self.pick(from: plugin.nowPlaying, current: deviceId),
+              let track = plugin.nowPlaying[id] else {
             clear()
             return
         }
@@ -59,16 +87,7 @@ final class PhoneNowPlaying {
         shown = track
         shownArt = art
 
-        var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artist,
-            MPMediaItemPropertyAlbumTitle: track.album,
-            MPNowPlayingInfoPropertyPlaybackRate: track.isPlaying ? 1.0 : 0.0,
-        ]
-        if track.length > 0 {
-            info[MPMediaItemPropertyPlaybackDuration] = Double(track.length) / 1000
-            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = Double(track.position) / 1000
-        }
+        var info = Self.info(for: track)
         if let art, let image = ImageCache.image(art, key: "now-playing-\(id)", maxPixels: 600) {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
         }
@@ -77,6 +96,9 @@ final class PhoneNowPlaying {
         center.playbackState = track.isPlaying ? .playing : .paused
 
         let commands = MPRemoteCommandCenter.shared()
+        commands.playCommand.isEnabled = track.canPlay
+        commands.pauseCommand.isEnabled = track.canPause
+        commands.togglePlayPauseCommand.isEnabled = track.canPlay || track.canPause
         commands.nextTrackCommand.isEnabled = track.canGoNext
         commands.previousTrackCommand.isEnabled = track.canGoPrevious
         commands.changePlaybackPositionCommand.isEnabled = track.canSeek && track.length > 0
@@ -89,6 +111,13 @@ final class PhoneNowPlaying {
         shownArt = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
+        // Nothing shown: the media keys and Control Center have nothing to control.
+        let commands = MPRemoteCommandCenter.shared()
+        for command in [commands.playCommand, commands.pauseCommand, commands.togglePlayPauseCommand,
+                        commands.nextTrackCommand, commands.previousTrackCommand,
+                        commands.changePlaybackPositionCommand] as [MPRemoteCommand] {
+            command.isEnabled = false
+        }
     }
 
     private func addCommandsOnce() {

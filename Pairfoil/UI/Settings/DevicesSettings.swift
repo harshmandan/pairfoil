@@ -123,10 +123,11 @@ struct DeviceSettingsPage: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            // A bar of its own, as a toolbar is: the form scrolled under the
-            // bare header and showed through it, cut in half.
-            .background(.bar)
-            .overlay(alignment: .bottom) { Divider() }
+            // The soft edge, not a rule: the form scrolled under the bare
+            // header and showed through it, cut in half.
+            .background {
+                EdgeBlurBar(edge: .top) { Color.clear }
+            }
 
             Form {
                 Section {

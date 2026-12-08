@@ -378,8 +378,20 @@ private struct SectionHeading: View {
         .padding(.top, 14)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Photos scroll under a pinned heading; the material keeps it legible.
-        .background(.regularMaterial)
+        // Plain bold text over the grid, as Photos sets it, with the soft
+        // edge blur behind so it stays legible as photos pass under; a
+        // full-width band read as a toolbar.
+        .background {
+            Rectangle()
+                .fill(.bar)
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: 0),
+                                           .init(color: .black, location: 0.5),
+                                           .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .padding(.horizontal, -PhotoGalleryView.margin)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

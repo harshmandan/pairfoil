@@ -213,6 +213,8 @@ struct DeviceSidebar: View {
             // nearby devices out of its list of yours.
         }
         .listStyle(.sidebar)
+        // Sidebar icons in the accent colour, as macOS 27 draws them again.
+        .listItemTint(.preferred(.accentColor))
         .overlay {
             // An empty sidebar read as still loading; the page beside it
             // says how to pair.

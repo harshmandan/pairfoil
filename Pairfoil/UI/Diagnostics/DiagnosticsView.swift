@@ -43,7 +43,6 @@ struct DiagnosticsView: View {
                 }
             }
 
-            Divider()
             HStack {
                 Button("Copy Details") { copyDetails() }
                     .disabled(snapshot == nil)
@@ -55,6 +54,10 @@ struct DiagnosticsView: View {
                     .keyboardShortcut(.defaultAction)
             }
             .padding(16)
+            // The soft edge, not a rule: what scrolls under the buttons fades.
+            .background {
+                EdgeBlurBar(edge: .bottom) { Color.clear }
+            }
         }
         .frame(width: 560, height: 620)
         .onAppear(perform: refresh)

@@ -46,9 +46,6 @@ extension PairfoilService {
                 self.discoveredDevices.append(deviceInfo)
             }
 
-            if self.trustStore.isTrusted(deviceId: deviceInfo.deviceId) {
-                self.announcedAt[deviceInfo.deviceId] = Date()
-            }
             if let conn = self.connectedDevices[deviceInfo.deviceId], !conn.isDisconnected {
                 return
             }

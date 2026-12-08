@@ -62,8 +62,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let mdnsDiscovery = MDNSDiscovery()
     var pairedDevicesObserver: AnyCancellable?
     var heardAt: [String: Date] = [:]
-    /// When each device last announced itself over UDP, connected or not.
-    var announcedAt: [String: Date] = [:]
     var wakeObserver: AnyCancellable?
     var wakeTask: Task<Void, Never>?
     var redialTasks: [String: Task<Void, Never>] = [:]

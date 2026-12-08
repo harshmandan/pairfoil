@@ -76,7 +76,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 1. **Backend.** `UDPDiscoveryService`, `MDNSDiscovery` or `TailscaleDiscovery`
    finds the phone. `TCPListenerService` accepts it, or Pairfoil dials out.
    Either way a `DeviceConnection` does the identity exchange and TLS, then
-   reads packets on its own queue.
+   reads packets on its own queue (see [The TLS layer](#the-tls-layer)).
 2. **Daemon.** `DeviceConnection` calls its delegate, `PairfoilService`
    (`Core/Daemon/PairfoilService+Connections.swift`). The service hops to the
    main actor and hands the packet to every plugin whose `supportedPacketTypes`
@@ -94,6 +94,44 @@ Plugin folder names are KDE's, in UpperCamelCase:
 Going the other way, a view calls a `DeviceViewModel` method, which calls
 the service (`PairfoilService+DeviceActions.swift`), which calls the plugin,
 which sends a packet.
+
+## The TLS layer
+
+KDE Connect sends a plaintext identity line first, then starts TLS on the
+same TCP connection with the roles inverted: the side that dialled is the
+TLS server, the side that accepted is the TLS client
+(`lanlinkprovider.cpp`, `tcpSocketConnected` and `tcpPacketReceived`).
+`DeviceConnection` reads the identity line from a raw socket
+(`SocketTLS.readLine`, which stops at the newline so the handshake bytes stay
+in the socket) and then hands the socket to a `TLSStream`
+(`Core/Backends/Lan/TLSStream.swift`): handshake, read, write, close.
+`DeviceConnection` doesn't know which TLS library is underneath.
+
+The one implementation is `SecureTransportTLSStream`, on Apple's
+SecureTransport: TLS 1.2, which is as far as SecureTransport goes. Apple
+deprecated it in macOS 10.15, so its warnings are kept to that one file and
+nothing else calls the `SSL*` API. Why SecureTransport:
+
+- **Not Network.framework.** It can't start TLS partway through a
+  connection or swap the roles, and KDE Connect does both. (Payload
+  transfers are TLS from their first byte, in the usual roles, so they do
+  use Network.framework: `PayloadTransfer.swift`.)
+- **Not SwiftNIO SSL.** It would bring TLS 1.3, but SwiftNIO and SwiftNIO
+  SSL are Apache-2.0 and the BoringSSL they bundle carries OpenSSL-licensed
+  code, neither of which sits with Pairfoil's GPL-2.0. And KDE Connect for
+  Android stops at TLS 1.2 today, so 1.3 would rarely be negotiated. If a
+  TLS 1.3 stack is wanted later, it goes behind `TLSStream` without
+  `DeviceConnection` changing.
+
+The stream presents this Mac's self-signed certificate, requires the
+peer's, and accepts any certificate during the handshake: whether the peer
+is the paired device is decided afterwards, from the certificate's SHA-256
+fingerprint and the identity sent inside TLS
+(`DeviceConnection.checkTrustStatus`). A paired device ID with another
+certificate is not trusted and the user is warned; an unpaired peer gets
+only identity and pair packets until pairing pins its fingerprint. The
+negotiated version and cipher are logged once per connection, and Settings ›
+Devices shows the version of each connected device.
 
 ## Threading
 

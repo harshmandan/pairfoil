@@ -74,30 +74,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// Connected through Tailscale rather than the local network.
     var isViaTailscale = false
 
-    // Action handlers injected by PairfoilAppModel or mocked
-    @ObservationIgnored var onPing: (() -> Void)?
-    @ObservationIgnored var onSendClipboard: (() -> Void)?
-    @ObservationIgnored var onCopyReceivedClipboard: ((String) -> Void)?
-    @ObservationIgnored var onCancelTransfer: ((UUID) -> Void)?
-    @ObservationIgnored var onSendFiles: (([URL]) -> Void)?
-    @ObservationIgnored var onFindPhone: (() -> Void)?
-    @ObservationIgnored var onPair: (() -> Void)?
-    @ObservationIgnored var onUnpair: (() -> Void)?
-    @ObservationIgnored var onExecuteCommand: ((String) -> Void)?
-    @ObservationIgnored var onSaveCommand: ((RemoteCommand) -> Void)?
-    @ObservationIgnored var onDeleteCommand: ((String) -> Void)?
-    @ObservationIgnored var onSendSMS: (([String], String, Int64?, Int64?) -> Void)?
-    @ObservationIgnored var onRefreshMessages: (() -> Void)?
-    @ObservationIgnored var onOpenThread: ((Int64) -> Void)?
-    @ObservationIgnored var onOpenAttachment: ((SMSAttachment) -> Void)?
-    @ObservationIgnored var onLoadEarlierMessages: ((Int64) -> Void)?
-    @ObservationIgnored var onMarkThreadRead: ((Int64) -> Void)?
-    @ObservationIgnored var onSetVolume: ((Float) -> Void)?
-    @ObservationIgnored var onMediaAction: ((String) -> Void)?
-    @ObservationIgnored var onChooseMediaPlayer: ((String?) -> Void)?
-    @ObservationIgnored var onReplyToNotification: ((PhoneNotification, String) -> Void)?
-    @ObservationIgnored var onDismissNotification: ((PhoneNotification) -> Void)?
-    @ObservationIgnored var onNotificationAction: ((PhoneNotification, String) -> Void)?
+    /// Carries out what the views ask for; nil in previews and demo data.
+    @ObservationIgnored var actions: (any DeviceActions)?
 
     init(
         id: String,
@@ -157,22 +135,22 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     // Actions
-    func ping() { onPing?() }
-    func sendClipboard() { onSendClipboard?() }
-    func copyReceivedClipboard(_ text: String) { onCopyReceivedClipboard?(text) }
-    func cancelTransfer(_ id: UUID) { onCancelTransfer?(id) }
-    func sendFiles(_ urls: [URL]) { onSendFiles?(urls) }
-    func findMyPhone() { onFindPhone?() }
+    func ping() { actions?.sendPing(to: id) }
+    func sendClipboard() { actions?.sendClipboard(to: id) }
+    func copyReceivedClipboard(_ text: String) { actions?.copyReceivedClipboard(text) }
+    func cancelTransfer(_ transferId: UUID) { actions?.cancelTransfer(transferId) }
+    func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
+    func findMyPhone() { actions?.ringPhone(id) }
     func pair() {
         isAwaitingPairing = true
-        onPair?()
+        actions?.pair(with: id)
     }
-    func unpair() { onUnpair?() }
-    func executeCommand(id: String) { onExecuteCommand?(id) }
-    func saveCommand(_ command: RemoteCommand) { onSaveCommand?(command) }
-    func deleteCommand(id: String) { onDeleteCommand?(id) }
+    func unpair() { actions?.unpair(deviceId: id) }
+    func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
+    func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
+    func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
     func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil) {
-        onSendSMS?(addresses, message, threadId, subId)
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, from: id)
     }
 
     /// The SIM to offer for a conversation: the one it last used, else the one
@@ -243,10 +221,10 @@ final class DeviceViewModel: Identifiable, Hashable {
         return contacts.contact(for: address)?.photo
     }
 
-    func refreshMessages() { onRefreshMessages?() }
-    func openThread(_ threadId: Int64) { onOpenThread?(threadId) }
-    func openAttachment(_ attachment: SMSAttachment) { onOpenAttachment?(attachment) }
-    func loadEarlierMessages(_ threadId: Int64) { onLoadEarlierMessages?(threadId) }
+    func refreshMessages() { actions?.refreshMessages(on: id) }
+    func openThread(_ threadId: Int64) { actions?.openThread(threadId, on: id) }
+    func openAttachment(_ attachment: SMSAttachment) { actions?.openAttachment(attachment, on: id) }
+    func loadEarlierMessages(_ threadId: Int64) { actions?.loadEarlierMessages(threadId, on: id) }
 
     /// Texts in the thread still unread: the phone says so, and they weren't
     /// read on this Mac.
@@ -266,23 +244,23 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     /// Marks a thread read on this Mac. The phone keeps its own state.
+    /// Shown at once; the plugin's copy, which is kept, arrives a moment later
+    /// with the same marks.
     func markThreadRead(_ threadId: Int64) {
-        if let onMarkThreadRead {
-            onMarkThreadRead(threadId)
-        } else if let thread = smsThreads.first(where: { $0.threadId == threadId }),
-                  let newest = ThreadReadWatermark(newestOf: thread.messages) {
-            // Previews and tests, with no plugin behind them.
+        if let thread = smsThreads.first(where: { $0.threadId == threadId }),
+           let newest = ThreadReadWatermark(newestOf: thread.messages) {
             readWatermarks[threadId] = readWatermarks[threadId].map { $0.merged(with: newest) } ?? newest
             unreadMessageCount = unreadCount(in: smsThreads)
         }
+        actions?.markThreadRead(threadId, on: id)
     }
-    func setVolume(_ val: Float) { onSetVolume?(val) }
-    func playPauseMedia() { onMediaAction?("PlayPause") }
-    func chooseMediaPlayer(_ player: String) { onChooseMediaPlayer?(player) }
-    func nextMedia() { onMediaAction?("Next") }
-    func previousMedia() { onMediaAction?("Previous") }
-    func reply(to notification: PhoneNotification, text: String) { onReplyToNotification?(notification, text) }
-    func dismiss(_ notification: PhoneNotification) { onDismissNotification?(notification) }
+    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int(val * 100), deviceId: id) }
+    func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }
+    func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
+    func nextMedia() { actions?.mediaAction("Next", deviceId: id) }
+    func previousMedia() { actions?.mediaAction("Previous", deviceId: id) }
+    func reply(to notification: PhoneNotification, text: String) { actions?.reply(to: notification, text: text) }
+    func dismiss(_ notification: PhoneNotification) { actions?.dismiss(notification) }
     /// The app's glyph for a notification: by package, else by the app
     /// name it was saved under before.
     func glyph(for notification: PhoneNotification) -> Data? {
@@ -291,7 +269,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         return appGlyphs[notification.glyphKey] ?? appGlyphs[notification.appName]
     }
 
-    func perform(_ action: String, on notification: PhoneNotification) { onNotificationAction?(notification, action) }
+    func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
 }
 
 #if DEBUG

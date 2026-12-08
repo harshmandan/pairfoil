@@ -129,6 +129,7 @@ final class PairfoilAppModel {
     /// Returns the cached view model for `id`, creating it once.
     private func device(id: String, name: String, type: DeviceType, status: DeviceStatus) -> DeviceViewModel {
         let vm = deviceCache[id] ?? DeviceViewModel(id: id, name: name, deviceType: type, status: status)
+        vm.actions = PairfoilService.shared
         deviceCache[id] = vm
         if vm.name != name { vm.name = name }
         if vm.deviceType != type { vm.deviceType = type }
@@ -159,7 +160,8 @@ final class PairfoilAppModel {
                 type: conn.peerDeviceInfo?.deviceType ?? paired?.deviceType ?? .phone,
                 status: .connected
             )
-            wireConnectedActions(to: vm, connection: conn)
+            let viaTailscale = TailscaleDiscovery.isTailscaleAddress(conn.host)
+            if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
             connected.append(vm)
         }
 
@@ -173,7 +175,6 @@ final class PairfoilAppModel {
         for (pairedId, paired) in trustStore.pairedDevices where !connectedIds.contains(pairedId) && !unverifiedIds.contains(pairedId) {
             let vm = device(id: pairedId, name: paired.deviceName, type: paired.deviceType, status: .offline)
             if vm.lastSeen != paired.lastSeenDate { vm.lastSeen = paired.lastSeenDate }
-            vm.onUnpair = { [weak self] in self?.unpair(deviceId: pairedId) }
             offline.append(vm)
         }
 
@@ -188,8 +189,6 @@ final class PairfoilAppModel {
         let knownIds = connectedIds.union(Set(trustStore.pairedDevices.keys).subtracting(unverifiedIds))
         for info in nearby.values where !knownIds.contains(info.deviceId) {
             let vm = device(id: info.deviceId, name: info.deviceName, type: info.deviceType, status: .available)
-            let nearbyId = info.deviceId
-            vm.onPair = { [weak self] in self?.pair(with: nearbyId) }
             available.append(vm)
         }
 
@@ -209,79 +208,6 @@ final class PairfoilAppModel {
 
         if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
             selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
-        }
-    }
-
-    private func wireConnectedActions(to vm: DeviceViewModel, connection: DeviceConnection) {
-        let deviceId = vm.id
-        let service = PairfoilService.shared
-
-        vm.onPing = { service.sendPing(to: deviceId) }
-        vm.onSendClipboard = {
-            // To this device only, and even with clipboard sync off: it was
-            // asked for. Broadcasting reached every phone but this one when
-            // its sync was off.
-            guard let text = NSPasteboard.general.string(forType: .string),
-                  let conn = service.connection(for: deviceId) else { return }
-            service.clipboardPlugin.send(text, to: conn)
-        }
-        vm.onCopyReceivedClipboard = { service.clipboardPlugin.copyReceived($0) }
-        vm.onCancelTransfer = { service.sharePlugin.cancelTransfer(id: $0) }
-        vm.onSendFiles = { urls in service.sendFiles(urls, to: deviceId) }
-        vm.onFindPhone = { service.ringPhone(deviceId) }
-        let viaTailscale = TailscaleDiscovery.isTailscaleAddress(connection.host)
-        if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
-        vm.onUnpair = { service.unpair(deviceId: deviceId) }
-        vm.onExecuteCommand = { cmdId in
-            service.runCommandPlugin.startCommand(key: cmdId, connection: service.connection(for: deviceId))
-        }
-        vm.onSaveCommand = { command in
-            let plugin = service.runCommandPlugin
-            if plugin.commands.contains(where: { $0.id == command.id }) {
-                plugin.updateCommand(command, connection: service.connection(for: deviceId))
-            } else {
-                plugin.addCommand(command, connection: service.connection(for: deviceId))
-            }
-        }
-        vm.onDeleteCommand = { cmdId in
-            service.runCommandPlugin.removeCommand(id: cmdId, connection: service.connection(for: deviceId))
-        }
-        vm.onSendSMS = { addresses, text, threadId, subId in
-            guard let conn = service.connection(for: deviceId) else { return }
-            service.smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, connection: conn)
-        }
-        vm.onRefreshMessages = {
-            guard let conn = service.connection(for: deviceId) else { return }
-            service.smsPlugin.requestAllConversations(connection: conn)
-        }
-        vm.onOpenAttachment = { attachment in
-            service.smsPlugin.openAttachment(attachment, connection: service.connection(for: deviceId))
-        }
-        vm.onOpenThread = { threadId in
-            guard let conn = service.connection(for: deviceId) else { return }
-            service.smsPlugin.requestConversation(threadId: threadId, connection: conn)
-        }
-        vm.onLoadEarlierMessages = { threadId in
-            guard let conn = service.connection(for: deviceId) else { return }
-            service.smsPlugin.requestEarlierMessages(threadId: threadId, connection: conn)
-        }
-        vm.onMarkThreadRead = { threadId in
-            service.smsPlugin.markThreadRead(threadId: threadId, deviceId: deviceId)
-        }
-        vm.onSetVolume = { val in service.setPhoneVolume(Int(val * 100), deviceId: deviceId) }
-        vm.onMediaAction = { action in service.mediaAction(action, deviceId: deviceId) }
-        vm.onChooseMediaPlayer = { player in
-            guard let conn = service.connection(for: deviceId) else { return }
-            service.mediaControlPlugin.choosePlayer(player, connection: conn)
-        }
-        vm.onReplyToNotification = { notification, text in
-            service.notificationPlugin.reply(to: notification, text: text)
-        }
-        vm.onNotificationAction = { notification, action in
-            service.notificationPlugin.perform(action, on: notification)
-        }
-        vm.onDismissNotification = { notification in
-            service.notificationPlugin.dismiss(notification)
         }
     }
 
@@ -358,18 +284,6 @@ final class PairfoilAppModel {
     func rejectIncomingPairRequest() {
         PairfoilService.shared.rejectIncomingPairRequest()
         incomingPairRequest = nil
-    }
-
-    func pair(with deviceId: String) {
-        let service = PairfoilService.shared
-        if let info = service.connection(for: deviceId)?.peerDeviceInfo
-            ?? service.discoveredDevices.first(where: { $0.deviceId == deviceId }) {
-            service.requestPair(with: info)
-        }
-    }
-
-    func unpair(deviceId: String) {
-        PairfoilService.shared.unpair(deviceId: deviceId)
     }
 
     /// Shows a device's Messages in the main window, on one conversation

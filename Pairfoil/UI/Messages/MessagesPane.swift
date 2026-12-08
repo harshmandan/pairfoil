@@ -73,9 +73,12 @@ struct MessagesPane: View {
                     state.showUnchosen(device.smsThreads.first?.id)
                 }
                 if startsComposing { state.startComposing() }
+                // Last, so a link that arrived while the page was closed wins.
+                state.showLink(in: device)
             }
             .onChange(of: device.requestedThreadId) { state.showRequestedThread(of: device) }
             .onChange(of: device.composeRequests) { state.startComposing() }
+            .onChange(of: state.link) { state.showLink(in: device) }
         }
     }
 }
@@ -140,6 +143,8 @@ private struct ConversationColumn: View {
                     state.pendingRecipients = numbers
                     state.selectPendingThread(in: device)
                 }, onCancel: { state.cancelComposing(in: device) })
+                // A link to new people starts the new message over with them.
+                .id(state.composeRevision)
             } else if let selectedThread {
                 ConversationView(thread: selectedThread, device: device)
                     .id(selectedThread.id)

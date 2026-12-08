@@ -96,7 +96,12 @@ struct NewConversationView: View {
                 onSent(numbers)
             }
         }
-        .onAppear { isToFocused = true }
+        .onAppear {
+            // People an `sms:` link named: straight on to the message.
+            let linked = device.messages.takeComposeRecipients()
+            recipients = linked.map { Recipient(name: device.contacts.contact(for: $0)?.name, number: $0) }
+            if recipients.isEmpty { isToFocused = true } else { isMessageFocused = true }
+        }
         .onChange(of: existingThread?.threadId) { if let id = existingThread?.threadId { device.openThread(id) } }
         .onChange(of: query, initial: true) {
             highlighted = 0

@@ -167,6 +167,11 @@ struct MessageComposer: View {
             attachments = MessageDrafts.switching(attachments, from: oldKey, to: draftKey)
         }
         .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
+        // An `sms:` link put text in this draft while it was showing.
+        .onChange(of: device.messages.prefillRevision) {
+            draft = MessageDrafts.text(for: draftKey)
+            isFocused.wrappedValue = true
+        }
         .onChange(of: attachments) {
             MessageDrafts.setAttachments(attachments, for: draftKey)
             problem = nil

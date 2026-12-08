@@ -93,7 +93,7 @@ struct MenuBarView: View {
             }
         }
         .padding(12)
-        .frame(width: 340)
+        .frame(width: Metrics.popoverWidth)
         .dropDestination(for: URL.self) { urls, _ in
             guard let device = appModel.primaryDevice else { return false }
             let files = urls.filter(\.isFileURL)

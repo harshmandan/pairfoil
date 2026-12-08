@@ -271,7 +271,7 @@ struct MessageComposer: View {
                     .buttonStyle(.borderless)
                     .font(.title)
                     .foregroundStyle(.tint)
-                    .disabled(!isEnabled || trimmedDraft.isEmpty)
+                    .disabled(!isEnabled || draft.isBlank)
                     .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.bottom, 3.5)
@@ -334,12 +334,12 @@ struct MessageBubble: View {
                     .foregroundStyle(isFilled ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     .background(
                         isFilled ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.primary.opacity(0.08)),
-                        in: .rect(cornerRadius: 17, style: .continuous)
+                        in: .rect(cornerRadius: Metrics.Radius.bubble, style: .continuous)
                     )
                     // A draft is outlined, not filled: nobody has seen it.
                     .overlay {
                         if message.isDraft {
-                            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            RoundedRectangle(cornerRadius: Metrics.Radius.bubble, style: .continuous)
                                 .strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     }
@@ -387,12 +387,12 @@ struct AttachmentView: View {
                     .resizable()
                     .scaledToFill()
                     .frame(width: 200, height: 200)
-                    .clipShape(.rect(cornerRadius: 17, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Metrics.Radius.bubble, style: .continuous))
             } else {
                 Label(kind, systemImage: attachment.mimeType.hasPrefix("audio") ? "waveform" : "doc")
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 17, style: .continuous))
+                    .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: Metrics.Radius.bubble, style: .continuous))
             }
         }
         .buttonStyle(.plain)

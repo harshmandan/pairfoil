@@ -164,7 +164,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     var hasNowPlaying: Bool {
-        !(nowPlayingTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !(nowPlayingTitle ?? "").isBlank
     }
 
 

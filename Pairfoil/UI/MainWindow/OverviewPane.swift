@@ -334,7 +334,7 @@ private struct NowPlayingPanel: View {
                 .resizable()
                 .aspectRatio(contentMode: .fill)
                 .frame(width: 56, height: 56)
-                .clipShape(.rect(cornerRadius: 10, style: .continuous))
+                .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 .accessibilityHidden(true)
         } else {
@@ -342,7 +342,7 @@ private struct NowPlayingPanel: View {
                 .font(.title2)
                 .foregroundStyle(.secondary)
                 .frame(width: 56, height: 56)
-                .background(.quaternary, in: .rect(cornerRadius: 10, style: .continuous))
+                .background(.quaternary, in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                 .accessibilityHidden(true)
         }
     }

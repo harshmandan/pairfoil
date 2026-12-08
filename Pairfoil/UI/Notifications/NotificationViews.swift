@@ -148,7 +148,7 @@ struct InlineReplyField: View {
     let onCancel: () -> Void
     @FocusState private var isFocused: Bool
 
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool { !text.isBlank }
 
     var body: some View {
         HStack(spacing: isCompact ? 6 : 8) {

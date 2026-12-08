@@ -46,7 +46,7 @@ struct ActionTile: View {
             .foregroundStyle(isEnabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
         }
         .glassButton()
-        .buttonBorderShape(.roundedRectangle(radius: 10))
+        .buttonBorderShape(.roundedRectangle(radius: Metrics.Radius.tile))
     }
 }
 
@@ -93,7 +93,7 @@ struct PopoverNotificationRow: View {
             }
         }
         // Indented to the row titles above, past their icons.
-        .padding(.leading, 36)
+        .padding(.leading, Metrics.popoverRowIndent)
         .padding(.trailing, 8)
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
@@ -155,7 +155,7 @@ struct PopoverMessageRow: View {
             }
         }
         // Indented to the row titles above, past their icons.
-        .padding(.leading, 36)
+        .padding(.leading, Metrics.popoverRowIndent)
         .padding(.trailing, 8)
         .padding(.vertical, 3)
         .accessibilityElement(children: .contain)
@@ -206,7 +206,7 @@ struct MenuRow: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .foregroundStyle(isHighlighted ? AnyShapeStyle(Self.highlightedText) : AnyShapeStyle(.primary))
-            .background(isHighlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6, style: .continuous))
+            .background(isHighlighted ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), in: .rect(cornerRadius: Metrics.Radius.menuItem, style: .continuous))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

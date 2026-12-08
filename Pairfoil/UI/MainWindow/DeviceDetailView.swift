@@ -150,7 +150,7 @@ struct NearbyDeviceView: View {
                         VerificationKeyView(key: key, deviceName: device.name)
                             .padding(12)
                             .frame(maxWidth: .infinity)
-                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
                     }
                 }
                 .frame(minHeight: 64)
@@ -326,7 +326,7 @@ struct PairRequestSheet: View {
                 VerificationKeyView(key: key, deviceName: request.deviceName)
                     .padding(12)
                     .frame(maxWidth: .infinity)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 10, style: .continuous))
+                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
             }
 
             HStack(spacing: 12) {

@@ -204,6 +204,10 @@ private struct ThreadListColumn: View {
     /// buttons are in that corner, so the list stays below them.
     private var searchTop: CGFloat { isSidebarCollapsed ? 0 : 8 }
 
+    /// Flush left, where the selection fill sets its own inset, and clear
+    /// of the scroller on the right.
+    private static let threadRowInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 10)
+
     var body: some View {
         // Selection is drawn here rather than by the list: a list's own is a
         // darker blue, and turns grey when the message field has focus.
@@ -229,14 +233,14 @@ private struct ThreadListColumn: View {
                 }
                 .padding(.vertical, 4)
                 .padding(.leading, 10)
-                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 10))
+                .listRowInsets(Self.threadRowInsets)
                 .listRowBackground(SelectionBackground(isSelected: true))
                 .listRowSeparator(.hidden)
             }
             ForEach(filteredThreads) { summary in
                 let isSelected = summary.id == state.selectedThreadId
                 ThreadRow(summary: summary, isSelected: isSelected)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 10))
+                    .listRowInsets(Self.threadRowInsets)
                     .listRowBackground(SelectionBackground(isSelected: isSelected))
                     .listRowSeparator(isSelected ? .hidden : .automatic)
                     .contentShape(.rect)
@@ -317,7 +321,7 @@ private struct SelectionBackground: View {
     let isSelected: Bool
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: Metrics.Radius.tile, style: .continuous)
             .fill(isSelected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.clear))
             .padding(.horizontal, 8)
     }

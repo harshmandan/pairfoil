@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import AppKit
 import Testing
 @testable import Pairfoil
 
@@ -74,6 +75,13 @@ struct UIStateTests {
         #expect(settings.saveDeviceName("...") == "MacBook Air")
         #expect(settings.saveDeviceName(" Studio: Desk ") == "Studio Desk")
         #expect(settings.deviceName == "Studio Desk")
+    }
+
+    @Test func sidebarToggleHasItsShortcut() throws {
+        let items = (NSApp.mainMenu?.items ?? []).flatMap { $0.submenu?.items ?? [] }
+        let toggle = try #require(items.first { $0.action == #selector(NSSplitViewController.toggleSidebar(_:)) })
+        #expect(toggle.keyEquivalent == "s")
+        #expect(toggle.keyEquivalentModifierMask == [.control, .command])
     }
 
     @Test func keepsTheRunningTransferApartFromTheList() {

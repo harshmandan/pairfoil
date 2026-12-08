@@ -122,3 +122,83 @@ extension PairfoilService: DeviceActions {
         notificationPlugin.perform(action, on: notification)
     }
 }
+
+// MARK: - For Shortcuts
+
+/// What App Intents ask of the service. Intents run in this process, so they
+/// reach the live connections directly; these keep them off plugin internals.
+extension PairfoilService {
+    /// A paired device as an intent's device picker shows it.
+    struct IntentDevice: Equatable, Sendable {
+        let id: String
+        let name: String
+        let isConnected: Bool
+        let lastSeen: Date?
+    }
+
+    /// Every paired device, connected or not: a shortcut made while the phone
+    /// was away should still be able to name it.
+    func intentDevices() -> [IntentDevice] {
+        trustStore.pairedDevices.values.map { paired in
+            let conn = connectedDevices[paired.deviceId]
+            return IntentDevice(
+                id: paired.deviceId,
+                name: conn?.peerDeviceInfo?.deviceName ?? paired.deviceName,
+                isConnected: isVerifiedConnection(paired.deviceId),
+                lastSeen: paired.lastSeenDate)
+        }
+    }
+
+    /// Connected and its certificate checked, as the window counts it.
+    private func isVerifiedConnection(_ deviceId: String) -> Bool {
+        guard let conn = connectedDevices[deviceId] else { return false }
+        return !conn.isDisconnected && conn.pairState == .paired
+    }
+
+    /// A shortcut can start Pairfoil, and the phone needs a moment to connect
+    /// after that (or after the Mac wakes), so an action waits briefly
+    /// instead of failing at once.
+    func waitUntilConnected(_ deviceId: String, timeout: Duration = .seconds(6)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !isVerifiedConnection(deviceId) {
+            guard clock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return true
+    }
+
+    func phoneBattery(_ deviceId: String) -> DeviceBatteryInfo? {
+        batteryPlugin.deviceBatteries[deviceId]
+    }
+
+    /// The phone's SIMs, numbered as the Messages screen numbers them.
+    func phoneSIMs(_ deviceId: String) -> [PhoneSIM] {
+        (connectivityReportPlugin.subscriptions[deviceId] ?? [:])
+            .sorted { $0.key < $1.key }
+            .enumerated()
+            .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
+    }
+
+    /// Whether the phone said it takes SMS send requests. KDE Connect lists
+    /// it only while its SMS plugin is on. A phone that lists nothing at all
+    /// is given the benefit of the doubt.
+    func canSendSMS(_ deviceId: String) -> Bool {
+        guard let capabilities = connectedDevices[deviceId]?.peerDeviceInfo?.incomingCapabilities else { return false }
+        return capabilities.isEmpty || capabilities.contains(PacketType.smsRequest)
+    }
+
+    /// Media keys only reach a player the phone reported; without one the
+    /// request would be dropped without a word.
+    func hasPhoneMediaPlayer(_ deviceId: String) -> Bool {
+        !(mediaControlPlugin.media[deviceId]?.players ?? []).isEmpty
+    }
+
+    func phoneDriveState(_ deviceId: String) -> PhoneFilesController.DriveState {
+        PhoneFilesController.shared.driveState(for: deviceId)
+    }
+
+    func showPhoneDrive(_ deviceId: String) {
+        PhoneFilesController.shared.showInFinder(deviceId)
+    }
+}

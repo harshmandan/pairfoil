@@ -151,11 +151,12 @@ struct MenuBarView: View {
         NSApp.activate()
     }
 
-    /// A menu closes when you choose from it. The popover is the key window
-    /// at the moment of the click, so it's closed directly if the dismiss
-    /// action leaves it up.
+    /// A menu closes when you choose from it. The dismiss action doesn't
+    /// always close a MenuBarExtra, so the popover's own window is closed if
+    /// it's still up. Not the key window: by then that can be another one,
+    /// such as the main window the click just opened.
     func closePopover() {
-        let popover = NSApp.keyWindow
+        let popover = popoverWindow.window
         dismiss()
         DispatchQueue.main.async {
             if popover?.isVisible == true { popover?.close() }

@@ -131,6 +131,60 @@ struct UIStateTests {
         #expect(model.route == .device("mock_phone"))
     }
 
+    @Test func remembersWhereTheWindowPointsAcrossLaunches() throws {
+        let suite = "UIStateTests.route.\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+
+        let first = PairfoilAppModel.mock()
+        first.routeStore = store
+        first.show(.messages, of: "mock_phone")
+        #expect(SidebarItem(storedValue: try #require(store.string(forKey: PairfoilAppModel.routeKey)))
+                == .section("mock_phone", .messages))
+
+        // Next launch: the phone is paired but not connected yet, so the
+        // window shows it, and goes on to Messages once it connects.
+        let next = PairfoilAppModel.mock()
+        next.routeStore = store
+        next.restoreSavedRoute()
+        next.settleRoute(connectedIds: [])
+        #expect(next.route == .device("mock_phone"))
+        next.settleRoute(connectedIds: ["mock_phone"])
+        #expect(next.route == .section("mock_phone", .messages))
+
+        // A phone that drops and comes back returns to its section too,
+        // and nothing saved changes while it's away.
+        next.settleRoute(connectedIds: [])
+        #expect(next.route == .device("mock_phone"))
+        #expect(store.string(forKey: PairfoilAppModel.routeKey) == "messages:mock_phone")
+        next.settleRoute(connectedIds: ["mock_phone"])
+        #expect(next.route == .section("mock_phone", .messages))
+
+        // Choosing elsewhere while it's away ends the wait.
+        next.settleRoute(connectedIds: [])
+        next.selectedDeviceId = "mock_tablet"
+        next.settleRoute(connectedIds: ["mock_phone", "mock_tablet"])
+        #expect(next.route == .device("mock_tablet"))
+    }
+
+    @Test func fallsBackWhenTheSavedDeviceIsGone() throws {
+        let suite = "UIStateTests.route.\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        store.set("files:unpaired_phone", forKey: PairfoilAppModel.routeKey)
+
+        let model = PairfoilAppModel.mock()
+        model.route = nil
+        model.routeStore = store
+        model.restoreSavedRoute()
+        model.settleRoute(connectedIds: ["mock_phone", "mock_tablet"])
+        #expect(model.route == .device("mock_phone"))
+
+        #expect(SidebarItem(storedValue: "nonsense") == nil)
+        #expect(SidebarItem(storedValue: "settings:mock_phone") == nil)
+        #expect(SidebarItem(storedValue: "overview:a:b") == .device("a:b"))
+    }
+
     @Test func keepsTheRunningTransferApartFromTheList() {
         let phone = DeviceViewModel(id: "p", name: "Phone")
         #expect(phone.activeTransferCount == 0)

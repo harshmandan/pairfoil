@@ -23,6 +23,7 @@ struct GeneralSettings: View {
     @AppStorage(AwayLock.settingKey) private var lockWhenPhoneLeaves = false
     @AppStorage(BatteryPlugin.lowBatteryAlertsKey) private var warnsLowBattery = true
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
+    @AppStorage(LockDevicePlugin.settingKey) private var phoneCanLock = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
 
@@ -93,6 +94,10 @@ struct GeneralSettings: View {
                 Toggle(isOn: $lockWhenPhoneLeaves) {
                     Text("Lock this Mac when your phone leaves")
                     Text("Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.")
+                }
+                Toggle(isOn: $phoneCanLock) {
+                    Text("Let your phone lock this Mac")
+                    Text("KDE Connect on your phone can lock the screen. Unlocking still needs your password.")
                 }
             }
 

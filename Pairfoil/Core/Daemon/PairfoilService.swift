@@ -61,6 +61,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let smsPlugin: SMSPlugin
     let contactsPlugin: ContactsPlugin
     let runCommandPlugin = RunCommandPlugin()
+    let lockDevicePlugin = LockDevicePlugin()
     let sftpPlugin = SftpPlugin()
 
     let udpDiscovery: UDPDiscoveryService
@@ -134,6 +135,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             smsPlugin,
             contactsPlugin,
             runCommandPlugin,
+            lockDevicePlugin,
             sftpPlugin
         ]
         udpDiscovery.delegate = self

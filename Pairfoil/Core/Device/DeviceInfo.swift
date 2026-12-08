@@ -74,6 +74,8 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.runcommandRequest,
         // The phone ringing this Mac
         PacketType.findmyphoneRequest,
+        // The phone locking this Mac, or asking whether it's locked
+        PacketType.lockRequest,
     ]
 
     /// Packet types we emit. A peer only accepts a type that appears here.
@@ -110,7 +112,10 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         // Silencing the ringer from an incoming-call notification
         PacketType.telephonyRequestMute,
         PacketType.runcommand,
-        PacketType.runcommandOutput
+        PacketType.runcommandOutput,
+        // Whether this Mac is locked, answering the phone's lock request.
+        // Not lock.request: the Mac doesn't lock the phone.
+        PacketType.lock,
     ]
 
     /// The keys every identity packet carries.

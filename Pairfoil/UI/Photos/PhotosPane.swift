@@ -23,7 +23,7 @@ struct PhotosPane: View {
             ContentUnavailableView(
                 "Photos Are Off",
                 systemImage: "photo.on.rectangle",
-                description: Text("Turn on Show phone photos in Settings › General, and the Filesystem plugin for \(device.name) in Settings › Devices.")
+                description: Text("Turn on “Show your phone’s photos in the menu bar and window” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
             )
         } else if photos.waitsForLocalNetwork(device) {
             ContentUnavailableView {

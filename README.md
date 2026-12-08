@@ -51,7 +51,7 @@ Pairfoil is a native macOS app for **KDE Connect**, the free Android app. Pair y
 
 Pairfoil isn't notarized, because that needs a paid Apple developer account. The first time, macOS blocks it: open **System Settings › Privacy & Security** and click **Open Anyway**, or run `xattr -cr /Applications/Pairfoil.app`.
 
-Pairfoil updates itself, and every update must carry the same signature as the app you have ([docs/signing.md](docs/signing.md)). To use it away from your Wi-Fi, turn on **Settings › General › Tailscale**.
+Pairfoil updates itself, and every update must carry the same signature as the app you have ([docs/signing.md](docs/signing.md)). To use it away from your Wi-Fi, turn on **Settings › Network › Tailscale**.
 
 ## Build from source
 

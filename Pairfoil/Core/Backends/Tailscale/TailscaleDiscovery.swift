@@ -37,7 +37,7 @@ nonisolated enum TailscaleDiscovery {
         return octets.count == 4 && octets[0] == 100 && (64...127).contains(octets[1])
     }
 
-    /// Settings › General › "Find devices over Tailscale". On unless turned off.
+    /// Settings › Network › "Find your phones over Tailscale". On unless turned off.
     static let enabledKey = "pairfoil_tailscale_discovery"
 
     static var isEnabled: Bool {

@@ -173,6 +173,52 @@ Devices shows the version of each connected device.
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
 
+## Settings and where they're kept
+
+The Settings window has one file per tab in `UI/Settings/`: General,
+Devices (a list, and a page per phone), Notifications, Files, Network,
+Permissions, About. A setting lives in one of three places:
+
+- **For the whole Mac**: a `pairfoil_*` key in the standard defaults, read
+  where it acts (`@AppStorage` in the views). General, Notifications,
+  Files, Network and About hold these.
+- **Per phone, in its pairing**: `PairedDevice` in the trust store. The
+  plugin switches (`pluginStates`, by KDE plugin name) and each plugin's
+  own options: clipboard sending (`isClipboardSyncEnabled` on disk),
+  `sendsPasswordManagerCopies`, `keepsClipboardHistory`,
+  `opensLinksAutomatically`, `savesInDeviceFolder`. A missing field reads
+  as its default, so older pairings need no migration. They go with the
+  pairing.
+- **Per phone, in the defaults**: keys ending in `_<deviceId>`, which
+  `PairfoilService.removeStoredDefaults` finds by name on unpair. The Run
+  Command list (`pairfoil_remote_commands_<id>`), Shortcuts choice
+  (`pairfoil_share_shortcuts_<id>`) and built-ins
+  (`pairfoil_builtin_commands_<id>`), the received-files folder
+  (`pairfoil_received_folder_bookmark_<id>`, `…_path_<id>`), the drive's
+  method and ADB address, and photo folders.
+
+A switch is the only gate for what it names. Lock This Mac (`lockdevice`)
+decides whether a phone may lock this Mac, and the Run Command built-ins
+follow the plugin that does the same thing (`BuiltInCommand.requiredPlugin`:
+Lock Mac needs `lockdevice`, the sound ones `systemvolume`, Play/pause
+`mpriscontrol`). The phone drive needs both Show phones in Finder and the
+phone's `sftp` switch, whichever transport it uses.
+
+`SettingsMigration` runs at launch, before the plugins read anything, and
+does nothing once its old keys are gone:
+
+- `pairfoil_phone_can_lock` (the old global "Let your phone lock this
+  Mac"): if false, `lockdevice` is turned off for every paired phone.
+- `pairfoil_remote_commands`, `pairfoil_share_shortcuts`,
+  `pairfoil_builtin_commands` (one list for all phones): copied to every
+  paired phone that has none of its own. A phone paired later starts with
+  no commands and the default built-ins.
+
+Restore Defaults (`SettingsReset`) is per tab and per phone. It removes
+the tab's keys, or resets the phone's options and plugin switches; it never
+touches pairings, this Mac's name and identity, a phone's own commands, or
+what's kept from phones (filters, muted apps, chats).
+
 ## Photos
 
 The phone's photos on the Mac, read over the same SFTP server as the Finder
@@ -181,12 +227,14 @@ and each phone's Photos page in the main window
 (`Plugins/Sftp/RecentPhotos/`, `UI/MenuBar/PopoverPhotos.swift`,
 `UI/Photos/`). KDE Connect has no packet for a camera roll.
 
-- **Gates.** Off until Settings › General › Show phone photos is on (the
+- **Gates.** Off until Settings › General › Menu Bar › "Show your phone's
+  photos in the menu bar and window" is on (the
   stored key is still `pairfoil_menubar_recent_photos`). Only while the
   phone is connected and its `sftp` plugin switch is on; the sidebar's
   Photos row follows both. Over Tailscale both wait for a "Load Anyway",
   since the phone may be on mobile data.
-- **Folders.** Chosen per phone (Settings › Devices › Photo Folders, or the
+- **Folders.** Chosen per phone (Settings › Devices › the phone › Phone
+  Files › Photo folders, or the
   page's album menu), kept relative to a storage volume under
   `pairfoil_photos_folders_<device>`, so unpairing removes it with the
   device's other defaults. Camera (`DCIM/Camera`) and Screenshots to start

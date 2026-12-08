@@ -144,7 +144,6 @@ final class DeviceConnection: @unchecked Sendable {
         get { stateLock.withLock { _hasCertificateMismatch } }
         set { stateLock.withLock { _hasCertificateMismatch = newValue } }
     }
-    var isDisconnected: Bool { isClosed }
 
     weak var delegate: DeviceConnectionDelegate?
     var pendingPairingRequest: Bool {
@@ -164,7 +163,7 @@ final class DeviceConnection: @unchecked Sendable {
     private var readChunk = [UInt8](repeating: 0, count: 64 * 1024)
     private var isEncrypted = false
     private let lock = NSLock()
-    private var isClosed: Bool {
+    private(set) var isDisconnected: Bool {
         get { stateLock.withLock { _isClosed } }
         set { stateLock.withLock { _isClosed = newValue } }
     }
@@ -183,9 +182,7 @@ final class DeviceConnection: @unchecked Sendable {
         self.isOutgoing = false
         self.socketFD = socketFD
         self.connectionQueue = DispatchQueue(label: "com.harshmandan.pairfoil.conn.in.\(host):\(port)", qos: .userInitiated)
-
-        var nosigpipe: Int32 = 1
-        setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
+        // SocketAddress.accept has already set SO_NOSIGPIPE.
         SocketTLS.detectDeadPeerQuickly(socketFD)
     }
 
@@ -374,7 +371,7 @@ final class DeviceConnection: @unchecked Sendable {
     }
 
     private func readIncomingEncrypted() {
-        guard let ctx = sslContext, !isClosed else { return }
+        guard let ctx = sslContext, !isDisconnected else { return }
 
         while true {
             var bytesRead: Int = 0
@@ -707,7 +704,7 @@ final class DeviceConnection: @unchecked Sendable {
     nonisolated func send(packet: NetworkPacket) {
         guard let data = try? packet.serialize() else { return }
         connectionQueue.async { [weak self] in
-            guard let self, let ctx = self.sslContext, !self.isClosed else { return }
+            guard let self, let ctx = self.sslContext, !self.isDisconnected else { return }
             // Anything can claim a paired device's ID. Until the peer proves
             // it with the pinned certificate, it gets no files, links or text.
             guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
@@ -726,8 +723,8 @@ final class DeviceConnection: @unchecked Sendable {
 
     func disconnect() {
         connectionQueue.async { [weak self] in
-            guard let self = self, !self.isClosed else { return }
-            self.isClosed = true
+            guard let self = self, !self.isDisconnected else { return }
+            self.isDisconnected = true
 
             PairfoilLog("[DeviceConnection] Disconnecting from \(self.host):\(self.port)")
 

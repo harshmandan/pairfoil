@@ -22,6 +22,14 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     init() {}
 
+    /// The device was unpaired mid-call: its card closes and paused media
+    /// resumes, as when the call ends. Its banners go with the rest of the
+    /// device's, in PairfoilService.forgetDevice.
+    func forget(deviceId: String) {
+        CallMediaPauser.shared.callEnded(deviceId)
+        CallCard.shared.ended(deviceId: deviceId)
+    }
+
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
@@ -105,9 +113,12 @@ final class TelephonyPlugin: PairfoilPlugin {
             content.subtitle = "Missed call"
             if let number { content.body = number }
             content.sound = .default
+            // Every banner names its phone, so unpairing it can take them down.
+            content.userInfo = ["deviceId": deviceId]
         case "talking":
             content.title = who
             content.subtitle = "Call in progress"
+            content.userInfo = ["deviceId": deviceId]
         case "sms":
             content.title = "Message from \(who)"
             content.body = messageBody ?? ""

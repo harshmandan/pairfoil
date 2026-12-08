@@ -31,6 +31,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .userInitiated)
     private var broadcastTimer: DispatchSourceTimer?
     private var isRunning = false
+    private var listenPort = UDPDiscoveryService.defaultPort
+    /// Set while the port couldn't be bound; tries again every 10 s.
+    private var bindRetryTimer: DispatchSourceTimer?
     private var knownTargetIPs = Set<String>()
     /// The user's phones on their Tailscale network, refreshed by PairfoilService.
     private var tailscaleTargetIPs = Set<String>()
@@ -44,12 +47,16 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private var lastLoggedBroadcastTargets = Set<String>()
     private var hasLoggedOutboundPacket = false
 
-    init() {
-        hostOwners = UserDefaults.standard.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
-        if let lastIP = UserDefaults.standard.string(forKey: "pairfoil_last_peer_ip") {
+    private let defaults: UserDefaults
+
+    /// Tests pass their own `defaults` so they never touch the saved addresses.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        hostOwners = defaults.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
+        if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
             knownTargetIPs.insert(lastIP)
         }
-        if let manualIPs = UserDefaults.standard.stringArray(forKey: "pairfoil_manual_peer_ips") {
+        if let manualIPs = defaults.stringArray(forKey: "pairfoil_manual_peer_ips") {
             for ip in manualIPs {
                 knownTargetIPs.insert(ip)
             }
@@ -61,10 +68,10 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         guard !trimmed.isEmpty else { return }
         queue.async {
             self.knownTargetIPs.insert(trimmed)
-            var current = UserDefaults.standard.stringArray(forKey: "pairfoil_manual_peer_ips") ?? []
+            var current = self.defaults.stringArray(forKey: "pairfoil_manual_peer_ips") ?? []
             if !current.contains(trimmed) {
                 current.append(trimmed)
-                UserDefaults.standard.set(current, forKey: "pairfoil_manual_peer_ips")
+                self.defaults.set(current, forKey: "pairfoil_manual_peer_ips")
             }
         }
     }
@@ -78,7 +85,19 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
             if self.hostOwners.count > 64 {
                 self.hostOwners = Dictionary(uniqueKeysWithValues: self.hostOwners.suffix(48))
             }
-            UserDefaults.standard.set(self.hostOwners, forKey: Self.hostOwnersKey)
+            self.defaults.set(self.hostOwners, forKey: Self.hostOwnersKey)
+        }
+    }
+
+    /// Forgets which addresses were the device's, once it's unpaired: where
+    /// a phone has been is about that phone. Waits for the discovery queue,
+    /// so a note queued before this can't put an address back.
+    func forgetHosts(of deviceId: String) {
+        queue.sync {
+            let kept = self.hostOwners.filter { $0.value != deviceId }
+            guard kept.count != self.hostOwners.count else { return }
+            self.hostOwners = kept
+            self.defaults.set(kept, forKey: Self.hostOwnersKey)
         }
     }
 
@@ -109,16 +128,49 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     func start(listenPort: UInt16 = UDPDiscoveryService.defaultPort) {
         guard !isRunning else { return }
         isRunning = true
+        self.listenPort = listenPort
 
-        setupSocket(port: listenPort)
+        if !setupSocket(port: listenPort) {
+            queue.async { self.scheduleBindRetry() }
+        }
         startBroadcasting()
     }
 
-    private func setupSocket(port: UInt16) {
+    /// Binds again straight away if the port couldn't be bound before, as
+    /// after a network change.
+    func restartIfNeeded() {
+        queue.async {
+            guard self.isRunning, self.socketFD < 0 else { return }
+            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+        }
+    }
+
+    /// Without a socket Pairfoil neither hears phones nor announces itself,
+    /// so a failed bind (another app holding the port) is retried rather
+    /// than given up on for the rest of the session. On `queue`.
+    private func scheduleBindRetry() {
+        guard bindRetryTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.socketFD < 0 else { return }
+            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+        }
+        timer.resume()
+        bindRetryTimer = timer
+    }
+
+    private func cancelBindRetry() {
+        bindRetryTimer?.cancel()
+        bindRetryTimer = nil
+    }
+
+    @discardableResult
+    private func setupSocket(port: UInt16) -> Bool {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {
             PairfoilLog("[UDPDiscovery] Failed to create UDP socket: \(errno)")
-            return
+            return false
         }
 
         // Behind a socket content filter a blocking send can sleep forever, and this
@@ -141,9 +193,14 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         }
 
         if bindResult < 0 {
-            PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(errno)")
+            let error = errno
+            if error == EADDRINUSE {
+                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again every 10 s")
+            } else {
+                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again every 10 s")
+            }
             close(fd)
-            return
+            return false
         }
 
         self.socketFD = fd
@@ -158,6 +215,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         source.resume()
         self.readSource = source
         PairfoilLog("[UDPDiscovery] Listening for UDP discovery broadcasts on port \(port)")
+        return true
     }
 
     private func readDatagram() {
@@ -190,7 +248,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
 
         knownTargetIPs.insert(senderIP)
         noteHost(senderIP, belongsTo: deviceInfo.deviceId)
-        UserDefaults.standard.set(senderIP, forKey: "pairfoil_last_peer_ip")
+        defaults.set(senderIP, forKey: "pairfoil_last_peer_ip")
 
         let isConnected = delegate?.isDeviceConnected(deviceId: deviceInfo.deviceId) ?? false
 

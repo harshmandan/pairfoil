@@ -42,6 +42,34 @@ struct DeviceHero: View {
     }
 }
 
+// MARK: - Pairing
+
+/// The 8-character pairing code KDE Connect shows on the other device, with
+/// what to do with it. Matching codes mean nobody sits between the two.
+struct VerificationKeyView: View {
+    let key: String
+    let deviceName: String
+    var compact = false
+
+    var body: some View {
+        VStack(alignment: compact ? .leading : .center, spacing: compact ? 2 : 4) {
+            Text("Verification key")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(key)
+                .font(.system(compact ? .body : .title2, design: .monospaced).weight(.semibold))
+                .textSelection(.enabled)
+            Text("Check that \(deviceName) shows the same key.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(compact ? .leading : .center)
+        }
+        // Read out as "Verification key, 5 4 D C ..." so it can be compared by ear.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Verification key \(key.map(String.init).joined(separator: " ")). Check that \(deviceName) shows the same key."))
+    }
+}
+
 // MARK: - Avatars
 
 /// A contact monogram in one neutral style, as in Messages. Phone numbers get

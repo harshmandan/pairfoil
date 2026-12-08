@@ -14,7 +14,11 @@ struct PairRequestViewModel: Identifiable, Sendable {
     let id: String
     let deviceName: String
     let deviceType: DeviceType
+    /// Identifies the request being accepted, so a newer one that took its
+    /// place isn't accepted by mistake. Not shown.
     let fingerprint: String?
+    /// The 8-character code KDE Connect shows on the phone for this request.
+    let verificationKey: String?
 }
 
 @Observable
@@ -89,15 +93,24 @@ final class PairfoilAppModel {
                         id: $0.info.deviceId,
                         deviceName: $0.info.deviceName,
                         deviceType: $0.info.deviceType,
-                        fingerprint: $0.connection.peerCertificateFingerprint
+                        fingerprint: $0.connection.peerCertificateFingerprint,
+                        verificationKey: $0.connection.verificationKey
                     )
                 }
             }
             .store(in: &cancellables)
 
+        // An unpaired device's view model holds copies of its texts,
+        // contacts and notifications, and the menu bar its half-typed
+        // replies: none outlive the device being forgotten.
+        service.deviceForgotten
+            .sink { [weak self] deviceId in self?.forget(deviceId: deviceId) }
+            .store(in: &cancellables)
+
         let deviceListChanges: [AnyPublisher<Void, Never>] = [
             service.$connectedDevices.map { _ in () }.eraseToAnyPublisher(),
             service.$discoveredDevices.map { _ in () }.eraseToAnyPublisher(),
+            service.$outgoingPairingKeys.map { _ in () }.eraseToAnyPublisher(),
             TrustStore.shared.objectWillChange.map { _ in () }.eraseToAnyPublisher()
         ]
         Publishers.MergeMany(deviceListChanges)
@@ -189,6 +202,8 @@ final class PairfoilAppModel {
         let knownIds = connectedIds.union(Set(trustStore.pairedDevices.keys).subtracting(unverifiedIds))
         for info in nearby.values where !knownIds.contains(info.deviceId) {
             let vm = device(id: info.deviceId, name: info.deviceName, type: info.deviceType, status: .available)
+            let key = service.outgoingPairingKeys[info.deviceId]
+            if vm.pairingVerificationKey != key { vm.pairingVerificationKey = key }
             available.append(vm)
         }
 
@@ -300,6 +315,15 @@ final class PairfoilAppModel {
         NSApp.activate()
     }
 
+    private func forget(deviceId: String) {
+        if let vm = deviceCache.removeValue(forKey: deviceId) {
+            smsRevisionSeen[ObjectIdentifier(vm)] = nil
+        }
+        quickReplyDrafts = quickReplyDrafts.filter { !$0.key.hasPrefix("\(deviceId):") }
+        MessageDrafts.forget(deviceId: deviceId)
+        rebuildDeviceLists()
+    }
+
     // MARK: - Quick reply
 
     private static func draftKey(deviceId: String, threadId: Int64) -> String { "\(deviceId):\(threadId)" }
@@ -367,7 +391,8 @@ extension PairfoilAppModel {
             id: "pair_req_dev",
             deviceName: "Nothing Phone (2)",
             deviceType: .phone,
-            fingerprint: "a4:1f:9c:22:7e:d0:4b:88:13:6a:f2:e5:90:3c:7d:01:bb:48:c6:5e:09:d7:21:f3:6e:84:a0:55:cd:12:9b:3f"
+            fingerprint: "a4:1f:9c:22:7e:d0:4b:88:13:6a:f2:e5:90:3c:7d:01:bb:48:c6:5e:09:d7:21:f3:6e:84:a0:55:cd:12:9b:3f",
+            verificationKey: "54DC916E"
         )
         return model
     }

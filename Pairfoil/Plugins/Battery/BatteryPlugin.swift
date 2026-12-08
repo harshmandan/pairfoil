@@ -25,8 +25,11 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     @Published private(set) var deviceBatteries: [String: DeviceBatteryInfo] = [:]
 
     private var lastSent: MacBatteryStatus?
+    private let defaults: UserDefaults
 
-    init() {
+    /// Tests pass their own `defaults` so they never touch the saved charges.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         MacBattery.observe { [weak self] in self?.reportMacBattery() }
     }
 
@@ -35,15 +38,15 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
         if let packet = Self.packet(MacBattery.status()) { connection.send(packet: packet) }
         // The phone reports its battery when it changes, not when it
         // reconnects, so until it does, show what it last said.
-        if let id = connection.peerDeviceInfo?.deviceId, let saved = Self.saved(for: id), deviceBatteries[id] == nil {
+        if let id = connection.peerDeviceInfo?.deviceId, let saved = saved(for: id), deviceBatteries[id] == nil {
             deviceBatteries[id] = saved
         }
     }
 
-    private static func key(_ deviceId: String) -> String { "pairfoil_battery_\(deviceId)" }
+    static func key(_ deviceId: String) -> String { "pairfoil_battery_\(deviceId)" }
 
-    private static func saved(for deviceId: String) -> DeviceBatteryInfo? {
-        guard let values = UserDefaults.standard.dictionary(forKey: key(deviceId)),
+    private func saved(for deviceId: String) -> DeviceBatteryInfo? {
+        guard let values = defaults.dictionary(forKey: Self.key(deviceId)),
               let charge = values["charge"] as? Int, (0...100).contains(charge) else { return nil }
         return DeviceBatteryInfo(currentCharge: charge, isCharging: values["charging"] as? Bool ?? false)
     }
@@ -58,6 +61,12 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
                 }
             }
         }
+    }
+
+    /// The device was unpaired: its last charge isn't kept.
+    func forget(deviceId: String) {
+        deviceBatteries.removeValue(forKey: deviceId)
+        defaults.removeObject(forKey: Self.key(deviceId))
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
@@ -77,7 +86,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
             thresholdBatteryEvent: threshold
         )
 
-        UserDefaults.standard.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
+        defaults.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
         if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
     }
 

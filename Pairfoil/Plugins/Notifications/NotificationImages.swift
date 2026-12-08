@@ -12,24 +12,30 @@ final class NotificationImages {
     private static let ioQueue = DispatchQueue(label: "com.harshmandan.pairfoil.notification-images", qos: .utility)
     /// Kept on disk as well: the phone sends a picture once and afterwards
     /// names it by hash, so without this every relaunch loses them all.
-    private static let directory: URL? = {
+    /// One folder per device, so unpairing one deletes exactly its pictures.
+    private let directory: URL?
+    /// Where the app keeps them when nothing else is asked for.
+    static var defaultDirectory: URL {
         // Tests run inside the app; they get a folder of their own, so
         // clearing the store there can't wipe the real one.
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-        let base = isTesting
-            ? FileManager.default.temporaryDirectory.appendingPathComponent("PairfoilTests", isDirectory: true)
-            : FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        guard let caches = base else { return nil }
-        let url = caches.appendingPathComponent("Pairfoil/NotificationImages", isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }()
+        return isTesting
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("PairfoilTests/Pairfoil/NotificationImages", isDirectory: true)
+            : DeviceStorage.standard.notificationImagesRoot
+    }
     private static let diskLimit = 400
 
-    init() {
+    init(directory: URL? = NotificationImages.defaultDirectory) {
+        self.directory = directory
         cache.countLimit = 128
         cache.totalCostLimit = 8 * 1_048_576
-        Self.ioQueue.async { Self.prune() }
+        if let directory {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            Self.ioQueue.async {
+                Self.removeUnsortedPictures(in: directory)
+                Self.prune(directory)
+            }
+        }
     }
 
     func image(deviceId: String, hash: String?) -> Data? {
@@ -37,21 +43,38 @@ final class NotificationImages {
         let key = key(deviceId: deviceId, hash: hash)
         if let cached = cache.object(forKey: key) as Data? { return cached }
         // At most 128 px square, already validated when it was stored.
-        guard let url = Self.fileURL(for: key), let data = try? Data(contentsOf: url) else { return nil }
+        guard let url = fileURL(for: key, deviceId: deviceId), let data = try? Data(contentsOf: url) else { return nil }
         cache.setObject(data as NSData, forKey: key, cost: data.count)
         return data
     }
 
-    private static func fileURL(for key: NSString) -> URL? {
-        let digest = SHA256.hash(data: Data((key as String).utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory?.appendingPathComponent(digest + ".png")
+    private func deviceDirectory(_ deviceId: String) -> URL? {
+        directory?.appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true)
     }
 
-    /// Drops the oldest pictures beyond the limit.
-    private static func prune() {
-        guard let directory,
-              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > diskLimit else { return }
+    private func fileURL(for key: NSString, deviceId: String) -> URL? {
+        let digest = SHA256.hash(data: Data((key as String).utf8)).map { String(format: "%02x", $0) }.joined()
+        return deviceDirectory(deviceId)?.appendingPathComponent(digest + ".png")
+    }
+
+    /// Pictures saved before they were kept per device sat in the root,
+    /// named only by a hash, so nothing could say which phone sent them.
+    /// They're a cache: the phone sends a picture again with a new
+    /// notification that has none stored.
+    private static func removeUnsortedPictures(in directory: URL) {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+            try? FileManager.default.removeItem(at: item)
+        }
+    }
+
+    /// Drops the oldest pictures beyond the limit, across all devices.
+    private static func prune(_ directory: URL) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let files = folders.flatMap {
+            (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        }
+        guard files.count > diskLimit else { return }
         let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
         for (url, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(files.count - diskLimit) {
             try? FileManager.default.removeItem(at: url)
@@ -91,8 +114,11 @@ final class NotificationImages {
         if let hash, !hash.isEmpty {
             let key = key(deviceId: deviceId, hash: hash)
             cache.setObject(png as NSData, forKey: key, cost: png.count)
-            if let url = Self.fileURL(for: key) {
-                Self.ioQueue.async { try? png.write(to: url, options: .atomic) }
+            if let url = fileURL(for: key, deviceId: deviceId) {
+                Self.ioQueue.async {
+                    try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? png.write(to: url, options: .atomic)
+                }
             }
         }
     }
@@ -102,10 +128,20 @@ final class NotificationImages {
     func removeAll() {
         cache.removeAllObjects()
         Self.ioQueue.sync {
-            guard let directory = Self.directory,
+            guard let directory,
                   let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
             for file in files { try? FileManager.default.removeItem(at: file) }
         }
+    }
+
+    /// Forgets one device's pictures, as when it's unpaired. Waits for the
+    /// disk, after any picture of it still being written, so none is left
+    /// behind. The memory cache can't be searched by device, so all of it
+    /// goes; other devices' pictures are read from disk again.
+    func removeDevice(_ deviceId: String) {
+        cache.removeAllObjects()
+        guard let folder = deviceDirectory(deviceId) else { return }
+        Self.ioQueue.sync { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// Android's status-bar icon: one flat colour on transparency. The phone

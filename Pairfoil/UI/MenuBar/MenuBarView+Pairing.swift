@@ -26,17 +26,8 @@ extension MenuBarView {
                 }
                 // The same key KDE Connect shows on the phone; comparing the
                 // two is what makes pairing safe on a shared network.
-                if let fingerprint = request.fingerprint {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Check that the phone shows the same key:")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(FingerprintFormat.rows(fingerprint), id: \.self) { Text($0) }
-                        }
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                    }
+                if let key = request.verificationKey {
+                    VerificationKeyView(key: key, deviceName: request.deviceName, compact: true)
                 }
                 HStack {
                     Button {
@@ -94,6 +85,10 @@ extension MenuBarView {
                             Button("Pair") { device.pair() }
                                 .controlSize(.small)
                         }
+                    }
+                    if device.isAwaitingPairing, let key = device.pairingVerificationKey {
+                        VerificationKeyView(key: key, deviceName: device.name, compact: true)
+                            .padding(.leading, 30)
                     }
                 }
             }

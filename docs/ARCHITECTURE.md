@@ -132,5 +132,9 @@ which sends a packet.
    `objectWillChange` to the list in `PairfoilAppModel`, copy its state into
    `DeviceViewModel` in `updateDevicePluginStates`, and put its views under
    `UI/`.
-6. Add tests in `PairfoilTests/` for anything that can run without a phone,
+6. If it keeps anything per device, in memory or on disk, implement
+   `forget(deviceId:)` to drop it, and put files under a root from
+   `DeviceStorage`. `PairfoilService.forgetDevice` calls it whenever a device
+   leaves the trust store, however it was unpaired.
+7. Add tests in `PairfoilTests/` for anything that can run without a phone,
    such as parsing its packets.

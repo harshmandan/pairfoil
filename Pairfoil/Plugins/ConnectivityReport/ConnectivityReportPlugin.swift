@@ -43,6 +43,11 @@ final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin {
         subscriptions.removeValue(forKey: deviceId)
     }
 
+    func forget(deviceId: String) {
+        signalStrength.removeValue(forKey: deviceId)
+        subscriptions.removeValue(forKey: deviceId)
+    }
+
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId,
               let strengths = packet.object(for: "signalStrengths") else { return }

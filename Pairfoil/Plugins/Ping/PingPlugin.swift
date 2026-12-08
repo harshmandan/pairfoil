@@ -19,6 +19,8 @@ final class PingPlugin: PairfoilPlugin {
         content.title = "Ping from \(deviceName)"
         content.body = message
         content.sound = .default
+        // Names its phone, so unpairing it can take the banner down.
+        if let deviceId = connection.peerDeviceInfo?.deviceId { content.userInfo = ["deviceId": deviceId] }
 
         let request = UNNotificationRequest(
             identifier: UUID().uuidString,

@@ -11,8 +11,9 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// The last few things each device sent, newest first: its clipboard and
     /// text shared from it. Kept across launches.
     @Published private(set) var received: [String: [String]] = [:] {
-        didSet { UserDefaults.standard.set(received, forKey: Self.receivedKey) }
+        didSet { defaults.set(received, forKey: Self.receivedKey) }
     }
+    private let defaults: UserDefaults
     nonisolated static let receivedLimit = 3
     private static let receivedKey = "pairfoil_received_clipboard"
 
@@ -43,8 +44,10 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         types.contains(where: privateTypes.contains)
     }
 
-    init() {
-        self.received = UserDefaults.standard.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
+    /// Tests pass their own `defaults` so they never touch the saved history.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.received = defaults.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
         self.lastChangeCount = NSPasteboard.general.changeCount
         if let initial = NSPasteboard.general.string(forType: .string), !initial.isEmpty {
             self.lastSentContent = initial
@@ -136,7 +139,29 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
                 self?.updateMonitoring()
             }
         }
+        // Like KDE's connected(): the phone gets this Mac's clipboard with
+        // when it last changed, and keeps whichever is newer.
+        if Self.sendsCopies(to: connection),
+           let packet = Self.connectPacket(
+               content: NSPasteboard.general.string(forType: .string),
+               types: NSPasteboard.general.types ?? [],
+               timestamp: lastLocalClipboardTimestamp) {
+            connection.send(packet: packet)
+        }
         updateMonitoring()
+    }
+
+    /// The same phone on a new connection already has this Mac's clipboard,
+    /// so nothing is sent again; only the checks follow the connection.
+    func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {
+        updateMonitoring()
+    }
+
+    /// The clip sent on connect, or nil when there's nothing to send or it
+    /// is private (a password manager's copy, a one-time code).
+    nonisolated static func connectPacket(content: String?, types: [NSPasteboard.PasteboardType], timestamp: Int64) -> NetworkPacket? {
+        guard let content, !content.isEmpty, !isPrivate(types) else { return nil }
+        return NetworkPacket(type: PacketType.clipboardConnect, body: ["content": content, "timestamp": timestamp])
     }
 
     func onDisconnected(connection: DeviceConnection) {
@@ -160,7 +185,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         if packet.type == PacketType.clipboardConnect, !paired.isClipboardSyncEnabled { return }
         if packet.type == PacketType.clipboardConnect,
            Self.isStale(connectTimestamp: packet.int64(for: "timestamp", default: 0), localChange: lastLocalClipboardTimestamp) {
-            PairfoilLog("[ClipboardPlugin] Ignoring the phone's clip from before this Mac's last change")
+            PairfoilLog("[ClipboardPlugin] Ignoring the phone's clip from before this Mac's last change, or with no time")
             return
         }
 
@@ -169,16 +194,20 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         lastReceivedContent = content
         lastSentContent = content
         if packet.type == PacketType.clipboardConnect {
-            let packetTime = packet.int64(for: "timestamp", default: 0)
-            if packetTime > 0 {
-                lastLocalClipboardTimestamp = packetTime
-            }
+            // Only a clip with a time gets here (see isStale).
+            lastLocalClipboardTimestamp = packet.int64(for: "timestamp", default: 0)
         } else {
             lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
         }
 
         write(content)
         PairfoilLog("[ClipboardPlugin] Synced clipboard (\(content.count) characters) from \(connection.peerDeviceInfo?.deviceName ?? "Device")")
+    }
+
+    /// The device was unpaired: what it copied or shared isn't kept. What it
+    /// put on this Mac's clipboard stays there, as anything copied does.
+    func forget(deviceId: String) {
+        if received[deviceId] != nil { received[deviceId] = nil }
     }
 
     /// Text the phone shared with this Mac: put on the clipboard, kept with
@@ -217,9 +246,11 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         text == lastReceived || text == lastSent
     }
 
-    /// The phone's clip on connect is older than this Mac's last change.
+    /// The phone's clip on connect is older than this Mac's last change, or
+    /// has no time (0), which KDE and Android also ignore: it can't be
+    /// shown to be newer than what's here.
     nonisolated static func isStale(connectTimestamp: Int64, localChange: Int64) -> Bool {
-        connectTimestamp > 0 && connectTimestamp < localChange
+        connectTimestamp <= 0 || connectTimestamp < localChange
     }
 
     /// Puts something a device sent earlier back on this Mac's clipboard,

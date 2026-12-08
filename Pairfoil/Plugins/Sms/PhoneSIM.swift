@@ -19,7 +19,7 @@ struct PhoneSIM: Identifiable, Hashable, Sendable {
 /// Names given to SIMs in Pairfoil, stored as JSON keyed "deviceId/subId" so
 /// views can watch them with @AppStorage.
 enum SIMNames {
-    static let key = "pairfoil_sim_names"
+    nonisolated static let key = "pairfoil_sim_names"
 
     /// Decoded once per stored value: labels are read on every redraw.
     private static var lastDecoded: (json: String, names: [String: String])?

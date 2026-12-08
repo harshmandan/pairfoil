@@ -21,8 +21,18 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
 
     private let userDefaultsKey = "pairfoil_paired_devices"
     private let lock = NSLock()
+    private let defaults: UserDefaults
 
-    private init() {
+    /// The ID of every device removed, sent on the main thread once the
+    /// removal has landed. Whatever is stored about a device is forgotten
+    /// from here (PairfoilService.forgetDevice), so every way a pairing ends
+    /// (on this Mac, on the phone, a phone asking to pair again) forgets it,
+    /// including any added later.
+    let removals = PassthroughSubject<String, Never>()
+
+    /// Tests pass their own `defaults` so they never touch the real pairings.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         loadDevices()
     }
 
@@ -31,7 +41,7 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
     private static let removedPreloadedDeviceIds: Set<String> = ["5bbcb3e152d34b9597997d39ca4587ce"]
 
     private func loadDevices() {
-        let stored = Self.decode(key: userDefaultsKey) ?? []
+        let stored = Self.decode(key: userDefaultsKey, from: defaults) ?? []
         // The device ID names folders, so an entry with an invalid one is dropped.
         let kept = stored.filter {
             !Self.removedPreloadedDeviceIds.contains($0.deviceId) && DeviceInfo.isValidDeviceId($0.deviceId)
@@ -44,8 +54,8 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
         }
     }
 
-    private static func decode(key: String) -> [PairedDevice]? {
-        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+    private static func decode(key: String, from defaults: UserDefaults) -> [PairedDevice]? {
+        guard let data = defaults.data(forKey: key) else { return nil }
         do {
             let list = try JSONDecoder().decode([PairedDevice].self, from: data)
             return list.isEmpty ? nil : list
@@ -53,7 +63,7 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
             // Never silently treat unreadable pairings as "none": that would let
             // the next save overwrite them. Keep the raw bytes for recovery.
             PairfoilLog("[TrustStore] Could not read \(key): \(error)")
-            UserDefaults.standard.set(data, forKey: "\(key)_unreadable_backup")
+            defaults.set(data, forKey: "\(key)_unreadable_backup")
             return nil
         }
     }
@@ -75,7 +85,7 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
         writeLock.withLock {
             guard snapshot.number > lastWritten else { return }
             lastWritten = snapshot.number
-            UserDefaults.standard.set(snapshot.data, forKey: userDefaultsKey)
+            defaults.set(snapshot.data, forKey: userDefaultsKey)
         }
     }
 
@@ -114,12 +124,17 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
     }
 
     /// Forgets a paired device. `reason` is logged so a lost pairing can always be traced.
+    /// Announced even when the device wasn't there: forgetting is safe to
+    /// repeat, and it clears anything left from an unpairing that was cut short.
     func remove(deviceId: String, reason: String) {
         modify {
             let name = devices[deviceId]?.deviceName ?? "unknown"
             PairfoilLog("[TrustStore] Removing \(name) (\(deviceId)): \(reason)")
             devices.removeValue(forKey: deviceId)
             return true
+        }
+        DispatchQueue.main.async {
+            self.removals.send(deviceId)
         }
     }
 

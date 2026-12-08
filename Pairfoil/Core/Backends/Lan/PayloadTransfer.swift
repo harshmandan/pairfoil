@@ -239,7 +239,12 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
         onProgress: @escaping (Double) -> Void,
         onComplete: @escaping (Result<Void, Error>) -> Void
     ) {
+        // attributesOfItem doesn't follow a symlink: its size would be the
+        // link's, and only that many bytes of the target would be sent.
+        // Only a regular file can be streamed; a folder fails on its first read.
+        let fileURL = fileURL.resolvingSymlinksInPath()
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
               let size = (attributes[.size] as? NSNumber)?.int64Value else {
             onComplete(.failure(PayloadError.fileUnreadable(fileURL)))
             return
@@ -526,7 +531,13 @@ nonisolated enum PayloadDownloader {
             }
             guard isComplete || receiveError != nil else { continue }
             if !isSizeKnown {
-                // The end of a file of unknown size, however the phone closed.
+                // With no size to check against, only a clean close says the
+                // file is whole. A reset or other error can come at any point,
+                // so the bytes so far are a truncated file, not the file.
+                guard isComplete, receiveError == nil else {
+                    PairfoilLog("[PayloadDownloader] Connection failed after \(received) bytes (size not announced): \(receiveError.map { "\($0)" } ?? "no error")")
+                    return .failure(PayloadError.peerClosedEarly(expected: size, received: received))
+                }
                 PairfoilLog("[PayloadDownloader] Received \(received) bytes (size not announced) from \(host):\(port)")
                 return .success(destination)
             }

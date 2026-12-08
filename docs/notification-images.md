@@ -36,9 +36,10 @@ Sources checked:
 - Limit notification image payloads to 1 MiB before downloading. Decode only
   PNG, downsample to at most 128 pixels per side, and re-encode as PNG.
 - Cache in memory by device ID and explicit image hash, with limits of 128
-  entries and 8 MiB. Cache eviction or a restart can leave a hash-only update
-  without artwork until Android sends the bytes again. Cache is cleared on
-  disconnect; no avatar cache is persisted to disk.
+  entries and 8 MiB, and on disk in `Caches/Pairfoil/NotificationImages`, one
+  folder per device, at most 400 pictures. Cache eviction can leave a
+  hash-only update without artwork until Android sends the bytes again.
+  Unpairing the device deletes its folder.
 - If a usable image transfer is announced, wait at most one second. Missing,
   malformed, oversized or failed images leave the text and existing actions
   available. If scheduling rejects an attachment, retry the current alert once

@@ -35,19 +35,40 @@ private struct PhoneFilesSection: View {
     let name: String
     let type: DeviceType
     @Bindable private var files = PhoneFilesController.shared
+    // Copies of the saved values, seeded in onAppear. Seeding must not save
+    // them back: saving rebuilds the phone's ADB connection on a live drive.
+    // So nothing here reacts to these changing; only the person's own
+    // choice in the picker, or finishing the address, saves.
     @State private var method: PhoneFilesMethod = .sftp
     @State private var address = ""
+    @FocusState private var isEditingAddress: Bool
+
+    private var methodSelection: Binding<PhoneFilesMethod> {
+        Binding {
+            method
+        } set: { chosen in
+            guard chosen != method else { return }
+            method = chosen
+            files.setMethod(chosen, for: deviceId)
+        }
+    }
 
     var body: some View {
         Section {
-            Picker("Access files using", selection: $method) {
+            Picker("Access files using", selection: methodSelection) {
                 ForEach(PhoneFilesMethod.allCases) { Text($0.title).tag($0) }
             }
-            .onChange(of: method) { files.setMethod(method, for: deviceId) }
 
             if method == .adb {
+                // Saved when the address is finished (Return, or leaving the
+                // field), not per keystroke: each save reconnects ADB, and a
+                // half-typed address only fails.
                 TextField("Wireless debugging address", text: $address, prompt: Text("192.168.1.20:37123"))
-                    .onChange(of: address) { files.setADBAddress(address, for: deviceId) }
+                    .focused($isEditingAddress)
+                    .onSubmit(saveAddress)
+                    .onChange(of: isEditingAddress) { if !isEditingAddress { saveAddress() } }
+                    // Closing Settings or switching tab doesn't always move focus first.
+                    .onDisappear(perform: saveAddress)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Use the IP address and port shown in Developer options › Wireless debugging on the phone. The port changes when wireless debugging restarts; until you update it, Pairfoil uses KDE Connect instead.")
                     Text("ADB gives Pairfoil full access to the phone, and needs adb on this Mac (brew install android-platform-tools).")
@@ -84,5 +105,13 @@ private struct PhoneFilesSection: View {
             method = files.method(for: deviceId)
             address = files.adbAddress(for: deviceId)
         }
+    }
+
+    /// Saves the address if it differs from the saved one, so finishing an
+    /// untouched field doesn't reconnect.
+    private func saveAddress() {
+        let trimmed = address.trimmingCharacters(in: .whitespaces)
+        guard trimmed != files.adbAddress(for: deviceId) else { return }
+        files.setADBAddress(trimmed, for: deviceId)
     }
 }

@@ -37,6 +37,11 @@ final class AwayLock {
         pending.removeValue(forKey: deviceId)?.cancel()
     }
 
+    /// An unpaired phone leaving is no reason to lock the Mac.
+    func forget(_ deviceId: String) {
+        pending.removeValue(forKey: deviceId)?.cancel()
+    }
+
     func phoneDisconnected(_ deviceId: String, name: String) {
         guard isEnabled else { return }
         pending[deviceId]?.cancel()

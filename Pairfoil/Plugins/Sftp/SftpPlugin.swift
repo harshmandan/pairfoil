@@ -28,6 +28,10 @@ final class PhoneFileAccess {
 
     private(set) var answers: [String: Answer] = [:]
 
+    nonisolated static func forget(_ deviceId: String) {
+        Task { @MainActor in shared.answers[deviceId] = nil }
+    }
+
     nonisolated static func record(_ answer: Answer, for deviceId: String) {
         Task { @MainActor in
             if shared.answers[deviceId] != answer { shared.answers[deviceId] = answer }
@@ -80,6 +84,17 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
             return Array((waiters.removeValue(forKey: id) ?? [:]).values)
         }
         pending.forEach { $0.resume(throwing: RequestError.notConnected) }
+    }
+
+    /// The device was unpaired: anything waiting for its file server gives
+    /// up, and what it last said about sharing storage is dropped.
+    func forget(deviceId: String) {
+        let pending = lock.withLock { () -> [CheckedContinuation<Credentials, Error>] in
+            connections.removeValue(forKey: deviceId)
+            return Array((waiters.removeValue(forKey: deviceId) ?? [:]).values)
+        }
+        pending.forEach { $0.resume(throwing: RequestError.notConnected) }
+        PhoneFileAccess.forget(deviceId)
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {

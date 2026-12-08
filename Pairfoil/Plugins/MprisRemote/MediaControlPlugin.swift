@@ -90,6 +90,14 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         store(PhoneMedia(chosenPlayer: media[deviceId]?.chosenPlayer), for: deviceId)
     }
 
+    /// The device was unpaired: the player chosen for it goes too. Now
+    /// Playing follows this change and stops showing the phone's track.
+    func forget(deviceId: String) {
+        guard media[deviceId] != nil else { return }
+        objectWillChange.send()
+        media[deviceId] = nil
+    }
+
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         var phone = media[deviceId] ?? PhoneMedia()

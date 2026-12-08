@@ -82,6 +82,7 @@ struct NearbyPhoneRow: View {
 
     @State private var isHovering = false
     @FocusState private var isButtonFocused: Bool
+    @Environment(\.forcedHighlight) private var forcedHighlight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -111,7 +112,7 @@ struct NearbyPhoneRow: View {
                     Button("Pair") { device.pair() }
                         .focused($isButtonFocused)
                         // Hidden, not removed, so VoiceOver still finds it.
-                        .opacity(isHovering || isButtonFocused ? 1 : 0)
+                        .opacity(isHovering || isButtonFocused || forcedHighlight == device.name ? 1 : 0)
                         .accessibilityLabel("Pair with \(device.name)")
                 }
             }

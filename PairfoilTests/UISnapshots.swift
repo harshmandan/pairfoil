@@ -199,6 +199,89 @@ import ScreenCaptureKit
                          dark: false, to: dir.appendingPathComponent("empty-settings-general-light.png"))
     }
 
+    /// Every pairing and menu bar state, with hover drawn where it matters,
+    /// for the design canvas (scripts/ui-catalogue.sh). Files are named
+    /// catalogue-<group>-<state>-<appearance>.png. Run alone with
+    /// -only-testing:PairfoilTests/UISnapshots/renderCatalogue().
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderCatalogue() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let pixel = DeviceViewModel(id: "mock_pixel", name: "Pixel 9", deviceType: .phone, status: .available)
+        func model(nearby: [DeviceViewModel] = [], away: [DeviceViewModel] = [], searching: Bool = false) -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.availableDevices = nearby
+            model.offlineDevices = away
+            model.lookingDuration = searching ? .seconds(60) : .zero
+            if searching { model.showLooking() }
+            return model
+        }
+        func pairing() -> DeviceViewModel {
+            let phone = DeviceViewModel.mockAvailablePhone()
+            phone.isAwaitingPairing = true
+            phone.pairingVerificationKey = "54DC916E"
+            return phone
+        }
+        func connected() -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.connectedDevices = [.mockConnectedPhone()]
+            model.devicesChanged()
+            model.recountWaiting()
+            return model
+        }
+        func identityProblem() -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.identityProblem = "Pairfoil couldn't read its identity from the keychain."
+            return model
+        }
+        let two = { [DeviceViewModel.mockAvailablePhone(), pixel] }
+
+        // (state, model, height, row drawn as hovered)
+        let popovers: [(String, () -> PairfoilAppModel, CGFloat, String?)] = [
+            ("1-searching", { model(searching: true) }, 380, nil),
+            ("2-searching-one-found", { model(nearby: [pixel], searching: true) }, 420, nil),
+            ("3-searching-two-found", { model(nearby: two(), searching: true) }, 460, nil),
+            ("4-done-two-found", { model(nearby: two()) }, 460, nil),
+            ("5-done-none-found", { model() }, 380, nil),
+            ("6-hover-phone", { model(nearby: two()) }, 460, "nearby-mock_pixel"),
+            ("7-hover-footer", { model(nearby: two()) }, 460, "Open Pairfoil"),
+            ("8-pairing", { model(nearby: [pairing()]) }, 440, nil),
+            ("9-away", { model(away: [.mockOfflinePhone()]) }, 420, nil),
+            ("10-pair-request", { let m = PairfoilAppModel.mockPairRequest(); m.lookingDuration = .zero; return m }, 560, nil),
+            ("11-connected", connected, 900, nil),
+            ("12-connected-hover-header", connected, 900, "header"),
+            ("13-several", { PairfoilAppModel.mock() }, 980, nil),
+            ("14-keychain-problem", identityProblem, 380, nil),
+        ]
+        for dark in [false, true] {
+            let look = dark ? "dark" : "light"
+            for (name, make, height, hovered) in popovers {
+                try await render(MenuBarView(appModel: make()).environment(\.forcedHighlight, hovered),
+                                 size: CGSize(width: 340, height: height), dark: dark, titled: false,
+                                 to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
+            }
+
+            let windows: [(String, () -> PairfoilAppModel, String?)] = [
+                ("1-searching", { model(searching: true) }, nil),
+                ("2-two-found", { model(nearby: two(), searching: true) }, nil),
+                ("3-hover-pair", { model(nearby: two(), searching: true) }, "Pixel 9"),
+                ("4-pairing", { model(nearby: [pairing(), pixel], searching: true) }, nil),
+            ]
+            for (name, make, hovered) in windows {
+                try await render(MainWindowView(appModel: make()).environment(\.forcedHighlight, hovered),
+                                 size: CGSize(width: 1100, height: 1000), dark: dark,
+                                 to: dir.appendingPathComponent("catalogue-window-\(name)-\(look).png"))
+                try await render(PairPhoneSheet(appModel: make()).environment(\.forcedHighlight, hovered),
+                                 size: CGSize(width: 460, height: 420), dark: dark, titled: false,
+                                 to: dir.appendingPathComponent("catalogue-pairsheet-\(name)-\(look).png"))
+            }
+            try await render(MainWindowView(appModel: .mock(), initialSection: .overview),
+                             size: CGSize(width: 1100, height: 720), dark: dark,
+                             to: dir.appendingPathComponent("catalogue-window-5-paired-\(look).png"))
+        }
+    }
+
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
     private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, to url: URL) async throws {

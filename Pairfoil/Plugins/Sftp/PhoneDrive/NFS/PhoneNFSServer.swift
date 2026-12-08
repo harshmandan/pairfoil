@@ -109,6 +109,12 @@ actor PhoneNFSServer {
     }
 
     /// Files being written, held on the Mac until uploaded.
+    ///
+    /// A Staged owns its descriptor and closes it when the last reference
+    /// goes. Whatever uses `descriptor` across a suspension (an upload, a
+    /// download) must hold the Staged itself, not just the number: once it's
+    /// closed, the next file opened can get the same number, and an upload
+    /// still reading it would send that file's bytes under this one's name.
     private final class Staged {
         var url: URL
         let descriptor: Int32
@@ -183,6 +189,8 @@ actor PhoneNFSServer {
     func stop() {
         stopped = true
         rpc.stop()
+        // A running upload keeps its Staged (and descriptor) until it ends.
+        for file in staged.values { file.upload?.cancel() }
         staged.removeAll()
         try? FileManager.default.removeItem(at: stagingDirectory)
     }
@@ -775,8 +783,11 @@ actor PhoneNFSServer {
             guard contents.isEmpty else { throw NFSFailure(status: .notEmpty) }
         }
         let onlyOnMac = staged[target.path] != nil && !(listings[folder]?.files.contains { $0.path == target.path } ?? false)
-        if let removed = staged.removeValue(forKey: target.path), removed.persistent {
-            try? FileManager.default.removeItem(at: removed.url)
+        if let removed = staged.removeValue(forKey: target.path) {
+            // Don't finish sending a file that's being deleted. A running
+            // upload holds its own reference, so the descriptor stays valid.
+            removed.upload?.cancel()
+            if removed.persistent { try? FileManager.default.removeItem(at: removed.url) }
         }
         if !onlyOnMac, !Self.isMacMetadata(name) {
             try await transport { try await $0.delete(target.path, isDirectory: directory) }
@@ -949,6 +960,8 @@ actor PhoneNFSServer {
 
         if keepContents, let file = try? await info(path), !file.isDirectory, file.size > 0 {
             // Changing part of an existing file: start from its current contents.
+            // `staging` is used after the download, so it (and the descriptor)
+            // stays alive and open while the download writes into it.
             try await transport { try await $0.download(path, to: descriptor) }
             staging.size = file.size
         }
@@ -989,7 +1002,10 @@ actor PhoneNFSServer {
         let descriptor = staging.descriptor, size = staging.size, modified = staging.modified
         let generation = staging.generation
         let router = router
-        let upload = Task {
+        let upload = Task { [staging] in
+            // Hold the Staged until the upload is done with its descriptor,
+            // even if REMOVE or stop() drops it from `staged` meanwhile.
+            defer { withExtendedLifetime(staging) {} }
             _ = try await router.run {
                 try await $0.upload(from: descriptor, size: size, folder: real, name: name, modified: modified)
             }

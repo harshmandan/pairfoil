@@ -121,8 +121,9 @@ actor FakeRouter: PhoneFileRouting {
 
 // MARK: - A minimal RPC client
 
-/// Speaks ONC RPC over a blocking loopback socket, one call at a time.
-final class RPCTestClient {
+/// Speaks ONC RPC over a blocking loopback socket, one call at a time
+/// (unchecked Sendable: each test uses a client from one thread at a time).
+final class RPCTestClient: @unchecked Sendable {
     enum Reply {
         /// MSG_ACCEPTED with SUCCESS; `body` is the procedure's result.
         case success(XDRReader)
@@ -484,6 +485,98 @@ struct MountedServer {
         let trailing = URL(fileURLWithPath: "/tmp/PairfoilMeta/device/")
         #expect(PhoneNFSServer.metadataURL(in: trailing, for: "/sdcard/._a")?.path == "/tmp/PairfoilMeta/device/sdcard/._a")
         #expect(PhoneNFSServer.metadataURL(in: trailing, for: "/../x") == nil)
+    }
+}
+
+// MARK: - Staged files
+
+@Suite(.serialized) struct NFSStagingTests {
+    /// Runs a blocking RPC off the Swift concurrency pool, which the server needs.
+    private static func inBackground<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async -> Result<T, Error> {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread { continuation.resume(returning: Result { try work() }) }
+        }
+    }
+
+    private static func waitUntil(_ condition: () async -> Bool) async throws {
+        for _ in 0..<200 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        Issue.record("timed out")
+    }
+
+    /// Opens a few descriptors and writes other bytes into them, so a closed
+    /// descriptor number would be handed out again.
+    private static func churnDescriptors(_ mounted: MountedServer) throws -> [FileHandle] {
+        var handles: [FileHandle] = []
+        for index in 0..<8 {
+            let url = mounted.metadata.deletingLastPathComponent()
+                .appendingPathComponent("PairfoilNFSChurn-\(UUID().uuidString)-\(index)")
+            try Data(repeating: 0x42, count: 70_000).write(to: url)
+            handles.append(try FileHandle(forReadingFrom: url))
+            try? FileManager.default.removeItem(at: url)
+        }
+        return handles
+    }
+
+    private static let contents = Data((0..<65_536).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) })
+
+    /// Deleting a file while it uploads must not close the descriptor the
+    /// upload is reading: another file could get its number.
+    @Test(.timeLimit(.minutes(1)))
+    func removingAFileMidUploadKeepsItsDescriptor() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+
+        let (status, created) = try mounted.create("upload.bin")
+        #expect(status == NFSTest.ok)
+        let handle = try #require(created)
+        #expect(try mounted.write(handle, Self.contents) == NFSTest.ok)
+
+        await mounted.phone.setHoldUploads(true)
+        let second = try RPCTestClient(port: mounted.port)
+        let commit = Task { await Self.inBackground { try mounted.commit(handle, on: second) } }
+        try await Self.waitUntil { await mounted.phone.heldUploadCount == 1 }
+
+        #expect(try mounted.remove("upload.bin") == NFSTest.ok)
+        // Other files staged meanwhile take new descriptors.
+        for index in 0..<4 {
+            let (_, other) = try mounted.create("other-\(index).bin")
+            _ = try mounted.write(try #require(other), Data(repeating: 0x41, count: 70_000))
+        }
+        let churn = try Self.churnDescriptors(mounted)
+
+        await mounted.phone.releaseUploads()
+        _ = await commit.value // OK, or an I/O error now that the file is gone; either is fine
+        let uploaded = await mounted.phone.uploads["/sdcard/upload.bin"]
+        #expect(uploaded == Self.contents, "the upload read another file's bytes")
+        withExtendedLifetime(churn) {}
+    }
+
+    /// The same when the drive is ejected (the server stops) mid-upload.
+    @Test(.timeLimit(.minutes(1)))
+    func stoppingMidUploadKeepsTheDescriptor() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+
+        let (_, created) = try mounted.create("upload.bin")
+        let handle = try #require(created)
+        #expect(try mounted.write(handle, Self.contents) == NFSTest.ok)
+
+        await mounted.phone.setHoldUploads(true)
+        let second = try RPCTestClient(port: mounted.port)
+        let commit = Task { await Self.inBackground { try mounted.commit(handle, on: second) } }
+        try await Self.waitUntil { await mounted.phone.heldUploadCount == 1 }
+
+        await mounted.server.stop()
+        let churn = try Self.churnDescriptors(mounted)
+
+        await mounted.phone.releaseUploads()
+        try await Self.waitUntil { await mounted.phone.uploads["/sdcard/upload.bin"] != nil }
+        #expect(await mounted.phone.uploads["/sdcard/upload.bin"] == Self.contents)
+        _ = await commit.value
+        withExtendedLifetime(churn) {}
     }
 }
 

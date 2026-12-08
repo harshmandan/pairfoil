@@ -332,25 +332,41 @@ actor PhoneFilesRouter {
         self.adb = adb
     }
 
-    func setADB(_ transport: ADBTransport?) { adb = transport }
+    func setADB(_ transport: ADBTransport?) async {
+        let old = adb
+        adb = transport
+        // Settings cleared the problem when it reconfigured.
+        reported = nil
+        // Stops its reads still copying and deletes their files.
+        await old?.close()
+    }
 
     func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
         if let adb {
             do {
                 let result = try await operation(adb)
-                await report(nil)
+                report(nil)
                 return result
             } catch let error as ADBError {
                 if case .failed = error { throw error }
-                await report(error.localizedDescription + " Using KDE Connect instead.")
+                report(error.localizedDescription + " Using KDE Connect instead.")
             }
         }
         return try await operation(sftp)
     }
 
-    private func report(_ problem: String?) async {
+    /// What Settings was last told, so only a change goes to the main actor.
+    private var reported: String??
+
+    /// Tells Settings about ADB trouble, without waiting. Waiting for the
+    /// main actor after every operation put each 128 KB read behind whatever
+    /// the main thread was doing, and while it was busy unmounting at quit,
+    /// reads stalled until the NFS timeout.
+    private func report(_ problem: String?) {
+        guard reported != .some(problem) else { return }
+        reported = .some(problem)
         let deviceId = deviceId
-        await MainActor.run { PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
+        Task { @MainActor in PhoneFilesController.shared.reportADB(deviceId, problem: problem) }
     }
 
     func close() async {

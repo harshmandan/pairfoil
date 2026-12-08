@@ -13,4 +13,13 @@ final class PairfoilAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         PhoneFilesController.shared.shouldTerminate()
     }
+
+    /// `sms:` links, when Pairfoil is the app chosen for them, open in
+    /// Messages with the text ready to send.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            guard let link = SMSLink(url: url) else { continue }
+            SMSLinkRouter.open(link)
+        }
+    }
 }

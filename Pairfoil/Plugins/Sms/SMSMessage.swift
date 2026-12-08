@@ -78,6 +78,22 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         isOutgoing ? nil : addresses.first
     }
 
+    /// The copy shown while a text is sent, before the phone reports its own.
+    /// Its own ID: the phone hasn't numbered it, and the same words twice
+    /// are two messages. Pictures show by a preview made here, as the phone's
+    /// own copies carry one; a negative part says the phone can't be asked
+    /// for the file yet.
+    nonisolated static func sending(_ text: String, to addresses: [String], threadId: Int64, subId: Int64? = nil,
+                                    attachments: [OutgoingAttachment] = [], date: Date = .now) -> SMSMessage {
+        let shown = attachments.map { file in
+            SMSAttachment(partId: -1, mimeType: file.mimeType,
+                          encodedThumbnail: file.isImage ? MMSAttachments.thumbnail(of: file.data)?.base64EncodedString() : nil,
+                          uniqueIdentifier: "local-\(file.id.uuidString)-\(file.fileName)")
+        }
+        return SMSMessage(body: text, addresses: addresses, date: date, type: 2, threadId: threadId, read: true,
+                          subId: subId, attachments: shown, assignedId: "local-\(UUID().uuidString)")
+    }
+
     nonisolated static func from(dictionary dict: [String: Any]) -> SMSMessage? {
         let body = (dict["body"] as? String) ?? ""
         let type = integer(dict["type"]).map(Int.init) ?? 1

@@ -68,10 +68,13 @@ struct MenuBarMessagesTests {
 private final class SentTexts: DeviceActions {
     var sent: [(addresses: [String], text: String, threadId: Int64?)] = []
 
-    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
+    func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
+                 attachments: [OutgoingAttachment], from deviceId: String) {
         sent.append((addresses, text, threadId))
     }
 
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {}
+    func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool { false }
     func sendPing(to deviceId: String) {}
     func sendClipboard(to deviceId: String) {}
     func copyReceivedClipboard(_ text: String) {}

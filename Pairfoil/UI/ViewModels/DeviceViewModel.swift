@@ -213,8 +213,17 @@ final class DeviceViewModel: Identifiable, Hashable {
     func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
     func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
     func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
-    func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil) {
-        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, from: id)
+    func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil,
+                 attachments: [OutgoingAttachment] = []) {
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id)
+    }
+    /// Sends a failed text again, in place of the failed copy.
+    func retrySMS(_ message: SMSMessage) { actions?.retrySMS(message.id, threadId: message.threadId, on: id) }
+    /// Whether a failed text can be sent again: one with files only while
+    /// Pairfoil still holds them. Demo data, with no actions, goes by the
+    /// words alone.
+    func canRetrySMS(_ message: SMSMessage) -> Bool {
+        actions?.canRetrySMS(message, on: id) ?? SMSPlugin.canRetry(message)
     }
 
     /// The SIM to offer for a conversation: the one it last used, else the one

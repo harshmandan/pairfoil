@@ -26,6 +26,7 @@ struct GeneralSettings: View {
     @AppStorage(LockDevicePlugin.settingKey) private var phoneCanLock = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
+    @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
 
     init(viewModel: SettingsViewModel) {
         self.viewModel = viewModel
@@ -71,6 +72,14 @@ struct GeneralSettings: View {
                     Text("The menu bar shows only how many texts are waiting in each conversation.")
                 }
                 .disabled(!showsUnreadMessages)
+                Toggle(isOn: $showsRecentPhotos) {
+                    Text("Show recent photos")
+                    Text("Shows your phone's newest photos and screenshots in the menu bar. Pairfoil reads them over KDE Connect's file sharing and keeps small previews on this Mac until you turn this off.")
+                }
+                .onChange(of: showsRecentPhotos) {
+                    // Nothing from the camera roll stays on the Mac once it's off.
+                    if !showsRecentPhotos { RecentPhotos.shared.turnOff() }
+                }
                 Toggle(isOn: $showsBatteryInMenuBar) {
                     Text("Show your phone's battery in the menu bar")
                     Text("Puts your phone's charge next to Pairfoil's icon while it's connected.")

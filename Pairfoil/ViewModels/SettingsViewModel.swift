@@ -130,7 +130,7 @@ final class SettingsViewModel {
         ]
         vm.launchAtLogin = true
         vm.tailscaleStatus = .running(selfIP: "100.101.42.7", phones: [
-            TailscalePeer(name: "Pixel 9 Pro", ip: "100.88.17.53", os: "android")
+            TailscalePeer(name: "Pixel 9 Pro", ip: "100.88.17.53")
         ])
         return vm
     }

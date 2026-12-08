@@ -24,7 +24,6 @@ enum TailscaleStatus: Sendable, Equatable {
 struct TailscalePeer: Sendable, Equatable, Identifiable {
     let name: String
     let ip: String
-    let os: String
     var id: String { ip }
 }
 
@@ -86,7 +85,7 @@ nonisolated enum TailscaleDiscovery {
                   peer["UserID"].map({ "\($0)" }) == myUser,
                   let ip = firstIPv4(peer["TailscaleIPs"]) else { return nil }
             let name = (peer["HostName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ip
-            return TailscalePeer(name: name, ip: ip, os: os)
+            return TailscalePeer(name: name, ip: ip)
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 

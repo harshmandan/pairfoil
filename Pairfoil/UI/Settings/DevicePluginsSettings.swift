@@ -83,7 +83,7 @@ private extension PluginInfo {
     /// The phone acts on this Mac: it moves the pointer, runs commands,
     /// rings it, sets its volume or controls its media.
     var isPhoneActingOnMac: Bool {
-        [.mpriscontrol, .systemvolume, .findthisdevice, .mousepad, .presenter, .runcommand].contains(id)
+        [.mpriscontrol, .systemvolume, .findthisdevice, .mousepad, .presenter, .runcommand, .lockdevice].contains(id)
     }
 }
 

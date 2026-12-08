@@ -35,6 +35,7 @@ extension PairfoilService {
             (.mousepad, mousepadPlugin),
             (.presenter, presenterPlugin),
             (.runcommand, runCommandPlugin),
+            (.lockdevice, lockDevicePlugin),
         ]
     }
 

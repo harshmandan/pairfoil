@@ -117,9 +117,9 @@ struct PluginSwitchesTests {
     /// A stored choice for a plugin this version doesn't know is kept.
     @Test func unknownPluginStatesAreKept() throws {
         var saved = device()
-        saved.pluginStates["lockdevice"] = false
+        saved.pluginStates["someFuturePlugin"] = false
         let decoded = try JSONDecoder().decode(PairedDevice.self, from: JSONEncoder().encode(saved))
-        #expect(decoded.pluginStates["lockdevice"] == false)
+        #expect(decoded.pluginStates["someFuturePlugin"] == false)
         #expect(decoded.disabledPlugins.isEmpty)
     }
 

@@ -32,6 +32,7 @@ nonisolated enum PluginID: String, CaseIterable, Codable, Sendable, Identifiable
     case mousepad
     case presenter
     case runcommand
+    case lockdevice
 
     var id: Self { self }
 
@@ -121,6 +122,9 @@ nonisolated enum PluginCatalog {
                    summary: "Let the phone run the commands you set up on this Mac.",
                    incoming: [PacketType.runcommandRequest],
                    outgoing: [PacketType.runcommand, PacketType.runcommandOutput]),
+        PluginInfo(id: .lockdevice, name: "Lock This Mac",
+                   summary: "Let the phone lock this Mac's screen.",
+                   incoming: [PacketType.lockRequest], outgoing: [PacketType.lock]),
     ]
 
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

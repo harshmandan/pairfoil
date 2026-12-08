@@ -97,6 +97,7 @@ extension PairfoilService {
                     self.connectingDeviceIds.remove(id)
                 }
                 if self.connectedDevices[id] === connection {
+                    self.outgoingPairingKeys[id] = nil
                     self.connectionLock.withLock { self.activeConnections[id] = nil }
                     self.connectedDevices.removeValue(forKey: id)
                     self.deactivatePlugins(for: connection)
@@ -206,6 +207,10 @@ extension PairfoilService {
         Task { @MainActor in
             guard let info = connection.peerDeviceInfo else { return }
             PairfoilLog("[PairfoilService] Pair state updated to \(state) for \(info.deviceName)")
+
+            // A key belongs to one request; once it's answered, refused or
+            // timed out the phone stops showing it, so we do too.
+            self.outgoingPairingKeys[info.deviceId] = state == .requested ? connection.verificationKey : nil
 
             if state == .requestedByPeer {
                 self.incomingPairRequest = (connection: connection, info: info)

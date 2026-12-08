@@ -33,6 +33,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     }
     @Published var connectedDevices: [String: DeviceConnection] = [:]
     @Published var incomingPairRequest: (connection: DeviceConnection, info: DeviceInfo)?
+    /// The verification key of each pairing this Mac asked for and the device
+    /// hasn't answered yet, by device ID. The phone shows the same key.
+    @Published var outgoingPairingKeys: [String: String] = [:]
     @Published var tailscaleStatus: TailscaleStatus = .notInstalled
 
     let trustStore = TrustStore.shared

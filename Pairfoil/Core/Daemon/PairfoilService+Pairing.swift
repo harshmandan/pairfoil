@@ -72,8 +72,10 @@ extension PairfoilService {
         let content = UNMutableNotificationContent()
         content.title = "Pairing Request"
         content.subtitle = info.deviceName
-        if let fp = connection.peerCertificateFingerprint {
-            content.body = "Verification Key:\n\(fp.prefix(23))..."
+        // The same code KDE Connect shows on the phone. Comparing the two is
+        // what tells the user nobody is in between.
+        if let key = connection.verificationKey {
+            content.body = "Verification key: \(key)\nCheck that \(info.deviceName) shows the same key."
         } else {
             content.body = "\(info.deviceName) wants to pair with this Mac."
         }

@@ -94,3 +94,38 @@ nonisolated enum SocketAddress {
         return (fd, peer.host, peer.port)
     }
 }
+
+/// One IPv4 address of an interface that is up and running, as getifaddrs
+/// lists them. Addresses are in host byte order.
+nonisolated struct IPv4Interface {
+    let name: String
+    let flags: Int32
+    let address: UInt32
+    let mask: UInt32?
+    /// The broadcast address, on an interface that has one.
+    let broadcast: UInt32?
+
+    var isBroadcastCapable: Bool { flags & IFF_BROADCAST != 0 && flags & IFF_LOOPBACK == 0 }
+
+    static func list() -> [IPv4Interface] {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
+        defer { freeifaddrs(list) }
+        func ipv4(_ address: UnsafeMutablePointer<sockaddr>?) -> UInt32? {
+            guard let address, address.pointee.sa_family == sa_family_t(AF_INET) else { return nil }
+            return address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+        }
+        return sequence(first: first, next: { $0.pointee.ifa_next }).compactMap { pointer in
+            let entry = pointer.pointee
+            let flags = Int32(entry.ifa_flags)
+            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, let address = ipv4(entry.ifa_addr) else { return nil }
+            return IPv4Interface(name: String(cString: entry.ifa_name), flags: flags, address: address,
+                                 mask: entry.ifa_netmask.map { $0.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) } },
+                                 broadcast: ipv4(entry.ifa_dstaddr))
+        }
+    }
+
+    static func dotted(_ address: UInt32) -> String {
+        [24, 16, 8, 0].map { String((address >> $0) & 0xFF) }.joined(separator: ".")
+    }
+}

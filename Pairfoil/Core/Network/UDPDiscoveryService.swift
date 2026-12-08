@@ -312,33 +312,12 @@ final class UDPDiscoveryService: @unchecked Sendable {
 
     private func getBroadcastAddresses() -> [String] {
         var addresses: [String] = []
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return ["255.255.255.255"] }
-        defer { freeifaddrs(ifaddr) }
-
-        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(ptr.pointee.ifa_flags)
-            let isUp = (flags & IFF_UP) != 0
-            let isRunning = (flags & IFF_RUNNING) != 0
-            let isLoopback = (flags & IFF_LOOPBACK) != 0
-            let isBroadcast = (flags & IFF_BROADCAST) != 0
-
-            guard isUp && isRunning && !isLoopback && isBroadcast else { continue }
-            guard let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET) else { continue }
-
-            if let broadaddr = ptr.pointee.ifa_dstaddr, broadaddr.pointee.sa_family == sa_family_t(AF_INET) {
-                let bAddr = broadaddr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                let ipStr = String(cString: inet_ntoa(bAddr.sin_addr))
-                if !addresses.contains(ipStr) {
-                    addresses.append(ipStr)
-                }
+        for interface in IPv4Interface.list() where interface.isBroadcastCapable {
+            if let broadcast = interface.broadcast.map(IPv4Interface.dotted), !addresses.contains(broadcast) {
+                addresses.append(broadcast)
             }
         }
-
-        if addresses.isEmpty {
-            addresses.append("255.255.255.255")
-        }
-        return addresses
+        return addresses.isEmpty ? ["255.255.255.255"] : addresses
     }
 
     // MARK: - Subnet Sweep
@@ -373,19 +352,9 @@ final class UDPDiscoveryService: @unchecked Sendable {
     private func getLocalSubnetSweepTargets() -> [String] {
         var targets: [String] = []
         var seen = Set<UInt32>()
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return [] }
-        defer { freeifaddrs(ifaddr) }
-
-        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(ptr.pointee.ifa_flags)
-            guard (flags & IFF_UP) != 0, (flags & IFF_RUNNING) != 0,
-                  (flags & IFF_LOOPBACK) == 0, (flags & IFF_BROADCAST) != 0,
-                  let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
-                  let netmask = ptr.pointee.ifa_netmask else { continue }
-
-            let own = UInt32(bigEndian: addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr })
-            let mask = UInt32(bigEndian: netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr })
+        for interface in IPv4Interface.list() where interface.isBroadcastCapable {
+            guard let mask = interface.mask else { continue }
+            let own = interface.address
             let hostBits = ~mask
             guard hostBits >= 3, hostBits <= 1023 else { continue }
 
@@ -393,7 +362,7 @@ final class UDPDiscoveryService: @unchecked Sendable {
             for host in 1..<hostBits {
                 let address = network | host
                 guard address != own, seen.insert(address).inserted else { continue }
-                targets.append("\(address >> 24).\(address >> 16 & 255).\(address >> 8 & 255).\(address & 255)")
+                targets.append(IPv4Interface.dotted(address))
             }
         }
         return targets

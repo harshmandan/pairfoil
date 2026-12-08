@@ -291,23 +291,12 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         }
     }
 
+    /// In network byte order, as the socket calls take them.
     private static func localSubnets() -> [(address: in_addr_t, mask: in_addr_t)] {
-        var subnets: [(in_addr_t, in_addr_t)] = []
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return [] }
-        defer { freeifaddrs(ifaddr) }
-
-        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
-            let flags = Int32(ptr.pointee.ifa_flags)
-            guard (flags & IFF_UP) != 0, (flags & IFF_RUNNING) != 0,
-                  String(cString: ptr.pointee.ifa_name).hasPrefix("en"),
-                  let addr = ptr.pointee.ifa_addr, addr.pointee.sa_family == sa_family_t(AF_INET),
-                  let netmask = ptr.pointee.ifa_netmask else { continue }
-            let local = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
-            let mask = netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
-            subnets.append((local, mask))
+        IPv4Interface.list().compactMap { interface in
+            guard interface.name.hasPrefix("en"), let mask = interface.mask else { return nil }
+            return (interface.address.bigEndian, mask.bigEndian)
         }
-        return subnets
     }
 
     // MARK: - Advertising

@@ -175,23 +175,14 @@ final class Permissions {
 /// first host of the subnet of the first active Wi-Fi or Ethernet interface.
 nonisolated enum LocalNetworkAddress {
     static func probe() -> String? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return nil }
-        defer { freeifaddrs(list) }
-        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let entry = pointer.pointee
-            let flags = Int32(entry.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_BROADCAST != 0,
-                  flags & IFF_LOOPBACK == 0,
-                  let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
-                  let netmask = entry.ifa_netmask else { continue }
-            let ip = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            let mask = netmask.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+        for interface in IPv4Interface.list() where interface.isBroadcastCapable {
+            guard let mask = interface.mask else { continue }
+            let ip = interface.address
             // A point-to-point or /31-/32 link has no other host to name.
             guard mask != 0, ~mask > 1 else { continue }
             var host = (ip & mask) | 1
             if host == ip { host += 1 }
-            return [24, 16, 8, 0].map { String((host >> $0) & 0xFF) }.joined(separator: ".")
+            return IPv4Interface.dotted(host)
         }
         return nil
     }

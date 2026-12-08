@@ -85,6 +85,7 @@ struct MainWindowView: View {
     /// data and screenshots. Otherwise it opens where it was left.
     var initialSection: DeviceSection?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    @State private var connectAfterDiagnostics = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -108,6 +109,18 @@ struct MainWindowView: View {
         .frame(minWidth: 760, minHeight: 520)
         .sheet(isPresented: $appModel.isShowingConnectByIP) {
             ConnectByIPSheet { await appModel.addManualPeer(address: $0) }
+        }
+        // One sheet at a time: Connect by Address opens once this one has gone.
+        .sheet(isPresented: $appModel.isShowingDiagnostics, onDismiss: {
+            if connectAfterDiagnostics {
+                connectAfterDiagnostics = false
+                appModel.isShowingConnectByIP = true
+            }
+        }) {
+            DiagnosticsView {
+                connectAfterDiagnostics = true
+                appModel.isShowingDiagnostics = false
+            }
         }
         .sheet(item: pairRequestBinding) { request in
             PairRequestSheet(

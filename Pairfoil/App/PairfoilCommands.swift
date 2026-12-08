@@ -28,6 +28,11 @@ struct PairfoilCommands: Commands {
 
             Button("Look for Devices") { appModel.refreshDiscovery() }
                 .keyboardShortcut("r")
+
+            Button("Can't Find Your Phone?") {
+                openWindow(id: "main")
+                appModel.isShowingDiagnostics = true
+            }
         }
 
         // No File menu: emptying its groups removes it.

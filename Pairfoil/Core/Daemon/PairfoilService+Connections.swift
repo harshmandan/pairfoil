@@ -165,6 +165,7 @@ extension PairfoilService {
             // inbound connections to one of the two devices are blocked.
             if connection.isOutgoing, connection.peerDeviceInfo == nil, let deviceId = connection.targetDeviceId {
                 PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
+                DiscoveryEvents.shared.record(.dialFailed(deviceId: deviceId), host: connection.host)
                 self.reachOut(to: deviceId, host: connection.host)
             }
         }

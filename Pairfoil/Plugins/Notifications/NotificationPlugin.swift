@@ -573,6 +573,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         // Recheck after an image wait: WhatsApp may have launched meanwhile.
         // Also rechecked: the app may have been muted during an image wait.
         guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item) else { return }
+        // A Focus filter can hold back the banner; the in-app list keeps it.
+        guard FocusNotificationFilter.allowsBanner(for: item) else { return }
         let content = UNMutableNotificationContent()
         content.title = item.title.isEmpty ? item.appName : "\(item.appName): \(item.title)"
         content.body = item.text

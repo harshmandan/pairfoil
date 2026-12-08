@@ -58,8 +58,9 @@ As of Pairfoil 1.9.1.
 - [x] Run commands you set up on the Mac from the phone
 - [x] Run your Mac Shortcuts from the phone (optional)
 
-### Using your Mac as the phone's keyboard
+### Using your Mac as the phone's keyboard and mouse
 - [x] **Type on your phone from the Mac keyboard**, with KDE Connect's keyboard on the phone: text, Return, Delete, arrows, shortcuts and paste
+- [x] **Move the phone's pointer from the Mac** in a trackpad panel: drag, tap, hold to drag, right click and scroll, with KDE Connect's mouse receiver on the phone
 
 ### The app
 - [x] Menu bar popover and a main window, with Liquid Glass on macOS 26 and translucent materials on macOS 15
@@ -79,6 +80,7 @@ As of Pairfoil 1.9.1.
 ### Later
 - [ ] **Widgets.** Battery and what's playing on the desktop and in Notification Center.
 - [ ] **Search messages in Spotlight.**
+- [ ] **Share the Mac's mouse and keyboard with the phone** at a screen edge, as KDE's shareinputdevices does: push the pointer off the edge and it carries on onto the phone. Needs an event tap on the Mac's real mouse and keyboard, which takes Input Monitoring permission on top of Accessibility.
 - [ ] **Phone as a drawing tablet**, with pressure, using KDE Connect's Digitizer.
 - [ ] **Every player on the Mac on your phone.** macOS reports one Now Playing app at a time; showing Safari and a second browser side by side needs undocumented per-app functions that may not be reachable.
 - [ ] **Keep messages on the Mac** so Messages opens instantly instead of fetching from the phone each launch.

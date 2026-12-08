@@ -411,7 +411,7 @@ struct PairfoilTests {
             PacketType.systemvolume,                       // MacVolumePlugin
             PacketType.shareRequest,                       // SharePlugin
             PacketType.mousepadKeyboardstate,              // MousepadPlugin
-            PacketType.mousepadRequest,                    // RemoteKeyboardPlugin
+            PacketType.mousepadRequest,                    // RemoteKeyboardPlugin, RemoteControlPlugin
             PacketType.smsRequest,                         // SMSPlugin
             PacketType.smsRequestConversations,
             PacketType.smsRequestConversation,

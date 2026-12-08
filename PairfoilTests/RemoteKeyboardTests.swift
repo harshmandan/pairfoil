@@ -176,7 +176,6 @@ struct RemoteKeyboardTests {
         var device = PairedDevice(deviceId: phone, deviceName: "Pixel", deviceType: .phone, certificateFingerprint: "AA")
         device[plugin: .remotekeyboard] = false
         let caps = PluginCatalog.capabilities(for: device)
-        #expect(!caps.outgoing.contains(PacketType.mousepadRequest))
         #expect(!caps.incoming.contains(PacketType.mousepadKeyboardstate))
         #expect(!caps.incoming.contains(PacketType.mousepadEcho))
         // The phone still drives this Mac.

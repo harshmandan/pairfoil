@@ -22,6 +22,8 @@ protocol DeviceActions: AnyObject {
     func typeOnPhone(_ keys: [RemoteKey], deviceId: String)
     /// This Mac's clipboard, typed on the phone as text.
     func pasteOnPhone(_ deviceId: String)
+    /// A move, click or scroll for the phone's pointer.
+    func sendPointer(_ command: PointerCommand, deviceId: String)
     func pair(with deviceId: String)
     func unpair(deviceId: String)
     func executeCommand(_ commandId: String, on deviceId: String)
@@ -63,6 +65,11 @@ extension PairfoilService: DeviceActions {
     func typeOnPhone(_ keys: [RemoteKey], deviceId: String) {
         guard let conn = connection(for: deviceId, plugin: .remotekeyboard) else { return }
         remoteKeyboardPlugin.send(keys, to: deviceId, over: conn)
+    }
+
+    func sendPointer(_ command: PointerCommand, deviceId: String) {
+        guard let conn = connection(for: deviceId, plugin: .remotecontrol) else { return }
+        remoteControlPlugin.send(command, over: conn)
     }
 
     /// Text only: the phone's keyboard can't take files or pictures.

@@ -156,7 +156,8 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.shareRequest,
         // Remote input keyboard state
         PacketType.mousepadKeyboardstate,
-        // Keys for the phone's KDE Connect keyboard (KDE's remotekeyboard)
+        // Keys for the phone's KDE Connect keyboard (KDE's remotekeyboard),
+        // and moves and clicks for its mouse receiver (KDE's remotecontrol)
         PacketType.mousepadRequest,
         // SMS requests
         PacketType.smsRequest,

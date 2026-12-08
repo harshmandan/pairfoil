@@ -204,6 +204,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     func findMyPhone() { actions?.ringPhone(id) }
     func typeOnPhone(_ key: RemoteKey) { actions?.typeOnPhone([key], deviceId: id) }
     func pasteOnPhone() { actions?.pasteOnPhone(id) }
+    func sendPointer(_ command: PointerCommand) { actions?.sendPointer(command, deviceId: id) }
     func pair() {
         pairingTimeoutTask?.cancel()
         isAwaitingPairing = true

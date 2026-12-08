@@ -33,6 +33,7 @@ extension PairfoilService {
             (.findmyphone, findMyPhonePlugin),
             (.findthisdevice, findMyPhonePlugin),
             (.remotekeyboard, remoteKeyboardPlugin),
+            (.remotecontrol, remoteControlPlugin),
             (.mousepad, mousepadPlugin),
             (.presenter, presenterPlugin),
             (.runcommand, runCommandPlugin),

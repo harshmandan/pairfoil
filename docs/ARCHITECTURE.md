@@ -64,6 +64,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 | `Notifications/` | `plugins/notifications` | |
 | `Ping/` | `plugins/ping` | |
 | `Presenter/` | `plugins/presenter` | |
+| `RemoteControl/` | `plugins/remotecontrol` | moves the phone's pointer through KDE Connect's mouse receiver there; the panel is `UI/Remote/` |
 | `RemoteKeyboard/` | `plugins/remotekeyboard` | types on the phone through KDE Connect's keyboard there; the panel is `UI/Remote/` |
 | `RunCommand/` | `plugins/runcommand` | |
 | `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB |

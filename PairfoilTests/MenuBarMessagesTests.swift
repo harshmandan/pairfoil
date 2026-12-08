@@ -72,6 +72,7 @@ private final class SentTexts: DeviceActions {
         sent.append((addresses, text, threadId))
     }
 
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {}
     func sendPing(to deviceId: String) {}
     func sendClipboard(to deviceId: String) {}
     func copyReceivedClipboard(_ text: String) {}

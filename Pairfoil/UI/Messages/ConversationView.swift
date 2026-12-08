@@ -367,16 +367,25 @@ struct MessageBubble: View {
                     // that show these aren't seen by VoiceOver.
                     .accessibilityLabel(MessageSpeech.label(body: message.body, from: spokenSender))
                     .accessibilityValue(MessageSpeech.value(date: message.date, isFailed: message.isFailed,
-                                                            isDraft: message.isDraft))
-            }
+                                                            isDraft: message.isDraft))            }
             // As in Messages: a text that didn't go out says so under it,
             // rather than looking sent.
             // The bubble's value says these when there is a bubble.
             if message.isFailed {
-                Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .accessibilityHidden(!message.body.isEmpty)
+                HStack(spacing: 8) {
+                    Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
+                        .foregroundStyle(.red)
+                        .accessibilityHidden(!message.body.isEmpty)
+                    if SMSPlugin.canRetry(message) {
+                        // Sends the same words again, to the same people from
+                        // the same SIM; the new attempt takes this one's place.
+                        Button("Try Again") { device.retrySMS(message) }
+                            .buttonStyle(.link)
+                            .disabled(!device.isConnected)
+                            .help("Send this message again")
+                    }
+                }
+                .font(.caption)
             } else if message.isDraft {
                 Text("Draft")
                     .font(.caption)

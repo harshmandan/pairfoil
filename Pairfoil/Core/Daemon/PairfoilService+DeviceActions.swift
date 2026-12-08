@@ -24,6 +24,7 @@ protocol DeviceActions: AnyObject {
     func saveCommand(_ command: RemoteCommand, on deviceId: String)
     func deleteCommand(_ commandId: String, on deviceId: String)
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String)
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String)
     func refreshMessages(on deviceId: String)
     func openThread(_ threadId: Int64, on deviceId: String)
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String)
@@ -80,6 +81,11 @@ extension PairfoilService: DeviceActions {
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
         guard let conn = connection(for: deviceId) else { return }
         smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, connection: conn)
+    }
+
+    func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {
+        guard let conn = connection(for: deviceId) else { return }
+        smsPlugin.retry(messageId: messageId, threadId: threadId, connection: conn)
     }
 
     func refreshMessages(on deviceId: String) {

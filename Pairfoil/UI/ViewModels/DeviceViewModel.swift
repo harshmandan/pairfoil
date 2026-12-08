@@ -193,6 +193,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil) {
         actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, from: id)
     }
+    /// Sends a failed text again, in place of the failed copy.
+    func retrySMS(_ message: SMSMessage) { actions?.retrySMS(message.id, threadId: message.threadId, on: id) }
 
     /// The SIM to offer for a conversation: the one it last used, else the one
     /// the latest sent message went out on, else the first.

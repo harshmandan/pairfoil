@@ -58,6 +58,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         if conversations[deviceId] != nil { conversations[deviceId] = nil }
         attachmentsToOpen[deviceId] = nil
         threadsRequested[deviceId] = nil
+        retriedFailures[deviceId] = nil
         readState.removeDevice(deviceId)
         try? FileManager.default.removeItem(at: attachmentDirectory(for: deviceId))
     }
@@ -256,15 +257,12 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Sends from SIM `subId` when given, else the one the conversation uses.
-    func sendSMS(text: String, to addresses: [String], threadId: Int64? = nil, subId: Int64? = nil, connection: DeviceConnection) {
+    /// `replacing` names a failed text this sends again: it leaves the thread
+    /// as the new copy goes in, so the conversation shows one attempt.
+    func sendSMS(text: String, to addresses: [String], threadId: Int64? = nil, subId: Int64? = nil,
+                 replacing failedId: String? = nil, connection: DeviceConnection) {
         guard !text.isEmpty, !addresses.isEmpty else { return }
 
-        let addressList = addresses.map { ["address": $0] }
-        var body: [String: Any] = [
-            "version": 2,
-            "addresses": addressList,
-            "messageBody": text
-        ]
         // Reply from the SIM the conversation uses, as desktop KDE Connect
         // does. Without it the phone sends from its default SMS SIM, and a
         // dual-SIM phone set to "Ask every time" has none, so nothing is sent.
@@ -277,10 +275,8 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         let deviceId = connection.peerDeviceInfo?.deviceId ?? ""
         let conversationSubId = threadId.flatMap { conversations[deviceId]?[$0]?.messages.last(where: { $0.subId != nil })?.subId }
         let chosenSubId = (subId ?? conversationSubId).flatMap { activeSIMs.count > 1 && activeSIMs.contains($0) ? $0 : nil }
-        if let chosenSubId {
-            body["subID"] = chosenSubId
-        }
-        let packet = NetworkPacket(type: PacketType.smsRequest, body: body)
+        let packet = NetworkPacket(type: PacketType.smsRequest,
+                                   body: Self.requestBody(text: text, addresses: addresses, subId: chosenSubId))
         connection.send(packet: packet)
         PairfoilLog("[SMSPlugin] Dispatched SMS to \(addresses.count) recipient(s), SIM \(chosenSubId.map(String.init) ?? "default")"
             + " (asked for \((subId ?? conversationSubId).map(String.init) ?? "none"), phone has \(activeSIMs.sorted()))")
@@ -294,13 +290,74 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
                 type: 2, // outgoing
                 threadId: targetThreadId,
                 read: true,
+                // Kept so that retrying this one goes from the same SIM.
+                subId: subId ?? conversationSubId,
                 assignedId: "local-\(UUID().uuidString)"
             )
             if var conv = conversations[deviceId]?[targetThreadId] {
-                conv.messages.append(optimisticMessage)
+                if let failedId {
+                    // The phone still holds the failed copy and reports it on
+                    // every resync; remembered so it doesn't come back.
+                    if let key = conv.messages.first(where: { $0.id == failedId })?.phoneKey {
+                        retriedFailures[deviceId, default: []].insert(key)
+                    }
+                    conv.messages = Self.retrying(failedId, with: optimisticMessage, in: conv.messages)
+                } else {
+                    conv.messages.append(optimisticMessage)
+                }
                 conversations[deviceId, default: [:]][targetThreadId] = conv
             }
         }
+    }
+
+    /// The body of a `kdeconnect.sms.request`, as KDE Connect's Android app
+    /// reads it.
+    nonisolated static func requestBody(text: String, addresses: [String], subId: Int64?) -> [String: Any] {
+        var body: [String: Any] = [
+            "version": 2,
+            "addresses": addresses.map { ["address": $0] },
+            "messageBody": text
+        ]
+        if let subId { body["subID"] = subId }
+        return body
+    }
+
+    /// Sends a text that didn't go out again: the same words, to everyone in
+    /// its conversation, from the SIM it was meant to go from.
+    func retry(messageId: String, threadId: Int64, connection: DeviceConnection) {
+        let deviceId = connection.peerDeviceInfo?.deviceId ?? ""
+        guard let thread = conversations[deviceId]?[threadId],
+              let failed = thread.messages.first(where: { $0.id == messageId }),
+              Self.canRetry(failed) else { return }
+        // The conversation's addresses rather than the message's: in a group
+        // the retry goes to everyone, as the reply it was.
+        let addresses = thread.addresses.isEmpty ? failed.addresses : thread.addresses
+        sendSMS(text: failed.body, to: addresses, threadId: threadId, subId: failed.subId,
+                replacing: failed.id, connection: connection)
+    }
+
+    /// Failed texts sent again, by device. The phone keeps the failed copy,
+    /// so without this every resync would bring it back beside the retry.
+    /// For the session only: after a restart a failed copy shows again.
+    private var retriedFailures: [String: Set<SMSMessage.PhoneKey>] = [:]
+
+    /// Whether a failed text can be sent again from here.
+    nonisolated static func canRetry(_ message: SMSMessage) -> Bool {
+        message.isFailed && !message.body.isEmpty
+    }
+
+    /// The thread after a retry: the failed copy gone and the new attempt at
+    /// the end, where a text just sent belongs.
+    nonisolated static func retrying(_ failedId: String, with sending: SMSMessage,
+                                     in messages: [SMSMessage]) -> [SMSMessage] {
+        messages.filter { $0.id != failedId } + [sending]
+    }
+
+    /// What the phone reported, less the failed copies that were sent again.
+    nonisolated static func droppingRetried(_ messages: [SMSMessage],
+                                            retried: Set<SMSMessage.PhoneKey>) -> [SMSMessage] {
+        guard !retried.isEmpty else { return messages }
+        return messages.filter { message in message.phoneKey.map { !retried.contains($0) } ?? true }
     }
 
     // MARK: - Internal Message Parsing
@@ -366,6 +423,10 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             // it was forgotten; it mustn't bring its texts back.
             guard self.trustStore.isTrusted(deviceId: deviceId) else { return }
             let threads = self.conversations[deviceId] ?? [:]
+            var byThread = byThread
+            if let retried = self.retriedFailures[deviceId] {
+                byThread = byThread.mapValues { Self.droppingRetried($0, retried: retried) }.filter { !$0.value.isEmpty }
+            }
             let merged = Self.merging(byThread, into: threads)
             // A resync mostly re-sends what's already here. Publishing that
             // anyway bumped the revision, so every thread was re-sorted and

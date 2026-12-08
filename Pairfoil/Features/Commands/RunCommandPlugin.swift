@@ -9,13 +9,8 @@ import Foundation
 import Combine
 
 final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.runcommandRequest
-    static let runCommandType = PacketType.runcommand
-    static let outputType = PacketType.runcommandOutput
 
-    var supportedPacketTypes: [String] {
-        [Self.requestType]
-    }
+    let supportedPacketTypes = [PacketType.runcommandRequest]
 
     @Published private(set) var commands: [RemoteCommand] = []
     @Published private(set) var commandLogs: [String: [String]] = [:]
@@ -172,7 +167,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         }
 
         let packet = NetworkPacket(
-            type: Self.runCommandType,
+            type: PacketType.runcommand,
             body: [
                 "commandList": AnyCodable(jsonString),
                 // The phone's Add Command button sends {"setup": true},
@@ -202,7 +197,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
         if let conn = connection {
             let startPacket = NetworkPacket(
-                type: Self.outputType,
+                type: PacketType.runcommandOutput,
                 body: [
                     "commandStarted": AnyCodable(true),
                     "command": AnyCodable(command.command),
@@ -269,7 +264,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
                     self?.appendLog(commandId: command.id, line: isError ? "stderr: \(line)" : line)
                 }
             }
-            connection?.send(packet: NetworkPacket(type: Self.outputType, body: [
+            connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
                 "commandOutput": AnyCodable(true),
                 "stdout": AnyCodable(isError ? [] : lines),
                 "stderr": AnyCodable(isError ? lines : []),
@@ -284,7 +279,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         DispatchQueue.main.async {
             self.appendLog(commandId: command.id, line: "■ Finished with exit code \(exitCode)")
         }
-        connection?.send(packet: NetworkPacket(type: Self.outputType, body: [
+        connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
             "commandFinished": AnyCodable(true),
             "success": AnyCodable(exitCode == 0),
             "exitCode": AnyCodable(Int(exitCode)),

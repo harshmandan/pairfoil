@@ -14,12 +14,10 @@ import CoreAudio
 import Foundation
 
 nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.systemvolumeRequest
-    static let reportType = PacketType.systemvolume
     /// The one sink the phone sees: whichever device is the Mac's output.
     private static let sinkName = "default"
 
-    let supportedPacketTypes = [requestType]
+    let supportedPacketTypes = [PacketType.systemvolumeRequest]
 
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.macvolume")
     private var connections: [String: DeviceConnection] = [:]
@@ -44,7 +42,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == Self.requestType else { return }
+        guard packet.type == PacketType.systemvolumeRequest else { return }
         queue.async {
             if packet.has("requestSinks") {
                 PairfoilLog("[MacVolume] \(connection.peerDeviceInfo?.deviceName ?? "Phone") asked for this Mac's volume")
@@ -78,7 +76,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
             "maxVolume": 100,
             "enabled": true,
         ]
-        return NetworkPacket(type: Self.reportType, body: ["sinkList": [sink]])
+        return NetworkPacket(type: PacketType.systemvolume, body: ["sinkList": [sink]])
     }
 
     /// Sends the current volume to every connected phone, if it changed.
@@ -88,7 +86,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
         let muted = SystemAudio.isMuted(device) ?? false
         guard lastSent?.volume != volume || lastSent?.muted != muted else { return }
         lastSent = (volume, muted)
-        let packet = NetworkPacket(type: Self.reportType, body: ["name": Self.sinkName, "volume": volume, "muted": muted])
+        let packet = NetworkPacket(type: PacketType.systemvolume, body: ["name": Self.sinkName, "volume": volume, "muted": muted])
         for connection in connections.values { connection.send(packet: packet) }
     }
 

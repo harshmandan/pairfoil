@@ -13,7 +13,6 @@ import UserNotifications
 /// a JPEG `phoneThumbnail` when the phone knows the caller. `isCancel` marks a
 /// previously announced event as no longer relevant.
 final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
-    static let requestMuteType = PacketType.telephonyRequestMute
     static let callCategory = "PAIRFOIL_CALL_CATEGORY"
     static let muteAction = "PAIRFOIL_MUTE_RINGER_ACTION"
     /// Set in a text's banner, so clicking it opens the conversation.
@@ -134,7 +133,7 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
     /// Asks the phone to silence its ringer, from the incoming-call notification.
     static func muteRinger(deviceId: String) {
         guard let connection = PairfoilService.shared.connection(for: deviceId) else { return }
-        connection.send(packet: NetworkPacket(type: requestMuteType))
+        connection.send(packet: NetworkPacket(type: PacketType.telephonyRequestMute))
         PairfoilLog("[TelephonyPlugin] Asked the phone to mute its ringer")
     }
 

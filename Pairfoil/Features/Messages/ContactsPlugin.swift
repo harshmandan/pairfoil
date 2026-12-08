@@ -15,13 +15,8 @@ import Foundation
 import Combine
 
 final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
-    static let requestAllType = PacketType.contactsRequestAllUidsTimestamps
-    // Singular "uid", unlike the other three: that is the name on both sides.
-    static let requestVCardsType = PacketType.contactsRequestVcardsByUid
-    static let responseUIDsType = PacketType.contactsResponseUidsTimestamps
-    static let responseVCardsType = PacketType.contactsResponseVcards
 
-    let supportedPacketTypes = [responseUIDsType, responseVCardsType]
+    let supportedPacketTypes = [PacketType.contactsResponseUidsTimestamps, PacketType.contactsResponseVcards]
 
     /// Contacts per device, published on the main thread.
     @Published private(set) var books: [String: ContactBook] = [:]
@@ -49,7 +44,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
             // contacts; without that permission this goes unanswered and
             // messages show numbers instead of names.
             PairfoilLog("[Contacts] Asked \(connection.peerDeviceInfo?.deviceName ?? "the phone") for its contacts")
-            connection.send(packet: NetworkPacket(type: Self.requestAllType))
+            connection.send(packet: NetworkPacket(type: PacketType.contactsRequestAllUidsTimestamps))
         }
     }
 
@@ -62,8 +57,8 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         queue.async {
             switch packet.type {
-            case Self.responseUIDsType: self.reconcile(packet, deviceId: deviceId, connection: connection)
-            case Self.responseVCardsType: self.store(packet, deviceId: deviceId)
+            case PacketType.contactsResponseUidsTimestamps: self.reconcile(packet, deviceId: deviceId, connection: connection)
+            case PacketType.contactsResponseVcards: self.store(packet, deviceId: deviceId)
             default: break
             }
         }
@@ -104,7 +99,8 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
         PairfoilLog("[Contacts] \(uids.count) contact(s) on the phone, \(changed.count) to fetch, \(removed.count) removed")
         if !removed.isEmpty { publish(deviceId) }
         guard !changed.isEmpty else { return }
-        connection.send(packet: NetworkPacket(type: Self.requestVCardsType, body: ["uids": changed]))
+        // Singular "uid", unlike the other three: that is the name on both sides.
+        connection.send(packet: NetworkPacket(type: PacketType.contactsRequestVcardsByUid, body: ["uids": changed]))
     }
 
     private func store(_ packet: NetworkPacket, deviceId: String) {

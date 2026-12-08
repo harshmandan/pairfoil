@@ -10,16 +10,8 @@ import Foundation
 import Combine
 
 final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
-    static let messagesType = PacketType.smsMessages
-    static let attachmentFileType = PacketType.smsAttachmentFile
-    static let requestType = PacketType.smsRequest
-    static let requestConversationsType = PacketType.smsRequestConversations
-    static let requestConversationType = PacketType.smsRequestConversation
-    static let requestAttachmentType = PacketType.smsRequestAttachment
 
-    var supportedPacketTypes: [String] {
-        [Self.messagesType, Self.attachmentFileType]
-    }
+    let supportedPacketTypes = [PacketType.smsMessages, PacketType.smsAttachmentFile]
 
     /// By device, then thread: thread IDs are only unique on one phone, and
     /// with two phones a reply must reach the right one.
@@ -67,7 +59,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        if packet.type == Self.messagesType, let deviceId = connection.peerDeviceInfo?.deviceId {
+        if packet.type == PacketType.smsMessages, let deviceId = connection.peerDeviceInfo?.deviceId {
             handleBatchMessages(packet: packet, deviceId: deviceId)
         }
     }
@@ -88,7 +80,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     private var attachmentsToOpen: Set<String> = []
 
     func handlePayload(connection: DeviceConnection, packet: NetworkPacket, fileURL payloadURL: URL) {
-        guard packet.type == Self.attachmentFileType, let deviceId = connection.peerDeviceInfo?.deviceId,
+        guard packet.type == PacketType.smsAttachmentFile, let deviceId = connection.peerDeviceInfo?.deviceId,
               let identifier = packet.string(for: "filename"), !identifier.isEmpty else { return }
         // The phone names the attachment only by its identifier, not its
         // conversation, so every conversation of this phone is searched.
@@ -150,7 +142,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     // MARK: - Actions
 
     func requestAllConversations(connection: DeviceConnection) {
-        let packet = NetworkPacket(type: Self.requestConversationsType)
+        let packet = NetworkPacket(type: PacketType.smsRequestConversations)
         connection.send(packet: packet)
         PairfoilLog("[SMSPlugin] Requested all SMS conversations")
     }
@@ -161,7 +153,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     /// is why only each thread's latest message ever showed.
     func requestConversation(threadId: Int64, rangeStartTimestamp: Int64 = -1, numberToRequest: Int = 50, connection: DeviceConnection) {
         let packet = NetworkPacket(
-            type: Self.requestConversationType,
+            type: PacketType.smsRequestConversation,
             body: [
                 "threadID": AnyCodable(threadId),
                 "rangeStartTimestamp": AnyCodable(rangeStartTimestamp),
@@ -193,7 +185,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
 
     func requestAttachment(partId: Int64, uniqueIdentifier: String, connection: DeviceConnection) {
         let packet = NetworkPacket(
-            type: Self.requestAttachmentType,
+            type: PacketType.smsRequestAttachment,
             body: [
                 "part_id": AnyCodable(partId),
                 "unique_identifier": AnyCodable(uniqueIdentifier)
@@ -227,7 +219,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         if let chosenSubId {
             body["subID"] = AnyCodable(chosenSubId)
         }
-        let packet = NetworkPacket(type: Self.requestType, body: body)
+        let packet = NetworkPacket(type: PacketType.smsRequest, body: body)
         connection.send(packet: packet)
         PairfoilLog("[SMSPlugin] Dispatched SMS to \(addresses.count) recipient(s), SIM \(chosenSubId.map(String.init) ?? "default")"
             + " (asked for \((subId ?? conversationSubId).map(String.init) ?? "none"), phone has \(activeSIMs.sorted()))")

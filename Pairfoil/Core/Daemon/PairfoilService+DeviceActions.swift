@@ -89,7 +89,7 @@ extension PairfoilService: DeviceActions {
 
     func openThread(_ threadId: Int64, on deviceId: String) {
         guard let conn = connection(for: deviceId) else { return }
-        smsPlugin.requestConversation(threadId: threadId, connection: conn)
+        smsPlugin.openThread(threadId: threadId, connection: conn)
     }
 
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String) {

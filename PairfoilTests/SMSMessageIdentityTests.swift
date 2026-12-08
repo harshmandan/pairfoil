@@ -108,6 +108,22 @@ struct SMSPublishTests {
         #expect(plugin.revision == firstRevision)
     }
 
+    @Test func threadIsAskedForOncePerConnection() {
+        let plugin = SMSPlugin(readState: SMSReadStateStore(defaults: UserDefaults(suiteName: "PairfoilTests.SMSOnce.\(UUID())")!),
+                               attachmentsRoot: FileManager.default.temporaryDirectory)
+        #expect(plugin.shouldRequestNewest(threadId: 3, deviceId: "phone"))
+        #expect(!plugin.shouldRequestNewest(threadId: 3, deviceId: "phone"))
+        #expect(plugin.shouldRequestNewest(threadId: 4, deviceId: "phone"))
+        // Thread IDs are per phone.
+        #expect(plugin.shouldRequestNewest(threadId: 3, deviceId: "tablet"))
+        // A new connection asks again, for what arrived while it was away.
+        plugin.noteConnected(deviceId: "phone")
+        #expect(plugin.shouldRequestNewest(threadId: 3, deviceId: "phone"))
+        #expect(!plugin.shouldRequestNewest(threadId: 3, deviceId: "tablet"))
+        plugin.forget(deviceId: "tablet")
+        #expect(plugin.shouldRequestNewest(threadId: 3, deviceId: "tablet"))
+    }
+
     /// Past the plugin's batching window, and its hop to the main thread.
     private func waitForMerge() async throws {
         try await Task.sleep(for: .milliseconds(700))

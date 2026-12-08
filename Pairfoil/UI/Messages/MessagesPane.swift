@@ -67,7 +67,9 @@ struct MessagesPane: View {
             }
             .task(id: syncAttempt) {
                 isSyncing = true
-                device.refreshMessages()
+                // Only for the Sync button: connecting already asked, and
+                // asking again here made the first sync arrive twice.
+                if syncAttempt > 0 { device.refreshMessages() }
                 // The phone doesn't say when it has nothing to send; after a
                 // while with no conversations, stop waiting and say so.
                 try? await Task.sleep(for: .seconds(12))
@@ -96,8 +98,8 @@ struct MessagesPane: View {
             // Each pane decides for itself how far up it reaches.
             .ignoresSafeArea(.container, edges: .top)
             .onAppear {
-                // Catches up on anything missed while the phone was away.
-                device.refreshMessages()
+                // No request for every conversation here: the phone was asked
+                // when it connected, and sends new texts as they arrive.
                 showRequestedThread()
                 if selectedThreadId == nil { selectedThreadId = device.smsThreads.first?.id }
                 if startsComposing { startComposing() }
@@ -107,8 +109,14 @@ struct MessagesPane: View {
                 guard let selectedThreadId, selectedThreadId != Self.draftTag else { return }
                 // Choosing a conversation leaves the new message.
                 isComposing = false
-                device.openThread(selectedThreadId)
                 markSelectedThreadRead()
+            }
+            .task(id: selectedThreadId) {
+                guard let selectedThreadId, selectedThreadId != Self.draftTag else { return }
+                // Waits for the selection to settle, so arrowing through the
+                // list asks the phone only for the thread it stops on.
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled { device.openThread(selectedThreadId) }
             }
             .onChange(of: device.smsThreads) {
                 selectPendingThread()

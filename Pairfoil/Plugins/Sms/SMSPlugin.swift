@@ -57,6 +57,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         Self.parseQueue.sync { pending[deviceId] = nil }
         if conversations[deviceId] != nil { conversations[deviceId] = nil }
         attachmentsToOpen[deviceId] = nil
+        threadsRequested[deviceId] = nil
         readState.removeDevice(deviceId)
         try? FileManager.default.removeItem(at: attachmentDirectory(for: deviceId))
     }
@@ -65,8 +66,39 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
     /// only once it has been asked for messages since it connected, and the
     /// answer fills the unread counts. A swapped connection keeps the phone's
     /// side as it was, so that needs nothing (see onConnectionReplaced).
+    /// This is the one automatic ask for every conversation: the Messages
+    /// page no longer asks each time it's shown. On Android the answer is a
+    /// packet per thread, so a phone with thousands of threads streams for
+    /// minutes; asking again on every visit sent all of it again.
     func onConnected(connection: DeviceConnection) {
+        if let deviceId = connection.peerDeviceInfo?.deviceId { noteConnected(deviceId: deviceId) }
         requestAllConversations(connection: connection)
+    }
+
+    /// Threads whose newest messages were asked for since the phone last
+    /// connected, by device.
+    private var threadsRequested: [String: Set<Int64>] = [:]
+
+    /// A new connection: threads are asked for again when next opened, for
+    /// anything the phone held while it was away.
+    func noteConnected(deviceId: String) {
+        threadsRequested[deviceId] = nil
+    }
+
+    /// Whether opening a thread should ask the phone for its newest messages:
+    /// the first time per connection only. After that the phone sends new
+    /// texts by itself, so asking again on every visit to the thread only
+    /// re-sent the same 50 messages.
+    func shouldRequestNewest(threadId: Int64, deviceId: String) -> Bool {
+        threadsRequested[deviceId, default: []].insert(threadId).inserted
+    }
+
+    /// A thread was opened: fetch its newest messages if this connection
+    /// hasn't yet.
+    func openThread(threadId: Int64, connection: DeviceConnection) {
+        guard let deviceId = connection.peerDeviceInfo?.deviceId,
+              shouldRequestNewest(threadId: threadId, deviceId: deviceId) else { return }
+        requestConversation(threadId: threadId, connection: connection)
     }
 
     /// Its state belongs to the device, not the connection, and is kept.

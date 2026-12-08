@@ -2,7 +2,8 @@
 //  CommandsPane.swift
 //  Pairfoil
 //
-//  Shell commands the paired phone may run on this Mac.
+//  Shell commands the paired phone may run on this Mac, and which of
+//  Pairfoil's own built-in commands it is offered.
 //
 
 import SwiftUI
@@ -12,6 +13,9 @@ struct CommandsPane: View {
     @State private var editing: RemoteCommand?
     @State private var commandToDelete: RemoteCommand?
     @AppStorage(RunCommandPlugin.shortcutsKey) private var shareShortcuts = false
+    /// Read once and kept here: the choices live in a dictionary, which
+    /// @AppStorage can't hold, and only this pane changes them.
+    @State private var builtIns = BuiltInCommandSettings(defaults: .standard).enabled
 
     var body: some View {
         GlassPage {
@@ -45,6 +49,14 @@ struct CommandsPane: View {
                 }
                 .glassRow()
             }
+
+            GlassSection("Built-in commands", footer: "Pairfoil runs these itself. Turn off the ones you don't need to keep the phone's list short.") {
+                ForEach(Array(BuiltInCommand.allCases.enumerated()), id: \.element) { index, command in
+                    if index > 0 { Divider().padding(.leading, 16) }
+                    builtInRow(for: command)
+                        .glassRow()
+                }
+            }
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -64,6 +76,32 @@ struct CommandsPane: View {
         ) { command in
             Button("Delete", role: .destructive) { device.deleteCommand(id: command.id) }
         }
+    }
+
+    private func builtInRow(for command: BuiltInCommand) -> some View {
+        Toggle(isOn: Binding(
+            get: { builtIns.contains(command) },
+            set: { on in
+                PairfoilService.shared.runCommandPlugin.setBuiltIn(command, enabled: on)
+                builtIns = BuiltInCommandSettings(defaults: .standard).enabled
+                // Asked now, while the user is here, rather than later when
+                // the phone runs it and nobody may be at the Mac to answer.
+                if on, command == .darkMode { Task { _ = await SystemMacControls.appearanceScript(toggle: false) } }
+            }
+        )) {
+            // Fills the row, so the switch sits at its trailing edge.
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: command.name)
+                if let note = command.settingsNote {
+                    Text(verbatim: note)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch)
     }
 
     private func row(for command: RemoteCommand) -> some View {

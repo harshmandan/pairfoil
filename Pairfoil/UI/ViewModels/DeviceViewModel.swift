@@ -104,8 +104,18 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// The Messages page's selection and search, which outlive the page.
     @ObservationIgnored let messages = MessagesState()
 
-    /// True between asking a nearby device to pair and it answering.
-    var isAwaitingPairing = false
+    /// True between asking a nearby device to pair and it answering, or
+    /// giving up after `pairingTimeout`.
+    var isAwaitingPairing = false {
+        didSet { if !isAwaitingPairing { pairingTimeoutTask?.cancel() } }
+    }
+    /// How long to wait for the phone to answer. KDE Connect gives up on a
+    /// request after 30 seconds too.
+    @ObservationIgnored var pairingTimeout: Duration = .seconds(30)
+    /// Ends the wait however pairing was started. It was a task on the
+    /// Nearby page, so pairing from the menu bar or the sidebar, or leaving
+    /// the page, left "Waiting…" up for good when the phone didn't answer.
+    @ObservationIgnored private var pairingTimeoutTask: Task<Void, Never>?
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
@@ -182,7 +192,14 @@ final class DeviceViewModel: Identifiable, Hashable {
     func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
     func findMyPhone() { actions?.ringPhone(id) }
     func pair() {
+        pairingTimeoutTask?.cancel()
         isAwaitingPairing = true
+        let timeout = pairingTimeout
+        pairingTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.isAwaitingPairing = false
+        }
         actions?.pair(with: id)
     }
     func unpair() { actions?.unpair(deviceId: id) }

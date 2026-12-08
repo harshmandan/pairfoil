@@ -24,6 +24,25 @@ struct UIStateTests {
         #expect(model.waitingCount == phone.unreadMessageCount)
     }
 
+    @Test func stopsWaitingForPairingWithNoPageOpen() async throws {
+        let nearby = DeviceViewModel(id: "n", name: "Nearby", status: .available)
+        nearby.pairingTimeout = .milliseconds(50)
+        nearby.pair()
+        #expect(nearby.isAwaitingPairing)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!nearby.isAwaitingPairing)
+
+        // Asking again starts the wait again, and an answer ends it early
+        // without the old timer ending a later wait.
+        nearby.pairingTimeout = .milliseconds(200)
+        nearby.pair()
+        nearby.isAwaitingPairing = false
+        nearby.pairingTimeout = .seconds(30)
+        nearby.pair()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(nearby.isAwaitingPairing)
+    }
+
     @Test func keepsTheRunningTransferApartFromTheList() {
         let phone = DeviceViewModel(id: "p", name: "Phone")
         #expect(phone.activeTransferCount == 0)

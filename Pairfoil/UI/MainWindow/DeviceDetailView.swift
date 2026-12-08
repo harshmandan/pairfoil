@@ -173,12 +173,6 @@ struct NearbyDeviceView: View {
         }
         .frame(maxWidth: 380)
         .padding(32)
-        .task(id: device.isAwaitingPairing) {
-            // The phone may ignore the request; don't spin forever.
-            guard device.isAwaitingPairing else { return }
-            try? await Task.sleep(for: .seconds(30))
-            device.isAwaitingPairing = false
-        }
     }
 }
 

@@ -64,7 +64,7 @@ struct TransfersCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 28)
                     .accessibilityHidden(true)
-                Text("Drop files anywhere in this window to send them to \(device.name).")
+                Text("Drop files or folders anywhere in this window to send them to \(device.name).")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -219,7 +219,7 @@ struct TransferRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(nsImage: FileIcon.image(for: item.filename))
+            Image(nsImage: item.folder != nil ? FileIcon.folder : FileIcon.image(for: item.filename))
                 .resizable()
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
@@ -230,7 +230,7 @@ struct TransferRow: View {
                     .truncationMode(.middle)
 
                 if item.status == .transferring {
-                    if item.totalBytes >= 0 {
+                    if item.totalBytes >= 0 && !item.isPreparing {
                         ProgressView(value: item.progress)
                             .controlSize(.small)
                     } else {
@@ -274,6 +274,15 @@ struct TransferRow: View {
         let direction = item.direction == .incoming ? String(localized: "From \(item.deviceName)") : String(localized: "To \(item.deviceName)")
         let size = item.totalBytes.formatted(.byteCount(style: .file))
         switch item.status {
+        case .transferring where item.isPreparing:
+            Text("\(direction) · Preparing…")
+        case .transferring where item.folder != nil:
+            let folder = item.folder!
+            let done = item.transferredBytes.formatted(.byteCount(style: .file))
+            Text("\(direction) · \(folder.filesDone) of \(folder.filesTotal) files · \(done) of \(size)")
+        case .completed where item.folder != nil:
+            let folder = item.folder!
+            RelativeTimeText(item.timestamp) { String(localized: "\(direction) · \(Self.folderOutcome(folder)) · \($0)") }
         case .transferring:
             // The phone doesn't always know a file's size.
             if item.totalBytes >= 0 {
@@ -292,12 +301,33 @@ struct TransferRow: View {
         }
     }
 
+    /// Where a sent folder went, for its finished row.
+    static func folderOutcome(_ folder: FolderProgress) -> String {
+        let files = folder.filesTotal == 1 ? String(localized: "1 file") : String(localized: "\(folder.filesTotal) files")
+        var parts = [files]
+        switch folder.route {
+        case .phoneFolder(let path):
+            // The last two parts, "Download/Photos (2)", are what the phone's
+            // Files app shows; the volume's path before them means nothing there.
+            let shown = (path as NSString).pathComponents.suffix(2).joined(separator: "/")
+            parts.append(String(localized: "In \(shown)"))
+        case .flat:
+            parts.append(String(localized: "Without its folders"))
+        case nil:
+            break
+        }
+        if folder.filesSkipped > 0 {
+            parts.append(String(localized: "\(folder.filesSkipped) left out"))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var trailing: some View {
         switch item.status {
         case .transferring:
             HStack(spacing: 8) {
-                if item.totalBytes >= 0 {
+                if item.totalBytes >= 0 && !item.isPreparing {
                     Text(item.progress, format: .percent.precision(.fractionLength(0)))
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)

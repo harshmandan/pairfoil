@@ -20,15 +20,21 @@ enum FileIcon {
         cache[ext] = icon
         return icon
     }
+
+    /// Finder's folder icon, for a folder sent as a whole.
+    static let folder = NSWorkspace.shared.icon(for: .folder)
 }
 
 enum FilePicker {
-    /// Shows an open panel for choosing files to send. Returns an empty array on cancel.
+    /// Shows an open panel for choosing files or folders to send. Returns an
+    /// empty array on cancel. Packages (apps, Pages documents) are chosen
+    /// whole, as files, and go as a zip.
     @MainActor
     static func chooseFiles(sendingTo deviceName: String) -> [URL] {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = true
+        panel.treatsFilePackagesAsDirectories = false
         panel.canChooseFiles = true
         panel.prompt = String(localized: "Send")
         panel.message = String(localized: "Choose files to send to \(deviceName)")

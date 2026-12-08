@@ -54,7 +54,7 @@ final class TelephonyPlugin: PairfoilPlugin {
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
         // contacts; otherwise the number.
         let number = packet.string(for: "phoneNumber")
-        let contact = number.flatMap { PairfoilService.shared.contactsPlugin.contactNow(for: $0, on: deviceId) }
+        let contact = number.flatMap { PairfoilService.shared.contactsPlugin.contact(for: $0, on: deviceId) }
         let name = packet.string(for: "contactName").flatMap { $0.isEmpty ? nil : $0 } ?? contact?.name
         let who = name ?? number ?? "Unknown number"
         let photo = packet.string(for: "phoneThumbnail").flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }

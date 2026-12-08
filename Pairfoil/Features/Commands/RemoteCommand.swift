@@ -8,15 +8,9 @@
 import Foundation
 
 struct RemoteCommand: Identifiable, Codable, Equatable, Sendable {
-    var id: String
+    var id = UUID().uuidString
     var name: String
     var command: String
-
-    init(id: String = UUID().uuidString, name: String, command: String) {
-        self.id = id
-        self.name = name
-        self.command = command
-    }
 
     static let defaultCommands: [RemoteCommand] = [
         RemoteCommand(

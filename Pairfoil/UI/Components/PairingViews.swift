@@ -47,14 +47,14 @@ struct NearbyPhonesSection: View {
 
             GroupBox {
                 VStack(spacing: 0) {
-                    if appModel.availableDevices.isEmpty {
+                    if appModel.pairablePhones.isEmpty {
                         Text("No phones found yet. Open KDE Connect on your phone, on the same Wi-Fi as this Mac.")
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, minHeight: NearbyPhoneRow.height, alignment: .leading)
                             .padding(.horizontal, 6)
                     }
-                    ForEach(Array(appModel.availableDevices.enumerated()), id: \.element.id) { index, device in
+                    ForEach(Array(appModel.pairablePhones.enumerated()), id: \.element.id) { index, device in
                         if index > 0 { Divider() }
                         NearbyPhoneRow(device: device)
                     }

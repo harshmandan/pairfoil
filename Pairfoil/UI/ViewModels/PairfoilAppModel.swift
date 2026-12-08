@@ -33,6 +33,12 @@ final class PairfoilAppModel {
     var availableDevices: [DeviceViewModel] = []
     var offlineDevices: [DeviceViewModel] = []
     var incomingPairRequest: PairRequestViewModel?
+
+    /// Nearby phones to offer pairing with: not the one already asking,
+    /// which its request shows.
+    var pairablePhones: [DeviceViewModel] {
+        availableDevices.filter { $0.id != incomingPairRequest?.id }
+    }
     /// Where the main window points: a device, or one of its sections. The
     /// sidebar is bound to it, and everything that opens a section (the
     /// popover, a notification's click, Show All) sets it through `show`.
@@ -157,7 +163,8 @@ final class PairfoilAppModel {
         service.$incomingPairRequest
             .receive(on: DispatchQueue.main)
             .sink { [weak self] request in
-                self?.incomingPairRequest = request.map {
+                guard let self else { return }
+                self.incomingPairRequest = request.map {
                     PairRequestViewModel(
                         id: $0.info.deviceId,
                         deviceName: $0.info.deviceName,
@@ -166,6 +173,7 @@ final class PairfoilAppModel {
                         verificationKey: $0.connection.verificationKey
                     )
                 }
+                PairRequestWindow.shared.show(self.incomingPairRequest, appModel: self)
             }
             .store(in: &cancellables)
 
@@ -499,6 +507,7 @@ final class PairfoilAppModel {
     func rejectIncomingPairRequest() {
         PairfoilService.shared.rejectIncomingPairRequest()
         incomingPairRequest = nil
+        PairRequestWindow.shared.show(nil, appModel: self)
     }
 
     /// Shows a device's Messages in the main window, on one conversation

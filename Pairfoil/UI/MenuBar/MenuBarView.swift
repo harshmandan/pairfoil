@@ -87,7 +87,7 @@ struct MenuBarView: View {
             // spinner says a search is on; with one, only when there's a
             // phone to pair.
             let isEmpty = appModel.primaryDevice == nil && appModel.identityProblem == nil
-            if isEmpty || !appModel.availableDevices.isEmpty {
+            if isEmpty || !appModel.pairablePhones.isEmpty {
                 Group {
                     PopoverSeparator()
                     PopoverNearby(appModel: appModel)

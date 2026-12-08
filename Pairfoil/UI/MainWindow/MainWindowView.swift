@@ -127,13 +127,8 @@ struct MainWindowView: View {
                 appModel.isShowingDiagnostics = false
             }
         }
-        .sheet(item: pairRequestBinding) { request in
-            PairRequestSheet(
-                request: request,
-                onAccept: { appModel.acceptIncomingPairRequest(request) },
-                onDecline: { appModel.rejectIncomingPairRequest() }
-            )
-        }
+        // A pairing request shows in its own panel (PairRequestWindow),
+        // window open or not.
         .onAppear {
             if let initialSection, let id = appModel.selectedDeviceId {
                 appModel.show(initialSection, of: id)
@@ -155,6 +150,8 @@ struct MainWindowView: View {
                 )
             }
             detailContent
+                // Fills the window, so the banner above stays at the top.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -175,11 +172,6 @@ struct MainWindowView: View {
         } else {
             ContentUnavailableView("No Device Selected", systemImage: "iphone.gen3", description: Text("Choose a device in the sidebar."))
         }
-    }
-
-    /// The sheet can only be closed by answering it, which clears the request in the model.
-    private var pairRequestBinding: Binding<PairRequestViewModel?> {
-        Binding(get: { appModel.incomingPairRequest }, set: { _ in })
     }
 }
 

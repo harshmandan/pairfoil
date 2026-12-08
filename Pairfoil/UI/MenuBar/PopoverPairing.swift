@@ -88,11 +88,11 @@ struct PopoverNearby: View {
 
     var body: some View {
         PopoverSectionLabel(title: String(localized: "Nearby Phones"), isBusy: appModel.isLooking)
-        if appModel.availableDevices.isEmpty, !appModel.isLooking {
+        if appModel.pairablePhones.isEmpty, !appModel.isLooking {
             MenuRow(title: String(localized: "No Phones Found"), focusID: "nearby-none") {}
                 .disabled(true)
         }
-        ForEach(appModel.availableDevices) { device in
+        ForEach(appModel.pairablePhones) { device in
             MenuRow(title: device.name,
                     subtitle: subtitle(for: device),
                     icon: .round(device.deviceType.systemImageName),

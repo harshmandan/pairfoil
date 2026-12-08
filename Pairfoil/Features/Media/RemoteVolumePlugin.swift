@@ -36,8 +36,6 @@ final class RemoteVolumePlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     /// Sinks per device id.
     @Published private(set) var sinks: [String: [AudioSink]] = [:]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {
         requestSinks(connection: connection)
     }

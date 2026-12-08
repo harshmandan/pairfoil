@@ -21,8 +21,6 @@ final class TelephonyPlugin: PairfoilPlugin, @unchecked Sendable {
 
     let supportedPacketTypes = [PacketType.telephony]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
     func onDisconnected(connection: DeviceConnection) {}
 

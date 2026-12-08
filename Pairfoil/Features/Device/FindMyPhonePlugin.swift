@@ -11,8 +11,6 @@ final class FindMyPhonePlugin: PairfoilPlugin, @unchecked Sendable {
 
     let supportedPacketTypes: [String] = [PacketType.findmyphoneRequest]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
     func onDisconnected(connection: DeviceConnection) {}
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {

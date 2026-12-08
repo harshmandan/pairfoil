@@ -27,8 +27,6 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
     private var watchedDevice: AudioObjectID?
     private var lastSent: (volume: Int, muted: Bool)?
 
-    init() {}
-
     /// KDE Connect on Android never asks for the list; like desktop KDE
     /// Connect, the Mac sends it as soon as the phone connects.
     func onConnected(connection: DeviceConnection) {

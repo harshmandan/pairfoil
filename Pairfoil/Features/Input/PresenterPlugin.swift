@@ -19,8 +19,6 @@ final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
     private var xPos: CGFloat = 0.5
     private var yPos: CGFloat = 0.5
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
 
     /// Its state belongs to the device, not the connection, and is kept.

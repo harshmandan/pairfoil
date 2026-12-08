@@ -31,8 +31,6 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendabl
     private var timestamps: [String: [String: Int64]] = [:]
     private var working: [String: ContactBook] = [:]
 
-    init() {}
-
     // MARK: - Lookup
 
     /// The contact on `deviceId` with this phone number, safe from any thread

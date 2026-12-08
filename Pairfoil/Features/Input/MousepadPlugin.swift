@@ -16,8 +16,6 @@ final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
         [Self.requestType]
     }
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {
         // Announce that we support keyboard input
         let packet = NetworkPacket(

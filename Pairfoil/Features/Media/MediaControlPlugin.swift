@@ -59,8 +59,6 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     /// The art each device's current track points to, as the phone names it.
     private var albumArtURLs: [String: String] = [:]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {
         requestState(connection: connection)
     }

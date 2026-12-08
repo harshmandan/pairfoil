@@ -37,8 +37,6 @@ final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin, @uncheck
     /// Each SIM's signal per device, keyed by subscription id.
     @Published private(set) var subscriptions: [String: [Int64: SignalStrength]] = [:]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
 
     /// Its state belongs to the device, not the connection, and is kept.

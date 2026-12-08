@@ -9,8 +9,6 @@ import UserNotifications
 final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
     let supportedPacketTypes = [PacketType.ping]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {}
     func onDisconnected(connection: DeviceConnection) {}
 

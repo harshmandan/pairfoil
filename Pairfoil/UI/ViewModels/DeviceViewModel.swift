@@ -63,6 +63,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// A conversation to show, as when a text's notification is clicked;
     /// the Messages pane selects it and clears it.
     var requestedThreadId: Int64?
+    /// The Messages page's selection and search, which outlive the page.
+    @ObservationIgnored let messages = MessagesState()
 
     /// True between asking a nearby device to pair and it answering.
     var isAwaitingPairing = false

@@ -10,15 +10,8 @@ struct MessagesPane: View {
     @Bindable var device: DeviceViewModel
     /// Opens on a new message, for design snapshots.
     var startsComposing = false
-    @State private var selectedThreadId: Int64?
-    @State private var searchText = ""
-    @State private var isComposing = false
-    /// The conversation to go back to when a new message is cancelled.
-    @State private var threadBeforeComposing: Int64?
-    /// Stands for the new message in the list's selection.
-    private static let draftTag = Int64.min
-    /// Who a new message went to, until its conversation shows up to select.
-    @State private var pendingRecipient: String?
+    private static let draftTag = MessagesState.draftTag
+    private var state: MessagesState { device.messages }
     /// True while the empty page is waiting on the phone's conversations.
     @State private var isSyncing = true
     @State private var syncAttempt = 0
@@ -28,7 +21,7 @@ struct MessagesPane: View {
     @Environment(\.controlActiveState) private var controlActiveState
 
     private var filteredThreads: [SMSConversation] {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = state.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return device.smsThreads }
         return device.smsThreads.filter {
             device.title(for: $0).localizedCaseInsensitiveContains(query) || $0.title.localizedCaseInsensitiveContains(query)
@@ -37,7 +30,7 @@ struct MessagesPane: View {
     }
 
     private var selectedThread: SMSConversation? {
-        guard let selectedThreadId else { return nil }
+        guard let selectedThreadId = state.selectedThreadId else { return nil }
         return device.smsThreads.first { $0.id == selectedThreadId }
     }
 
@@ -81,9 +74,9 @@ struct MessagesPane: View {
                 threadList
             } trailing: {
                 Group {
-                    if isComposing && selectedThreadId == Self.draftTag {
+                    if state.isComposing && state.selectedThreadId == Self.draftTag {
                         NewConversationView(device: device, onSent: { number in
-                            pendingRecipient = number
+                            state.pendingRecipient = number
                             selectPendingThread()
                         }, onCancel: cancelComposing)
                     } else if let selectedThread {
@@ -101,18 +94,22 @@ struct MessagesPane: View {
                 // No request for every conversation here: the phone was asked
                 // when it connected, and sends new texts as they arrive.
                 showRequestedThread()
-                if selectedThreadId == nil { selectedThreadId = device.smsThreads.first?.id }
+                // Back where it was left; the newest conversation only on a
+                // first visit, or once the one left open has gone.
+                if !device.smsThreads.contains(where: { $0.id == state.selectedThreadId }), !state.isComposing {
+                    state.showUnchosen(device.smsThreads.first?.id)
+                }
                 if startsComposing { startComposing() }
                 markSelectedThreadRead()
             }
-            .onChange(of: selectedThreadId) {
-                guard let selectedThreadId, selectedThreadId != Self.draftTag else { return }
+            .onChange(of: state.selectedThreadId) {
+                guard let selectedThreadId = state.selectedThreadId, selectedThreadId != Self.draftTag else { return }
                 // Choosing a conversation leaves the new message.
-                isComposing = false
+                state.isComposing = false
                 markSelectedThreadRead()
             }
-            .task(id: selectedThreadId) {
-                guard let selectedThreadId, selectedThreadId != Self.draftTag else { return }
+            .task(id: state.selectedThreadId) {
+                guard let selectedThreadId = state.selectedThreadId, selectedThreadId != Self.draftTag else { return }
                 // Waits for the selection to settle, so arrowing through the
                 // list asks the phone only for the thread it stops on.
                 try? await Task.sleep(for: .milliseconds(300))
@@ -133,9 +130,10 @@ struct MessagesPane: View {
     /// The open conversation counts as read on this Mac while the window is
     /// in front, so its dot and the Dock's count clear, and stay clear after
     /// the phone reconnects or Pairfoil restarts. Not while it's behind
-    /// another app's window or minimised: nobody is reading it.
+    /// another app's window or minimised: nobody is reading it. Nor when the
+    /// page merely opened on it: nobody chose it yet.
     private func markSelectedThreadRead() {
-        guard controlActiveState == .key, !isComposing, let selectedThread,
+        guard controlActiveState == .key, !state.isComposing, state.isSelectionChosen, let selectedThread,
               device.unreadCount(for: selectedThread) > 0 else { return }
         device.markThreadRead(selectedThread.id)
     }
@@ -145,29 +143,33 @@ struct MessagesPane: View {
     private func showRequestedThread() {
         guard let id = device.requestedThreadId, device.smsThreads.contains(where: { $0.id == id }) else { return }
         device.requestedThreadId = nil
-        isComposing = false
-        selectedThreadId = id
+        state.isComposing = false
+        state.choose(id)
     }
 
     private func startComposing() {
-        if selectedThreadId != Self.draftTag { threadBeforeComposing = selectedThreadId }
-        pendingRecipient = nil
-        isComposing = true
-        selectedThreadId = Self.draftTag
+        if state.selectedThreadId != Self.draftTag { state.threadBeforeComposing = state.selectedThreadId }
+        state.pendingRecipient = nil
+        state.isComposing = true
+        state.choose(Self.draftTag)
     }
 
     private func cancelComposing() {
-        isComposing = false
-        selectedThreadId = threadBeforeComposing ?? device.smsThreads.first?.id
+        state.isComposing = false
+        if let previous = state.threadBeforeComposing {
+            state.choose(previous)
+        } else {
+            state.showUnchosen(device.smsThreads.first?.id)
+        }
     }
 
     /// Selects the conversation a new message started, once the phone reports it.
     private func selectPendingThread() {
-        guard let pendingRecipient,
+        guard let pendingRecipient = state.pendingRecipient,
               let thread = device.smsThreads.first(where: { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], pendingRecipient) })
         else { return }
-        selectedThreadId = thread.id
-        self.pendingRecipient = nil
+        state.choose(thread.id)
+        state.pendingRecipient = nil
     }
 
     /// The list runs up into the toolbar's height, where its search pill
@@ -186,7 +188,7 @@ struct MessagesPane: View {
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
                 .accessibilityHidden(true)
-            if isComposing {
+            if state.isComposing {
                 HStack(spacing: 10) {
                     Image(systemName: "square.and.pencil")
                         .font(.system(size: 15, weight: .medium))
@@ -205,13 +207,13 @@ struct MessagesPane: View {
                 .listRowSeparator(.hidden)
             }
             ForEach(filteredThreads) { thread in
-                let isSelected = thread.id == selectedThreadId
+                let isSelected = thread.id == state.selectedThreadId
                 ThreadRow(thread: thread, device: device, isSelected: isSelected)
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 10))
                     .listRowBackground(SelectionBackground(isSelected: isSelected))
                     .listRowSeparator(isSelected ? .hidden : .automatic)
                     .contentShape(.rect)
-                    .onTapGesture { selectedThreadId = thread.id }
+                    .onTapGesture { state.choose(thread.id) }
                     .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
         }
@@ -221,10 +223,10 @@ struct MessagesPane: View {
         .modifier(FocusedOnAppear())
         .onMoveCommand { direction in
             let ids = filteredThreads.map(\.id)
-            guard let current = selectedThreadId.flatMap(ids.firstIndex) else { return }
+            guard let current = state.selectedThreadId.flatMap(ids.firstIndex) else { return }
             switch direction {
-            case .up where current > 0: selectedThreadId = ids[current - 1]
-            case .down where current < ids.count - 1: selectedThreadId = ids[current + 1]
+            case .up where current > 0: state.choose(ids[current - 1])
+            case .down where current < ids.count - 1: state.choose(ids[current + 1])
             default: break
             }
         }
@@ -232,7 +234,7 @@ struct MessagesPane: View {
         // line over any top inset, and the pill should have only rows
         // behind it, as in Messages.
         .overlay(alignment: .top) {
-            SearchPill(text: $searchText)
+            SearchPill(text: Bindable(state).searchText)
                 .padding(.horizontal, 10)
                 .padding(.top, searchTop)
         }

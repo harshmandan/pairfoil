@@ -4,7 +4,8 @@
 //
 //  The menu bar icon: a phone. Empty when nothing is waiting; with the
 //  count on its screen when notifications or unread texts are. A template image, so
-//  macOS tints it for light, dark and highlighted menu bars.
+//  macOS tints it for light, dark and highlighted menu bars. When the user
+//  asks for it, the phone's battery follows as a percentage.
 //
 
 import AppKit
@@ -12,18 +13,46 @@ import AppKit
 enum MenuBarIcon {
     static let size = NSSize(width: 13, height: 19)
 
+    /// Settings › General › "Show your phone's battery in the menu bar".
+    /// Off by default: the menu bar is crowded, and the popover shows it.
+    static let batterySettingKey = "pairfoil_menu_bar_battery"
+
+    /// Room between the phone and the percentage, and after the percentage
+    /// so it doesn't touch the next item.
+    private static let gap: CGFloat = 3
+    private static let trailing: CGFloat = 1
+    /// The menu bar's own text size, with digits of one width so the icon
+    /// doesn't shift as the charge falls.
+    private static var batteryFont: NSFont { .monospacedDigitSystemFont(ofSize: 12, weight: .regular) }
+
+    /// "82%", as the menu bar shows it.
+    static func batteryText(_ percent: Int) -> String {
+        (Double(min(max(percent, 0), 100)) / 100).formatted(.percent)
+    }
+
     /// - Parameters:
     ///   - count: Notifications and unread texts waiting; above 9 shows "*".
     ///   - isConnected: No phone connected draws the outline faintly.
-    static func image(count: Int, isConnected: Bool) -> NSImage {
-        let image = NSImage(size: size, flipped: false) { _ in
+    ///   - battery: The phone's charge, to show beside it, or nil for none.
+    static func image(count: Int, isConnected: Bool, battery: Int? = nil) -> NSImage {
+        let text = battery.map { NSAttributedString(string: batteryText($0), attributes: [.font: batteryFont]) }
+        let textWidth = text.map { ceil($0.size().width) + gap + trailing } ?? 0
+        let image = NSImage(size: NSSize(width: size.width + textWidth, height: size.height), flipped: false) { _ in
             draw(count: count, isConnected: isConnected)
+            if let text {
+                // Centred on the phone, so the digits sit on the menu bar's own line.
+                text.draw(at: NSPoint(x: size.width + gap, y: (size.height - text.size().height) / 2))
+            }
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = count > 0
+        var description = count > 0
             ? String(localized: "\(count) waiting on your phone")
             : (isConnected ? String(localized: "Phone connected") : String(localized: "No phone connected"))
+        if let battery {
+            description += ", " + String(localized: "battery \(batteryText(battery))")
+        }
+        image.accessibilityDescription = description
         return image
     }
 

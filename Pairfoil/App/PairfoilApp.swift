@@ -95,7 +95,7 @@ struct PairfoilApp: App {
         .menuBarExtraStyle(.window)
 
         Window("Pairfoil", id: "main") {
-            MainWindowView(appModel: appModel, initialSection: Self.demoSection ?? .overview)
+            MainWindowView(appModel: appModel, initialSection: Self.demoSection)
                 .pairfoilMotionPreference()
         }
         .defaultSize(width: 1040, height: 700)

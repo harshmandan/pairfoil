@@ -111,6 +111,26 @@ struct UIStateTests {
         #expect(nearby.statusItems == [.note("Waiting for phone…")])
     }
 
+    @Test func keepsWhereTheWindowPointsInOnePlace() {
+        let model = PairfoilAppModel.mock()
+        #expect(model.route == .device("mock_phone"))
+
+        model.show(.files, of: "mock_phone")
+        #expect(model.route == .section("mock_phone", .files))
+        // Choosing the device it's already on keeps the section.
+        model.selectedDeviceId = "mock_phone"
+        #expect(model.route == .section("mock_phone", .files))
+
+        // Choosing another device, as the popover's switcher does, shows
+        // its overview.
+        model.selectedDeviceId = "mock_tablet"
+        #expect(model.route == .device("mock_tablet"))
+        #expect(model.primaryDevice?.id == "mock_tablet")
+
+        model.show(.overview, of: "mock_phone")
+        #expect(model.route == .device("mock_phone"))
+    }
+
     @Test func keepsTheRunningTransferApartFromTheList() {
         let phone = DeviceViewModel(id: "p", name: "Phone")
         #expect(phone.activeTransferCount == 0)

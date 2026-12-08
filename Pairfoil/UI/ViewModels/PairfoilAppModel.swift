@@ -33,12 +33,16 @@ final class PairfoilAppModel {
     var availableDevices: [DeviceViewModel] = []
     var offlineDevices: [DeviceViewModel] = []
     var incomingPairRequest: PairRequestViewModel?
-    var selectedDeviceId: String?
+    /// Where the main window points: a device, or one of its sections. The
+    /// sidebar is bound to it, and everything that opens a section (the
+    /// popover, a notification's click, Show All) sets it through `show`.
+    /// It was five copies kept in step by the window, which could lose a
+    /// section depending on which copy changed first, and forgot the
+    /// section whenever the window closed.
+    var route: SidebarItem?
     var isShowingConnectByIP = false
     /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
     var identityProblem: String?
-    /// Set by the menu bar popover; the main window shows it and clears it.
-    var sectionRequest: SectionRequest?
     /// Opens or brings forward the main window, from outside a view (a
     /// notification click). Set by the app, which holds `openWindow`.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
@@ -57,6 +61,21 @@ final class PairfoilAppModel {
 
     var allDevices: [DeviceViewModel] {
         connectedDevices + availableDevices + offlineDevices
+    }
+
+    /// The device the window points at. Choosing another shows its overview.
+    var selectedDeviceId: String? {
+        get { route?.deviceId }
+        set {
+            guard newValue != route?.deviceId else { return }
+            route = newValue.map(SidebarItem.device)
+        }
+    }
+
+    /// Points the main window at a section of a device.
+    func show(_ section: DeviceSection, of deviceId: String) {
+        let target = SidebarItem(deviceId: deviceId, section: section)
+        if route != target { route = target }
     }
 
     var selectedDevice: DeviceViewModel? {
@@ -224,6 +243,11 @@ final class PairfoilAppModel {
             connected: connectedIds
         )
 
+        // A device that drops loses its section rows; the window falls back
+        // to the device itself.
+        if case .section(let id, _) = route, !connectedIds.contains(id) {
+            route = .device(id)
+        }
         if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
             selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
         }
@@ -318,9 +342,8 @@ final class PairfoilAppModel {
     /// when `threadId` is given, as when a text's notification is clicked.
     func openMessages(deviceId: String?, threadId: Int64? = nil) {
         if let deviceId, let device = connectedDevices.first(where: { $0.id == deviceId }) {
-            selectedDeviceId = deviceId
             if let threadId { device.requestedThreadId = threadId }
-            sectionRequest = SectionRequest(deviceId: deviceId, section: .messages)
+            show(.messages, of: deviceId)
         }
         guard let openMainWindowAction else { return }
         openMainWindowAction()

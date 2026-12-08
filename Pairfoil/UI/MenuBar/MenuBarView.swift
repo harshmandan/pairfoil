@@ -128,7 +128,7 @@ struct MenuBarView: View {
     }
 
     private func open(_ section: DeviceSection, on device: DeviceViewModel) {
-        appModel.sectionRequest = SectionRequest(deviceId: device.id, section: section)
+        appModel.show(section, of: device.id)
         openMainWindow()
     }
 

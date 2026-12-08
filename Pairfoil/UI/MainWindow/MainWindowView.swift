@@ -65,25 +65,18 @@ extension EnvironmentValues {
     @Entry var isSidebarCollapsed = false
 }
 
-/// A request, from the menu bar popover, to show a device's section.
-struct SectionRequest: Equatable {
-    let deviceId: String
-    let section: DeviceSection
-}
-
 struct MainWindowView: View {
     @Bindable var appModel: PairfoilAppModel
-    @State private var selection: SidebarItem?
+    /// Opens the window on this section of the selected device, for demo
+    /// data and screenshots. Otherwise it opens where it was left.
+    var initialSection: DeviceSection?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
-
-    init(appModel: PairfoilAppModel, initialSection: DeviceSection = .overview) {
-        self.appModel = appModel
-        _selection = State(initialValue: appModel.selectedDeviceId.map { SidebarItem(deviceId: $0, section: initialSection) })
-    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            DeviceSidebar(appModel: appModel, selection: $selection) {
+            // Bound straight to the model's route, the one place that says
+            // where the window points.
+            DeviceSidebar(appModel: appModel, selection: $appModel.route) {
                 appModel.isShowingConnectByIP = true
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
@@ -110,28 +103,12 @@ struct MainWindowView: View {
             )
         }
         .onAppear {
-            applySectionRequest()
+            if let initialSection, let id = appModel.selectedDeviceId {
+                appModel.show(initialSection, of: id)
+            }
             DockPresence.windowOpened()
         }
         .onDisappear { DockPresence.windowClosed() }
-        .onChange(of: appModel.sectionRequest) { applySectionRequest() }
-        .onChange(of: selection) {
-            if let id = selection?.deviceId, id != appModel.selectedDeviceId {
-                appModel.selectedDeviceId = id
-            }
-        }
-        .onChange(of: appModel.selectedDeviceId) {
-            // The model may pick a device itself (first launch, menu bar, unpair).
-            if selection?.deviceId != appModel.selectedDeviceId {
-                selection = appModel.selectedDeviceId.map(SidebarItem.device)
-            }
-        }
-        .onChange(of: appModel.connectedDevices.map(\.id)) {
-            // A device that drops loses its section rows; fall back to the device.
-            if case .section(let id, _) = selection, !appModel.connectedDevices.contains(where: { $0.id == id }) {
-                selection = .device(id)
-            }
-        }
     }
 
     private var detail: some View {
@@ -151,12 +128,12 @@ struct MainWindowView: View {
 
     @ViewBuilder
     private var detailContent: some View {
-        if let selection, let device = appModel.allDevices.first(where: { $0.id == selection.deviceId }) {
+        if let route = appModel.route, let device = appModel.allDevices.first(where: { $0.id == route.deviceId }) {
             DeviceDetailView(
                 device: device,
                 appModel: appModel,
-                section: device.isConnected ? selection.section : .overview,
-                onSelectSection: { self.selection = SidebarItem(deviceId: device.id, section: $0) },
+                section: device.isConnected ? route.section : .overview,
+                onSelectSection: { appModel.show($0, of: device.id) },
                 onConnectByIP: { appModel.isShowingConnectByIP = true }
             )
         } else if appModel.allDevices.isEmpty {
@@ -166,12 +143,6 @@ struct MainWindowView: View {
         } else {
             ContentUnavailableView("No Device Selected", systemImage: "iphone.gen3", description: Text("Choose a device in the sidebar."))
         }
-    }
-
-    private func applySectionRequest() {
-        guard let request = appModel.sectionRequest else { return }
-        selection = SidebarItem(deviceId: request.deviceId, section: request.section)
-        appModel.sectionRequest = nil
     }
 
     /// The sheet can only be closed by answering it, which clears the request in the model.

@@ -20,35 +20,79 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     let supportedPacketTypes = [PacketType.telephony]
 
-    init() {}
+    private let pauser: CallMediaPauser
+    private let card: any CallCardShowing
+    private let removeBanners: ([String]) -> Void
+
+    /// Tests pass their own pauser, card and banner remover. The defaults
+    /// are resolved in the body because default arguments are evaluated
+    /// outside the main actor, where the shared instances live.
+    init(pauser: CallMediaPauser? = nil, card: (any CallCardShowing)? = nil,
+         removeBanners: (([String]) -> Void)? = nil) {
+        self.pauser = pauser ?? .shared
+        self.card = card ?? CallCard.shared
+        self.removeBanners = removeBanners ?? {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0)
+        }
+    }
+
+    /// The phone dropped (Wi-Fi lost, out of range, KDE Connect killed). It
+    /// can't tell us the call ended, and won't repeat it when it comes back,
+    /// so a drop counts as the end of any call: otherwise the card stays on
+    /// "ringing", media stays paused, and the next call never pauses it.
+    func onDisconnected(connection: DeviceConnection) {
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        endCalls(on: deviceId)
+    }
+
+    /// The same phone reconnected (it rejoined Wi-Fi). It keeps its call
+    /// state across that, so the call goes on; the default would treat the
+    /// old connection closing as a drop and end it.
+    func onConnectionReplaced(old: DeviceConnection, new: DeviceConnection) {}
 
     /// The device was unpaired mid-call: its card closes and paused media
-    /// resumes, as when the call ends. Its banners go with the rest of the
-    /// device's, in PairfoilService.forgetDevice.
+    /// resumes, as when the call ends.
     func forget(deviceId: String) {
-        CallMediaPauser.shared.callEnded(deviceId)
-        CallCard.shared.ended(deviceId: deviceId)
+        endCalls(on: deviceId)
+    }
+
+    /// Everything a cancelled call does: close the card, let paused media
+    /// resume, and take down the ringing and in-call banners.
+    func endCalls(on deviceId: String) {
+        removeBanners(Self.callBannerIdentifiers(deviceId: deviceId))
+        pauser.callEnded(deviceId)
+        card.ended(deviceId: deviceId)
+    }
+
+    /// The banners a call posts, one per event, so a later packet for the
+    /// same event replaces or retracts it.
+    static func bannerIdentifier(deviceId: String, event: String) -> String {
+        "pairfoil-telephony-\(deviceId)-\(event)"
+    }
+
+    static func callBannerIdentifiers(deviceId: String) -> [String] {
+        ["ringing", "talking"].map { bannerIdentifier(deviceId: deviceId, event: $0) }
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
         let event = packet.string(for: "event") ?? ""
-        let identifier = "pairfoil-telephony-\(deviceId)-\(event)"
+        let identifier = Self.bannerIdentifier(deviceId: deviceId, event: event)
         let isCall = event == "ringing" || event == "talking"
         PairfoilLog("[TelephonyPlugin] \(event)\(packet.bool(for: "isCancel") ? " cancelled" : "") from \(connection.peerDeviceInfo?.deviceName ?? deviceId)")
 
         // A cancel retracts what was posted for this event; for a call, it ended.
         if packet.bool(for: "isCancel") {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+            removeBanners([identifier])
             if isCall {
-                CallMediaPauser.shared.callEnded(deviceId)
-                CallCard.shared.ended(deviceId: deviceId)
+                pauser.callEnded(deviceId)
+                card.ended(deviceId: deviceId)
             }
             return
         }
         if isCall {
-            CallMediaPauser.shared.callStarted(deviceId)
+            pauser.callStarted(deviceId)
         }
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
@@ -69,9 +113,9 @@ final class TelephonyPlugin: PairfoilPlugin {
                 deviceName: connection.peerDeviceInfo?.deviceName ?? "your phone"
             )
             switch event {
-            case "ringing": CallCard.shared.ringing(deviceId: deviceId, caller: caller)
-            case "talking": CallCard.shared.talking(deviceId: deviceId, caller: caller)
-            default: CallCard.shared.missed(deviceId: deviceId)
+            case "ringing": card.ringing(deviceId: deviceId, caller: caller)
+            case "talking": card.talking(deviceId: deviceId, caller: caller)
+            default: card.missed(deviceId: deviceId)
             }
             if event != "missedCall" { return }
         }

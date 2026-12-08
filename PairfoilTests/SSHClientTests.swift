@@ -531,8 +531,18 @@ private actor FakeSFTPServer: SFTPChannel {
             }
             files[to] = contents
             return status(id, 0)
-        case 200 where extensions.contains("posix-rename@openssh.com"): // EXTENDED
-            guard try reader.utf8() == "posix-rename@openssh.com" else { return status(id, 8) }
+        case 200: // EXTENDED
+            let name = try reader.utf8()
+            guard extensions.contains(name) else { return status(id, 8) }
+            if name == "statvfs@openssh.com" {
+                _ = try reader.utf8()
+                var reply = SSHWriter()
+                reply.byte(201)
+                reply.uint32(id)
+                // bsize, frsize, blocks, bfree, bavail, files, ffree, favail, fsid, flag, namemax
+                for value: UInt64 in [4096, 1024, 1_000_000, 300_000, 250_000, 0, 0, 0, 0, 0, 255] { reply.uint64(value) }
+                return reply.data
+            }
             let from = try reader.utf8(), to = try reader.utf8()
             guard let contents = files.removeValue(forKey: from) else { return status(id, 2) }
             files[to] = contents
@@ -695,6 +705,19 @@ struct SFTPClientTests {
         #expect(await server.files["/up.bin"] == contents)
         #expect(await server.modified["/up.bin"] == 1_650_000_000)
         #expect(await server.openHandles == 0)
+        await client.close()
+    }
+
+    @Test func readsFreeSpaceWhenTheServerOffersIt() async throws {
+        let plain = try await connect(FakeSFTPServer())
+        #expect(try await plain.space("/") == nil)
+        await plain.close()
+
+        let client = try await connect(FakeSFTPServer(extensions: ["statvfs@openssh.com"]))
+        let space = try #require(try await client.space("/sdcard"))
+        // Counted in fragments (frsize), and only what apps may use is free.
+        #expect(space.total == 1_024_000_000)
+        #expect(space.free == 256_000_000)
         await client.close()
     }
 

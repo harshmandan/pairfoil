@@ -1099,14 +1099,32 @@ actor PhoneNFSServer {
         reply.bool(index >= count)
     }
 
+    /// What the phone last said about its space, and when.
+    private var space: (value: PhoneSpace, fetched: Date)?
+    private static let spaceFresh: TimeInterval = 30
+    /// Reported when the phone doesn't say (an SFTP server without the
+    /// statvfs extension). Generous, so Finder doesn't refuse a copy that
+    /// would fit; one that doesn't fails cleanly, leaving the phone's files
+    /// as they were.
+    nonisolated static let unknownSpace = PhoneSpace(total: 512 << 30, free: 256 << 30)
+
+    private func phoneSpace() async -> PhoneSpace {
+        if let space, Date().timeIntervalSince(space.fetched) < Self.spaceFresh { return space.value }
+        let folder = volumeRoot ?? PhoneFiles.rootPath
+        let value = (try? await router.run { try await $0.space(folder) }) ?? nil
+        // Cache the fallback too: asking again on every FSSTAT won't change it.
+        space = (value ?? Self.unknownSpace, Date())
+        return space!.value
+    }
+
     private func fsstat(_ args: inout XDRReader, _ reply: inout XDRWriter) async throws {
         let path = try readHandle(&args)
         reply.uint32(0)
         await postOpAttributes(path, to: &reply)
-        // The phone's free space isn't available over SFTP v3; report a large volume
-        // so Finder doesn't refuse copies.
-        let total: UInt64 = 1 << 40, free: UInt64 = 1 << 39
-        reply.uint64(total); reply.uint64(free); reply.uint64(free)
+        // Finder checks the free space before a copy, so a real figure lets
+        // it refuse one that won't fit, up front.
+        let space = await phoneSpace()
+        reply.uint64(space.total); reply.uint64(space.free); reply.uint64(space.free)
         reply.uint64(1 << 30); reply.uint64(1 << 29); reply.uint64(1 << 29)
         reply.uint32(0)
     }

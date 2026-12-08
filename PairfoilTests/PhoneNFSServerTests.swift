@@ -131,6 +131,11 @@ actor FakePhone: PhoneFileTransport {
 
     fileprivate func removeTemporary(_ path: String) { files.removeValue(forKey: path) }
 
+    /// What `space` answers; nil, like an SFTP server without statvfs.
+    var reportedSpace: PhoneSpace?
+    func setReportedSpace(_ value: PhoneSpace?) { reportedSpace = value }
+    func space(_ path: String) async throws -> PhoneSpace? { reportedSpace }
+
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {
         let path = joinPath(folder, name)
         changes.append("mkdir \(path)")
@@ -865,6 +870,40 @@ private nonisolated final class EventLog: @unchecked Sendable {
 }
 
 // MARK: - Listings
+@Suite(.serialized) struct NFSSpaceTests {
+    /// FSSTAT's total and free bytes.
+    private static func fsstat(_ mounted: MountedServer) throws -> (total: UInt64, free: UInt64) {
+        var (status, body) = try mounted.nfs(18) { $0.opaque(mounted.root) }
+        #expect(status == NFSTest.ok)
+        if try body.bool() { _ = try body.fixed(84) }
+        let total = try body.uint64()
+        let free = try body.uint64()
+        return (total, free)
+    }
+
+    @Test func reportsThePhonesRealFreeSpace() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        await mounted.phone.setReportedSpace(PhoneSpace(total: 128_000_000_000, free: 3_500_000_000))
+        let space = try Self.fsstat(mounted)
+        #expect(space.total == 128_000_000_000)
+        #expect(space.free == 3_500_000_000)
+    }
+
+    @Test func reportsAGenerousGuessWhenThePhoneDoesntSay() async throws {
+        let mounted = try await MountedServer.start()
+        defer { Task { await mounted.stop() } }
+        let space = try Self.fsstat(mounted)
+        #expect(space.total == PhoneNFSServer.unknownSpace.total)
+        #expect(space.free == PhoneNFSServer.unknownSpace.free)
+    }
+
+    @Test func parsesADBsFreeSpace() {
+        #expect(ADBTransport.parseSpace(Data("4096 30000000 1000000\n".utf8)) == PhoneSpace(total: 122_880_000_000, free: 4_096_000_000))
+        #expect(ADBTransport.parseSpace(Data("stat: bad\n".utf8)) == nil)
+    }
+}
+
 @Suite(.serialized) struct NFSListingTests {
     private static func mountedWithPhotos(_ count: Int) async throws -> MountedServer {
         let mounted = try await MountedServer.start()

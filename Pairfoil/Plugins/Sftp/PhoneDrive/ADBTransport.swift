@@ -433,6 +433,19 @@ actor ADBTransport: PhoneFileTransport {
         return try await info(destination)
     }
 
+    func space(_ path: String) async throws -> PhoneSpace? {
+        let output = try await shell("stat -f -c '%S %b %a' \(Self.quote(Self.resolve(path)))")
+        return Self.parseSpace(output)
+    }
+
+    /// Parses `stat -f -c '%S %b %a'`: block size, total blocks, blocks free to apps.
+    nonisolated static func parseSpace(_ output: Data) -> PhoneSpace? {
+        let fields = String(decoding: output, as: UTF8.self).split(whereSeparator: \.isWhitespace).compactMap { UInt64($0) }
+        guard fields.count == 3 else { return nil }
+        return PhoneSpace(total: fields[0].multipliedReportingOverflow(by: fields[1]).partialValue,
+                          free: fields[0].multipliedReportingOverflow(by: fields[2]).partialValue)
+    }
+
     /// Stops every `cat` still copying and deletes the copies, which would
     /// otherwise stay in the temporary folder until the Mac restarts.
     func close() async {

@@ -24,7 +24,15 @@ protocol PhoneFileTransport: Actor {
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile
     func delete(_ path: String, isDirectory: Bool) async throws
     func move(_ path: String, toFolder folder: String, name: String) async throws -> RemoteFile
+    /// The size and free space of the storage holding `path`, in bytes; nil
+    /// if the phone doesn't say.
+    func space(_ path: String) async throws -> PhoneSpace?
     func close() async
+}
+
+nonisolated struct PhoneSpace: Sendable, Equatable {
+    var total: UInt64
+    var free: UInt64
 }
 
 nonisolated enum PhoneFileError: LocalizedError {
@@ -327,6 +335,13 @@ actor SFTPTransport: PhoneFileTransport {
         await invalidate(destination)
         try await perform(repeatable: false) { try await $0.rename(path, to: destination) }
         return try await info(destination)
+    }
+
+    func space(_ path: String) async throws -> PhoneSpace? {
+        let folder = try await resolve(path)
+        return try await perform(repeatable: true) { client in
+            try await client.space(folder).map { PhoneSpace(total: $0.total, free: $0.free) }
+        }
     }
 
     func close() async {

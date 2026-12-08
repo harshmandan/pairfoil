@@ -42,6 +42,7 @@ private nonisolated enum Packet {
     static let stat: UInt8 = 17
     static let rename: UInt8 = 18
     static let extended: UInt8 = 200
+    static let extendedReply: UInt8 = 201
     static let status: UInt8 = 101
     static let handle: UInt8 = 102
     static let data: UInt8 = 103
@@ -495,6 +496,29 @@ actor SFTPClient {
             $0.string(from)
             $0.string(to)
         })
+    }
+
+    /// The size and free space of the file system holding `path`, in bytes,
+    /// if the server offers `statvfs@openssh.com`; nil if it doesn't.
+    func space(_ path: String) async throws -> (total: UInt64, free: UInt64)? {
+        guard extensions["statvfs@openssh.com"] != nil else { return nil }
+        let reply = try await request(Packet.extended) {
+            $0.string(Data("statvfs@openssh.com".utf8))
+            $0.string(path)
+        }
+        var reader = SSHReader(reply)
+        let type = try reader.byte()
+        if type == Packet.status { try Self.checkStatus(reply); return nil }
+        guard type == Packet.extendedReply else { throw SFTPError.badMessage }
+        _ = try reader.uint32()
+        _ = try reader.uint64()                // f_bsize
+        let fragment = try reader.uint64()     // f_frsize: the unit of the counts
+        let blocks = try reader.uint64()
+        _ = try reader.uint64()                // f_bfree, including root's reserve
+        let available = try reader.uint64()    // f_bavail: what an app may use
+        let unit = max(fragment, 1)
+        return (blocks.multipliedReportingOverflow(by: unit).partialValue,
+                available.multipliedReportingOverflow(by: unit).partialValue)
     }
 
     /// Opens a file for random-access reads; close it with `closeFile`.

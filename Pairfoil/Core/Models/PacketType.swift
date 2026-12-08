@@ -16,8 +16,6 @@ nonisolated enum PacketType {
     static let contactsResponseVcards = "kdeconnect.contacts.response_vcards"
     static let findmyphoneRequest = "kdeconnect.findmyphone.request"
     static let identity = "kdeconnect.identity"
-    static let lock = "kdeconnect.lock"
-    static let lockRequest = "kdeconnect.lock.request"
     static let mousepadEcho = "kdeconnect.mousepad.echo"
     static let mousepadKeyboardstate = "kdeconnect.mousepad.keyboardstate"
     static let mousepadRequest = "kdeconnect.mousepad.request"

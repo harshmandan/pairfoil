@@ -46,9 +46,6 @@ struct PairfoilCommands: Commands {
             command(.sendClipboard, on: device, key: "c", modifiers: [.command, .shift])
             Divider()
             command(.findPhone, on: device, key: "f", modifiers: [.command, .shift])
-            if device?.canLock == true {
-                command(.lock, on: device, key: "l", modifiers: [.command, .shift])
-            }
             command(.ping, on: device)
         }
     }

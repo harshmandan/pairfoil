@@ -325,7 +325,6 @@ struct PairfoilTests {
 
         for type in [
             "kdeconnect.mpris",
-            "kdeconnect.lock",
             "kdeconnect.connectivity_report",
             "kdeconnect.telephony",
             "kdeconnect.share.request",
@@ -350,7 +349,6 @@ struct PairfoilTests {
             "kdeconnect.findmyphone.request",
             // This Mac's volume, answering the phone's volume panel.
             "kdeconnect.systemvolume",
-            "kdeconnect.lock.request",
             "kdeconnect.share.request",
             "kdeconnect.mousepad.keyboardstate",
             "kdeconnect.mousepad.echo",
@@ -373,6 +371,9 @@ struct PairfoilTests {
         // The Mac doesn't control a peer's volume: Android only answers through mpris.
         #expect(!incoming.contains("kdeconnect.systemvolume"))
         #expect(!outgoing.contains("kdeconnect.systemvolume.request"))
+        // Android has no lock plugin, so nothing sends or answers a lock request.
+        #expect(!outgoing.contains("kdeconnect.lock.request"))
+        #expect(!incoming.contains("kdeconnect.lock"))
     }
 
     @Test func testSMSMessageParsing() throws {

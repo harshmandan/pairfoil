@@ -68,7 +68,6 @@ final class DeviceViewModel: Identifiable, Hashable {
     var isAwaitingPairing = false
     /// Whether the device accepts lock requests. KDE Connect for Android has no
     /// lock feature, so this is only true for desktops running KDE Connect.
-    var canLock = false
     /// Whether there's anything to set the volume of: on Android, a media app
     /// with an active session.
     var canSetVolume = false
@@ -82,7 +81,6 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored var onCancelTransfer: ((UUID) -> Void)?
     @ObservationIgnored var onSendFiles: (([URL]) -> Void)?
     @ObservationIgnored var onFindPhone: (() -> Void)?
-    @ObservationIgnored var onLockDevice: (() -> Void)?
     @ObservationIgnored var onPair: (() -> Void)?
     @ObservationIgnored var onUnpair: (() -> Void)?
     @ObservationIgnored var onExecuteCommand: ((String) -> Void)?
@@ -165,7 +163,6 @@ final class DeviceViewModel: Identifiable, Hashable {
     func cancelTransfer(_ id: UUID) { onCancelTransfer?(id) }
     func sendFiles(_ urls: [URL]) { onSendFiles?(urls) }
     func findMyPhone() { onFindPhone?() }
-    func lockDevice() { onLockDevice?() }
     func pair() {
         isAwaitingPairing = true
         onPair?()

@@ -54,7 +54,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.mprisRequest,
         // The phone's volume panel controlling this Mac
         PacketType.systemvolumeRequest,
-        PacketType.lock,
         PacketType.connectivityReport,
         PacketType.telephony,
         // File, text, and URL sharing
@@ -91,7 +90,6 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.findmyphoneRequest,
         // This Mac's volume, for the phone's volume panel
         PacketType.systemvolume,
-        PacketType.lockRequest,
         // File, text, and URL sharing
         PacketType.shareRequest,
         // Remote input keyboard state and echo

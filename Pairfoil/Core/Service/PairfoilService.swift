@@ -42,7 +42,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let batteryPlugin = BatteryPlugin()
     let mediaControlPlugin = MediaControlPlugin()
     let findMyPhonePlugin = FindMyPhonePlugin()
-    let lockDevicePlugin = LockDevicePlugin()
     let connectivityReportPlugin = ConnectivityReportPlugin()
     let telephonyPlugin = TelephonyPlugin()
     let macVolumePlugin = MacVolumePlugin()
@@ -86,7 +85,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
             batteryPlugin,
             mediaControlPlugin,
             findMyPhonePlugin,
-            lockDevicePlugin,
             connectivityReportPlugin,
             telephonyPlugin,
             macVolumePlugin,
@@ -139,11 +137,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     func ringPhone(_ deviceId: String) {
         guard let conn = connectedDevices[deviceId] else { return }
         findMyPhonePlugin.ring(deviceId: deviceId, connection: conn)
-    }
-
-    func lockPhone(_ deviceId: String) {
-        guard let conn = connectedDevices[deviceId] else { return }
-        lockDevicePlugin.lock(connection: conn)
     }
 
     func mediaAction(_ action: String, deviceId: String) {

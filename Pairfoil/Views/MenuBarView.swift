@@ -248,7 +248,7 @@ struct MenuBarView: View {
     /// What you do to the phone: one row of small tiles, each with its name.
     private func actions(_ device: DeviceViewModel) -> some View {
         HStack(spacing: 8) {
-            ForEach([DeviceAction.findPhone, .lock, .sendFiles, .sendClipboard], id: \.self) { action in
+            ForEach([DeviceAction.findPhone, .sendFiles, .sendClipboard], id: \.self) { action in
                 if action.isAvailable(on: device) {
                     ActionTile(title: action.title, systemImage: action.systemImage) {
                         closePopover()

@@ -229,9 +229,6 @@ final class PairfoilAppModel {
         vm.onCancelTransfer = { service.sharePlugin.cancelTransfer(id: $0) }
         vm.onSendFiles = { urls in service.sendFiles(urls, to: deviceId) }
         vm.onFindPhone = { service.ringPhone(deviceId) }
-        vm.onLockDevice = { service.lockPhone(deviceId) }
-        let canLock = connection.peerDeviceInfo?.incomingCapabilities.contains(PacketType.lockRequest) ?? false
-        if vm.canLock != canLock { vm.canLock = canLock }
         let viaTailscale = TailscaleDiscovery.isTailscaleAddress(connection.host)
         if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
         vm.onUnpair = { service.unpair(deviceId: deviceId) }

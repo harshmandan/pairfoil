@@ -136,10 +136,6 @@ struct OverviewPane: View {
                         isRinging = false
                     }
                     ClipboardMenu(device: device)
-                    if device.canLock {
-                        Button(DeviceAction.lock.title, systemImage: DeviceAction.lock.systemImage) { DeviceAction.lock.perform(on: device) }
-                            .help(DeviceAction.lock.help(for: device))
-                    }
                 }
                 .glassButton()
                 .buttonBorderShape(.capsule)

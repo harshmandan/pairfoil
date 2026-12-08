@@ -13,9 +13,13 @@ import Testing
 
 // MARK: - File transfer
 
-/// One at a time: they share the folder downloads land in.
+/// One at a time: they share the folder downloads land in. The folder is
+/// their own, not the app's, so a running Pairfoil can't clear it under them.
 @Suite(.serialized)
 struct PayloadEdgeCaseTests {
+    private static let incoming = FileManager.default.temporaryDirectory
+        .appendingPathComponent("PairfoilEdgeIncoming-\(UUID().uuidString)", isDirectory: true)
+
     private func temporaryFile(bytes: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-edge-\(UUID().uuidString).bin")
         try Data((0..<bytes).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: url)
@@ -39,6 +43,7 @@ struct PayloadEdgeCaseTests {
                         port: offer.port,
                         size: announcedSize(offer.size),
                         expectedPeerFingerprint: DeviceIdentity.shared.certificateFingerprint,
+                        into: Self.incoming,
                         onProgress: { _ in if cancelAfterFirstChunk { handleBox.handle?.cancel() } }
                     ) { result in
                         guard once.claim() else { return }
@@ -90,7 +95,8 @@ struct PayloadEdgeCaseTests {
     @Test func makesAnEmptyFileWithoutATransfer() async throws {
         let result: Result<URL, Error> = await withCheckedContinuation { continuation in
             // Nothing listens on this port: a zero-byte file mustn't need one.
-            PayloadDownloader.download(host: "127.0.0.1", port: 9, size: 0, expectedPeerFingerprint: nil) {
+            PayloadDownloader.download(host: "127.0.0.1", port: 9, size: 0, expectedPeerFingerprint: nil,
+                                       into: Self.incoming) {
                 continuation.resume(returning: $0)
             }
         }
@@ -120,12 +126,43 @@ struct PayloadEdgeCaseTests {
     }
 
     @Test func leavesNothingBehindWhenATransferFails() async throws {
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: PayloadDownloader.incomingDirectory.path)) ?? [])
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.incoming.path)) ?? [])
         let file = try temporaryFile(bytes: 16 * 1024)
         defer { try? FileManager.default.removeItem(at: file) }
         _ = await transfer(file, announcedSize: { $0 + 1 })
-        let after = Set((try? FileManager.default.contentsOfDirectory(atPath: PayloadDownloader.incomingDirectory.path)) ?? [])
+        let after = Set((try? FileManager.default.contentsOfDirectory(atPath: Self.incoming.path)) ?? [])
         #expect(after.subtracting(before).isEmpty)
+    }
+
+    @Test func eachProcessDownloadsIntoItsOwnFolder() {
+        let mine = PayloadDownloader.incomingDirectory
+        #expect(mine.deletingLastPathComponent() == PayloadDownloader.incomingRoot)
+        #expect(mine.lastPathComponent == String(getpid()))
+    }
+
+    /// Clearing leftovers at launch keeps what a Pairfoil still running is
+    /// downloading, and drops what quit or crashed ones left.
+    @Test func clearsOnlyLeftoversOfProcessesThatAreGone() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("PairfoilIncomingRoot-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        let running: pid_t = 4242, gone: pid_t = 4343
+        for folder in [String(running), String(gone), String(getpid())] {
+            let url = root.appendingPathComponent(folder, isDirectory: true)
+            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            try Data([1]).write(to: url.appendingPathComponent("partial"))
+        }
+        try Data([2]).write(to: root.appendingPathComponent("loose-from-an-older-version"))
+
+        PayloadDownloader.removeLeftovers(in: root, isRunning: { $0 == running })
+
+        #expect(try fm.contentsOfDirectory(atPath: root.path) == [String(running)])
+        #expect(fm.fileExists(atPath: root.appendingPathComponent("\(running)/partial").path))
+    }
+
+    @Test func knowsThisProcessIsRunning() {
+        #expect(PayloadDownloader.isProcessRunning(getpid()))
+        #expect(PayloadDownloader.isProcessRunning(1)) // launchd: someone else's, still running
     }
 }
 

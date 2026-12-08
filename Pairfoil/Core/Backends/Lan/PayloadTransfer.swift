@@ -383,10 +383,40 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
 
 nonisolated enum PayloadDownloader {
 
-    /// Where in-flight downloads are written before a plugin claims them.
+    /// Holds one folder of in-flight downloads per running Pairfoil process.
+    static var incomingRoot: URL {
+        URL.cachesDirectory.appendingPathComponent("PairfoilIncoming", isDirectory: true)
+    }
+
+    /// Where this process writes in-flight downloads before a plugin claims
+    /// them. Per process because several can run at once: the app, the copy
+    /// of it that hosts unit tests, and the one UI tests launch. When they
+    /// shared one folder, each one clearing leftovers at launch deleted the
+    /// others' downloads mid-transfer.
     static var incomingDirectory: URL {
-        let caches = URL.cachesDirectory
-        return caches.appendingPathComponent("PairfoilIncoming", isDirectory: true)
+        incomingRoot.appendingPathComponent(String(getpid()), isDirectory: true)
+    }
+
+    /// Deletes what earlier Pairfoil processes left in `root` when they quit
+    /// or crashed mid-transfer: folders of processes that are gone, plus the
+    /// loose files older versions kept at the top. Folders of processes still
+    /// running are theirs and stay. This process's own folder goes too, since
+    /// nothing has started downloading yet.
+    static func removeLeftovers(in root: URL = incomingRoot,
+                                isRunning: (pid_t) -> Bool = PayloadDownloader.isProcessRunning) {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: root.path) else { return }
+        let me = getpid()
+        for name in entries {
+            if let pid = pid_t(name), pid > 0, pid != me, isRunning(pid) { continue }
+            try? fm.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+
+    /// Whether a process with this ID exists. EPERM means it does but
+    /// belongs to someone else, which still counts: its ID isn't free.
+    static func isProcessRunning(_ pid: pid_t) -> Bool {
+        kill(pid, 0) == 0 || errno == EPERM
     }
 
     /// Stops a download in progress.
@@ -425,6 +455,8 @@ nonisolated enum PayloadDownloader {
     ///   - size: Expected byte count from the packet's `payloadSize`.
     ///   - expectedPeerFingerprint: Pinned certificate of the paired device; the
     ///     transfer is refused if the payload server presents anything else.
+    ///   - directory: Where the temporary file goes. Tests pass their own, so
+    ///     tests running side by side can tell their files apart.
     ///   - completion: Receives the temporary file. The caller owns it and must
     ///     move or delete it.
     @discardableResult
@@ -433,16 +465,17 @@ nonisolated enum PayloadDownloader {
         port: UInt16,
         size: Int64,
         expectedPeerFingerprint: String?,
+        into directory: URL = incomingDirectory,
         onProgress: @escaping @Sendable (Double) -> Void = { _ in },
         completion: @escaping @Sendable (Result<URL, Error>) -> Void
     ) -> Handle {
         let handle = Handle()
         DispatchQueue.global(qos: .userInitiated).async {
-            let destination = incomingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: false)
+            let destination = directory.appendingPathComponent(UUID().uuidString, isDirectory: false)
             let result: Result<URL, Error>
             if size == 0 {
                 // Nothing to fetch: an empty file is the whole file.
-                try? FileManager.default.createDirectory(at: incomingDirectory, withIntermediateDirectories: true)
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 result = FileManager.default.createFile(atPath: destination.path, contents: Data())
                     ? .success(destination) : .failure(PayloadError.fileUnwritable(destination))
             } else {

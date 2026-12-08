@@ -258,6 +258,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// The thread's people by name where the phone's contacts know them. A
     /// business chat is named for the business, as the phone shows it.
     func title(for thread: SMSConversation) -> String {
+        // An RCS chat's addresses are names; the chat has its own.
+        if let rcsTitle = thread.rcsTitle { return rcsTitle }
         guard !thread.addresses.isEmpty else { return thread.title }
         if let business = thread.addresses.lazy.compactMap(Self.businessName).first { return business }
         return Self.unique(thread.addresses).map(name(for:)).joined(separator: ", ")
@@ -289,6 +291,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// Whether a thread is from a business's sender ID rather than a person:
     /// one address that isn't in the contacts and isn't a phone number.
     func isSenderID(_ thread: SMSConversation) -> Bool {
+        guard !thread.isRCSOnly else { return false }
         if thread.addresses.contains(where: { Self.businessName($0) != nil }) { return true }
         guard thread.addresses.count == 1, let address = thread.addresses.first,
               contacts.contact(for: address) == nil else { return false }
@@ -305,9 +308,34 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     func refreshMessages() { actions?.refreshMessages(on: id) }
-    func openThread(_ threadId: Int64) { actions?.openThread(threadId, on: id) }
+    /// The phone has nothing to send for an RCS-only thread: it isn't in
+    /// its SMS store.
+    func openThread(_ threadId: Int64) {
+        guard !RCSThreads.isRCSOnly(threadId: threadId) else { return }
+        actions?.openThread(threadId, on: id)
+    }
     func openAttachment(_ attachment: SMSAttachment) { actions?.openAttachment(attachment, on: id) }
-    func loadEarlierMessages(_ threadId: Int64) { actions?.loadEarlierMessages(threadId, on: id) }
+    func loadEarlierMessages(_ threadId: Int64) {
+        guard !RCSThreads.isRCSOnly(threadId: threadId) else { return }
+        actions?.loadEarlierMessages(threadId, on: id)
+    }
+
+    /// Threads with an RCS chat where the person chose to send an SMS
+    /// anyway, for this session.
+    var smsChosenForRCS: Set<Int64> = []
+
+    /// How the message field under `thread` sends (see RCSThreads.replyMode).
+    func replyMode(for thread: SMSConversation) -> RCSThreads.ReplyMode {
+        RCSThreads.replyMode(for: thread, notifications: notifications,
+                             choseSMS: smsChosenForRCS.contains(thread.threadId))
+    }
+
+    /// Replies in an RCS chat through the phone's notification.
+    @discardableResult
+    func replyInRCSChat(_ text: String, thread: SMSConversation, through notification: PhoneNotification) -> Bool {
+        guard let key = thread.rcsChatKey else { return false }
+        return actions?.replyInRCSChat(text, chatKey: key, through: notification) ?? false
+    }
 
     /// Texts in the thread still unread: the phone says so, and they weren't
     /// read on this Mac.
@@ -336,6 +364,9 @@ final class DeviceViewModel: Identifiable, Hashable {
             unreadMessageCount = unreadCount(in: smsThreads)
         }
         actions?.markThreadRead(threadId, on: id)
+        if let key = smsThreads.first(where: { $0.threadId == threadId })?.rcsChatKey {
+            actions?.markRCSChatRead(key, on: id)
+        }
     }
     func setVolume(_ val: Float) { actions?.setPhoneVolume(Int((val * 100).rounded()), deviceId: id) }
     func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }

@@ -4,7 +4,8 @@
 //
 //  Settings › Notifications: the sound phone notifications make, the apps
 //  muted on this Mac, to unmute them, the word filters, and how the
-//  phone's Do Not Disturb follows Focus.
+//  phone's Do Not Disturb follows Focus, and whether RCS chats are built
+//  from the phone's messaging notifications.
 //
 
 import AppKit
@@ -23,6 +24,9 @@ struct NotificationsSettings: View {
     @State private var systemSounds = NotificationPreferences.systemSounds()
     /// The device a new filter is being added for.
     @State private var addingFilterFor: FilterTarget?
+    /// The devices with RCS chats from notifications turned on. Read from
+    /// the store when the pane opens; the store isn't observable.
+    @State private var rcsDevices: Set<String> = []
 
     var body: some View {
         Form {
@@ -71,9 +75,14 @@ struct NotificationsSettings: View {
             }
 
             filtersSection
+            rcsChatsSection
             doNotDisturbSection
         }
         .formStyle(.grouped)
+        .onAppear {
+            let store = PairfoilService.shared.smsPlugin.rcsChats
+            rcsDevices = Set(viewModel.pairedDevices.map(\.deviceId).filter(store.isEnabled))
+        }
         .sheet(item: $addingFilterFor) { device in
             let listed = PairfoilAppModel.shared.pairedDevices.first { $0.id == device.id }?.notifications ?? []
             let ruleApps = (preferences.filters[device.id] ?? []).compactMap { rule in
@@ -138,6 +147,39 @@ struct NotificationsSettings: View {
         viewModel.pairedDevices.compactMap { device in
             guard let rules = preferences.filters[device.deviceId], !rules.isEmpty else { return nil }
             return (device.deviceId, device.deviceName, rules)
+        }
+    }
+
+    // MARK: RCS chats
+
+    /// Per phone, off by default: the chats hold other people's messages,
+    /// kept on this Mac only because this was turned on.
+    private var rcsChatsSection: some View {
+        Section {
+            let devices = viewModel.pairedDevices
+            if devices.isEmpty {
+                Text("No paired devices.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(devices, id: \.deviceId) { device in
+                Toggle(isOn: Binding(
+                    get: { rcsDevices.contains(device.deviceId) },
+                    set: { enabled in
+                        PairfoilService.shared.smsPlugin.rcsChats.setEnabled(enabled, deviceId: device.deviceId)
+                        if enabled { rcsDevices.insert(device.deviceId) } else { rcsDevices.remove(device.deviceId) }
+                    }
+                )) {
+                    Text("Show RCS chats from notifications")
+                    if devices.count > 1 {
+                        Text(verbatim: device.deviceName)
+                    }
+                }
+            }
+        } header: {
+            Text("RCS Chats in Messages")
+        } footer: {
+            Text("Adds Google Messages and Samsung Messages RCS chats, including groups, to Messages from their notifications. Only messages that arrive while the phone is connected show, with no earlier history, and notifications must be on for the phone. Turning this off deletes the chats kept on this Mac.")
+                .foregroundStyle(.secondary)
         }
     }
 

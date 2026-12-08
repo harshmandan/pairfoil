@@ -55,15 +55,62 @@ struct ConversationView: View {
             .overlay(alignment: .bottom) {
                 // Nothing behind the message field, hovered or not: it floats,
                 // and only the header takes a band under the pointer.
-                MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { message in
-                    guard !thread.addresses.isEmpty else { return }
-                    // Every address in the thread, so a group reply reaches everyone.
-                    device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
-                                   subId: message.sim, attachments: message.attachments)
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                replyArea
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
             .ignoresSafeArea(.container, edges: .top)
+    }
+
+    /// The message field, or for an RCS chat that can't be answered from
+    /// here, why not.
+    @ViewBuilder private var replyArea: some View {
+        switch device.replyMode(for: thread) {
+        case .sms:
+            MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { message in
+                guard !thread.addresses.isEmpty, !thread.isRCSOnly else { return }
+                // Every address in the thread, so a group reply reaches everyone.
+                device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
+                               subId: message.sim, attachments: message.attachments)
+            }
+        case .notification(let notification):
+            MessageComposer(device: device, thread: thread, isRCSReply: true, isFocused: $isComposerFocused) { message in
+                device.replyInRCSChat(message.text, thread: thread, through: notification)
+                device.markThreadRead(thread.threadId)
+            }
+        case .unavailable(let smsPossible):
+            RCSReadOnlyNote(smsPossible: smsPossible) {
+                device.smsChosenForRCS.insert(thread.threadId)
+            }
+        }
+    }
+}
+
+/// Under an RCS chat that can't be answered from this Mac: RCS goes out
+/// only as a reply to the chat's notification, and the phone no longer
+/// shows one. A text is sent instead only when the person asks for it.
+struct RCSReadOnlyNote: View {
+    let smsPossible: Bool
+    let sendSMSInstead: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("Reply to this RCS chat on your phone. You can reply here while its notification is showing on the phone.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if smsPossible {
+                Button("Send a Text Message Instead", action: sendSMSInstead)
+                    .buttonStyle(.link)
+                    .font(.callout)
+                    .help("Reply by SMS, outside the RCS chat")
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .glassCapsule()
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 }
 
@@ -150,12 +197,13 @@ struct MessageList: View {
         /// side. `sender` names who wrote an incoming message in a group, over
         /// the first of a run. `speaker` is who wrote an incoming message,
         /// for VoiceOver, which has no run to see.
-        case message(SMSMessage, startsRun: Bool, sender: String?, speaker: String?)
+        /// `marksRCS` labels the first of a run of RCS messages.
+        case message(SMSMessage, startsRun: Bool, sender: String?, speaker: String?, marksRCS: Bool)
 
         var id: String {
             switch self {
             case .stamp(let date): "stamp-\(date.timeIntervalSince1970)"
-            case .message(let message, _, _, _): "message-\(message.id)"
+            case .message(let message, _, _, _, _): "message-\(message.id)"
             }
         }
     }
@@ -183,8 +231,11 @@ struct MessageList: View {
             // anything else incoming is from the conversation's one person.
             let speaker: String? = message.isOutgoing ? nil
                 : sender ?? (thread.isGroup && message.sender != nil ? runSender : nil) ?? title
-            result.append(.message(message, startsRun: isNewStretch || previous?.isOutgoing != message.isOutgoing,
-                                   sender: sender, speaker: speaker))
+            let startsRun = isNewStretch || previous?.isOutgoing != message.isOutgoing
+            // Said once per run, as the sender's name is, so a person's
+            // thread shows where its texts give way to RCS.
+            let marksRCS = message.isRCS && (startsRun || sender != nil || previous?.isRCS != true)
+            result.append(.message(message, startsRun: startsRun, sender: sender, speaker: speaker, marksRCS: marksRCS))
             previous = message
         }
         return result
@@ -193,10 +244,13 @@ struct MessageList: View {
     var body: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                Button("Load Earlier Messages") { device.loadEarlierMessages(thread.threadId) }
-                    .buttonStyle(.link)
-                    .font(.callout)
-                    .padding(.top, 12)
+                // An RCS-only chat has only what arrived while connected.
+                if !thread.isRCSOnly {
+                    Button("Load Earlier Messages") { device.loadEarlierMessages(thread.threadId) }
+                        .buttonStyle(.link)
+                        .font(.callout)
+                        .padding(.top, 12)
+                }
                 ForEach(entries) { entry in
                     switch entry {
                     case .stamp(let date):
@@ -208,9 +262,10 @@ struct MessageList: View {
                             // A heading per stretch, so VoiceOver can jump
                             // through the conversation by time.
                             .accessibilityAddTraits(.isHeader)
-                    case .message(let message, let startsRun, let sender, let speaker):
-                        MessageBubble(message: message, device: device, senderName: sender, speaker: speaker)
-                            .padding(.top, startsRun || sender != nil ? 8 : 2)
+                    case .message(let message, let startsRun, let sender, let speaker, let marksRCS):
+                        MessageBubble(message: message, device: device, senderName: sender, speaker: speaker,
+                                      marksRCS: marksRCS)
+                            .padding(.top, startsRun || sender != nil || marksRCS ? 8 : 2)
                     }
                 }
             }
@@ -233,6 +288,8 @@ struct MessageBubble: View {
     var senderName: String? = nil
     /// Who wrote an incoming message, said by VoiceOver on every bubble.
     var speaker: String? = nil
+    /// Labels the first of a run of RCS messages.
+    var marksRCS = false
 
     private var spokenSender: String? { message.isOutgoing ? nil : speaker ?? senderName }
 
@@ -242,14 +299,19 @@ struct MessageBubble: View {
 
     var body: some View {
         VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
-            if let senderName {
-                Text(senderName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.leading, 12)
-                    // Said with the bubble instead.
-                    .accessibilityHidden(true)
+            if senderName != nil || marksRCS {
+                HStack(spacing: 5) {
+                    if let senderName {
+                        Text(senderName)
+                            .lineLimit(1)
+                    }
+                    if marksRCS { RCSTag() }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                // Said with the bubble instead.
+                .accessibilityHidden(true)
             }
             // Pictures sit above the bubble on their own, as in Messages.
             ForEach(message.attachments) { attachment in
@@ -276,7 +338,7 @@ struct MessageBubble: View {
                     // that show these aren't seen by VoiceOver.
                     .accessibilityLabel(MessageSpeech.label(body: message.body, from: spokenSender))
                     .accessibilityValue(MessageSpeech.value(date: message.date, isFailed: message.isFailed,
-                                                            isDraft: message.isDraft))            }
+                                                            isDraft: message.isDraft, isRCS: message.isRCS))            }
             // As in Messages: a text that didn't go out says so under it,
             // rather than looking sent.
             // The bubble's value says these when there is a bubble.
@@ -381,8 +443,9 @@ enum MessageSpeech {
     }
 
     /// When it was sent, and whether it didn't go out.
-    static func value(date: Date, isFailed: Bool, isDraft: Bool) -> String {
+    static func value(date: Date, isFailed: Bool, isDraft: Bool, isRCS: Bool = false) -> String {
         let when = date.formatted(date: .abbreviated, time: .shortened)
+        if isRCS { return String(localized: "\(when), RCS", comment: "VoiceOver: a chat message from an RCS notification") }
         if isFailed { return String(localized: "\(when), not delivered", comment: "VoiceOver: a text that failed to send") }
         if isDraft { return String(localized: "\(when), draft", comment: "VoiceOver: a text not sent yet") }
         return when
@@ -433,5 +496,19 @@ enum MessageDate {
         case 2...6: .thisWeek
         default: .earlier
         }
+    }
+}
+
+/// The small "RCS" label on chats and messages rebuilt from the phone's
+/// notifications rather than read from its SMS store.
+struct RCSTag: View {
+    var body: some View {
+        Text("RCS", comment: "Marks a chat message sent over RCS rather than SMS")
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(.secondary, lineWidth: 0.5))
+            .foregroundStyle(.secondary)
+            .help("Shown from the phone's notifications. Only messages that arrived while it was connected are here.")
     }
 }

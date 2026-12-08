@@ -364,17 +364,20 @@ final class PairfoilAppModel {
             update(dev, \.phoneDoNotDisturb, on(.dnd) ? service.doNotDisturbPlugin.states[id] : nil)
             update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
             update(dev, \.incomingBatch, on(.share) ? service.sharePlugin.incomingBatches[id] : nil)
+            let contacts = on(.contacts) ? service.contactsPlugin.books[id] ?? ContactBook() : ContactBook()
             // Sorted only when texts changed: this runs on every plugin change.
+            // New contacts can put an RCS chat into a person's SMS thread.
             if !on(.sms) {
                 // Forgotten as seen, so turning Messages on reads the texts again.
                 smsRevisionSeen[ObjectIdentifier(dev)] = nil
                 update(dev, \.smsThreads, [])
                 update(dev, \.unreadMessageCount, 0)
-            } else if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision {
+            } else if smsRevisionSeen[ObjectIdentifier(dev)] != service.smsPlugin.revision || dev.contacts != contacts {
                 smsRevisionSeen[ObjectIdentifier(dev)] = service.smsPlugin.revision
                 // Each thread's date is read once, not in every comparison:
-                // a phone can have thousands of conversations.
-                let threads = (service.smsPlugin.conversations[id] ?? [:]).values
+                // a phone can have thousands of conversations. RCS chats
+                // from notifications are sorted in with the texts.
+                let threads = service.smsPlugin.displayedConversations(for: id, contacts: contacts).values
                     .map { (date: $0.lastDate, thread: $0) }
                     .sorted { $0.date > $1.date }
                     .map(\.thread)
@@ -383,7 +386,7 @@ final class PairfoilAppModel {
                 update(dev, \.readWatermarks, service.smsPlugin.readState.watermarks(for: id))
                 update(dev, \.unreadMessageCount, dev.unreadCount(in: threads))
             }
-            update(dev, \.contacts, on(.contacts) ? service.contactsPlugin.books[id] ?? ContactBook() : ContactBook())
+            update(dev, \.contacts, contacts)
             update(dev, \.commands, service.runCommandPlugin.commands)
             update(dev, \.notifications, on(.notifications) ? service.notificationPlugin.notifications[id] ?? [] : [])
             update(dev, \.receivedClipboard, on(.clipboard) ? service.clipboardPlugin.received[id] ?? [] : [])
@@ -482,8 +485,16 @@ final class PairfoilAppModel {
               let device = connectedDevices.first(where: { $0.id == deviceId }),
               let thread = device.smsThreads.first(where: { $0.threadId == threadId }),
               !thread.addresses.isEmpty else { return false }
-        device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
-                       subId: device.defaultSIM(for: thread))
+        // An RCS chat is answered only through its notification, never by SMS.
+        switch device.replyMode(for: thread) {
+        case .sms:
+            device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
+                           subId: device.defaultSIM(for: thread))
+        case .notification(let notification):
+            guard device.replyInRCSChat(text, thread: thread, through: notification) else { return false }
+        case .unavailable:
+            return false
+        }
         device.markThreadRead(threadId)
         quickReplyDrafts[key] = nil
         return true

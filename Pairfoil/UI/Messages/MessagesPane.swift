@@ -369,6 +369,7 @@ private struct ThreadRow: View, Equatable {
                     Text(summary.title)
                         .fontWeight(.semibold)
                         .lineLimit(1)
+                    if summary.isRCS { RCSTag() }
                     Spacer(minLength: 4)
                     // Turns from a time into "Yesterday" at midnight without
                     // waiting for something else to redraw the row.

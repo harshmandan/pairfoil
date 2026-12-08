@@ -83,7 +83,7 @@ private nonisolated enum Message {
 }
 
 /// One direction's AES-GCM state. The last 8 bytes of the nonce count packets.
-private nonisolated struct GCMState {
+nonisolated struct GCMState {
     let key: SymmetricKey
     var nonce: [UInt8]
 
@@ -97,6 +97,85 @@ private nonisolated struct GCMState {
     }
 }
 
+/// The binary packet format (RFC 4253 §6), in the clear before the first
+/// NEWKEYS and with OpenSSH's AES-GCM after it (RFC 5647): the length is sent
+/// unencrypted but authenticated, and the GCM tag takes the place of a MAC.
+/// Kept apart from the connection so it can be tested without a socket.
+nonisolated enum SSHPacket {
+    private static let maxLength = 256 * 1024
+
+    /// The payload as it goes on the wire, advancing `state` when encrypting.
+    static func encode(_ payload: Data, with state: inout GCMState?) throws -> Data {
+        let blockSize = state == nil ? 8 : 16
+        // Length field counts padding-length byte + payload + padding; with GCM
+        // the length field itself is excluded from the block alignment.
+        let unaligned = (state == nil ? 5 : 1) + payload.count
+        var padding = blockSize - unaligned % blockSize
+        if padding < 4 { padding += blockSize }
+
+        var plain = Data([UInt8(padding)])
+        plain.append(payload)
+        var random = [UInt8](repeating: 0, count: padding)
+        _ = SecRandomCopyBytes(kSecRandomDefault, padding, &random)
+        plain.append(contentsOf: random)
+
+        let lengthBytes = UInt32(plain.count).bigEndianData
+        var packet = lengthBytes
+        if var gcm = state {
+            let box = try AES.GCM.seal(plain, using: gcm.key, nonce: AES.GCM.Nonce(data: gcm.nonce), authenticating: lengthBytes)
+            packet.append(box.ciphertext)
+            packet.append(box.tag)
+            gcm.advance()
+            state = gcm
+        } else {
+            packet.append(plain)
+        }
+        return packet
+    }
+
+    /// How many bytes follow the 4-byte length field, after checking it.
+    static func bodyLength(_ lengthBytes: Data, encrypted: Bool) throws -> Int {
+        var reader = SSHReader(lengthBytes)
+        let length = Int(try reader.uint32())
+        if encrypted {
+            guard length >= 16, length <= maxLength, length % 16 == 0 else {
+                throw SSHError.protocolError("bad packet length \(length)")
+            }
+            return length + 16 // the GCM tag
+        }
+        guard length >= 5, length <= maxLength else {
+            throw SSHError.protocolError("bad packet length \(length)")
+        }
+        return length
+    }
+
+    /// The payload of one packet, advancing `state` when decrypting.
+    static func decode(lengthBytes: Data, body: Data, with state: inout GCMState?) throws -> Data {
+        guard var gcm = state else { return try unpad(body) }
+        let box = try AES.GCM.SealedBox(
+            nonce: AES.GCM.Nonce(data: gcm.nonce),
+            ciphertext: body.dropLast(16),
+            tag: body.suffix(16)
+        )
+        let plain: Data
+        do {
+            plain = try AES.GCM.open(box, using: gcm.key, authenticating: lengthBytes)
+        } catch {
+            throw SSHError.protocolError("packet failed authentication")
+        }
+        gcm.advance()
+        state = gcm
+        return try unpad(plain)
+    }
+
+    private static func unpad(_ plain: Data) throws -> Data {
+        guard let padding = plain.first.map(Int.init), padding >= 4, padding < plain.count else {
+            throw SSHError.protocolError("bad padding")
+        }
+        return Data(plain.dropFirst().dropLast(padding))
+    }
+}
+
 actor SSHConnection {
     static let clientVersion = "SSH-2.0-Pairfoil_1.6"
 
@@ -107,7 +186,6 @@ actor SSHConnection {
     private var sessionID: Data?
     private var outgoing: GCMState?
     private var incoming: GCMState?
-    private var outgoingSequence: UInt32 = 0
     private var incomingSequence: UInt32 = 0
     private var strictKex = false
 
@@ -278,47 +356,11 @@ actor SSHConnection {
     // MARK: - Packets
 
     private func readPacket() async throws -> Data {
-        let payload: Data
-        if var state = incoming {
-            let lengthBytes = try await socket.receive(exactly: 4)
-            var lengthReader = SSHReader(lengthBytes)
-            let length = Int(try lengthReader.uint32())
-            guard length >= 16, length <= 256 * 1024, length % 16 == 0 else {
-                throw SSHError.protocolError("bad packet length \(length)")
-            }
-            let body = try await socket.receive(exactly: length + 16)
-            let box = try AES.GCM.SealedBox(
-                nonce: AES.GCM.Nonce(data: state.nonce),
-                ciphertext: body.prefix(length),
-                tag: body.suffix(16)
-            )
-            let plain: Data
-            do {
-                plain = try AES.GCM.open(box, using: state.key, authenticating: lengthBytes)
-            } catch {
-                throw SSHError.protocolError("packet failed authentication")
-            }
-            state.advance()
-            incoming = state
-            payload = try Self.unpad(plain)
-        } else {
-            let lengthBytes = try await socket.receive(exactly: 4)
-            var lengthReader = SSHReader(lengthBytes)
-            let length = Int(try lengthReader.uint32())
-            guard length >= 5, length <= 256 * 1024 else {
-                throw SSHError.protocolError("bad packet length \(length)")
-            }
-            payload = try Self.unpad(try await socket.receive(exactly: length))
-        }
+        let lengthBytes = try await socket.receive(exactly: 4)
+        let body = try await socket.receive(exactly: try SSHPacket.bodyLength(lengthBytes, encrypted: incoming != nil))
+        let payload = try SSHPacket.decode(lengthBytes: lengthBytes, body: body, with: &incoming)
         incomingSequence &+= 1
         return payload
-    }
-
-    private static func unpad(_ plain: Data) throws -> Data {
-        guard let padding = plain.first.map(Int.init), padding >= 4, padding < plain.count else {
-            throw SSHError.protocolError("bad padding")
-        }
-        return Data(plain.dropFirst().dropLast(padding))
     }
 
     /// Sends a packet, waiting out a key exchange the server started.
@@ -336,32 +378,7 @@ actor SSHConnection {
 
     private func sendNow(_ payload: Data) async throws {
         if let closedError { throw closedError }
-        let blockSize = outgoing == nil ? 8 : 16
-        // Length field counts padding-length byte + payload + padding; with GCM
-        // the length field itself is excluded from the block alignment.
-        let unaligned = (outgoing == nil ? 5 : 1) + payload.count
-        var padding = blockSize - unaligned % blockSize
-        if padding < 4 { padding += blockSize }
-
-        var plain = Data([UInt8(padding)])
-        plain.append(payload)
-        var random = [UInt8](repeating: 0, count: padding)
-        _ = SecRandomCopyBytes(kSecRandomDefault, padding, &random)
-        plain.append(contentsOf: random)
-
-        let lengthBytes = UInt32(plain.count).bigEndianData
-        var packet = lengthBytes
-        if var state = outgoing {
-            let box = try AES.GCM.seal(plain, using: state.key, nonce: AES.GCM.Nonce(data: state.nonce), authenticating: lengthBytes)
-            packet.append(box.ciphertext)
-            packet.append(box.tag)
-            state.advance()
-            outgoing = state
-        } else {
-            packet.append(plain)
-        }
-        outgoingSequence &+= 1
-        try await socket.send(packet)
+        try await socket.send(try SSHPacket.encode(payload, with: &outgoing))
     }
 
     // MARK: - Key exchange
@@ -502,7 +519,6 @@ actor SSHConnection {
 
         try await sendNow(Data([Message.newKeys]))
         outgoing = nextOutgoing
-        if strictKex { outgoingSequence = 0 }
 
         let newKeys = try await readPacket()
         guard newKeys.first == Message.newKeys else {

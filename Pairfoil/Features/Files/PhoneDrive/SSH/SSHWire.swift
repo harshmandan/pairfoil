@@ -8,9 +8,35 @@
 
 import Foundation
 
-nonisolated enum SSHWireError: Error {
+nonisolated enum WireError: Error {
     case truncated
     case malformed(String)
+}
+
+/// Reads big-endian integers and runs of bytes. SSH (RFC 4251) and XDR
+/// (RFC 4506, the NFS side) share this much; they differ in how booleans and
+/// strings are encoded and in XDR's 4-byte padding, which each reader adds.
+nonisolated protocol BigEndianReader {
+    var data: Data { get }
+    var offset: Int { get set }
+    init(data: Data, offset: Int)
+}
+
+nonisolated extension BigEndianReader {
+    init(_ data: Data) { self.init(data: data, offset: data.startIndex) }
+
+    /// Everything not read yet.
+    var rest: Data { Data(data[offset...]) }
+
+    mutating func bytes(_ count: Int) throws -> Data {
+        guard count >= 0, data.endIndex - offset >= count else { throw WireError.truncated }
+        defer { offset += count }
+        return Data(data[offset..<offset + count])
+    }
+
+    mutating func uint32() throws -> UInt32 { try bytes(4).reduce(0) { $0 << 8 | UInt32($1) } }
+
+    mutating func uint64() throws -> UInt64 { try bytes(8).reduce(0) { $0 << 8 | UInt64($1) } }
 }
 
 nonisolated struct SSHWriter {
@@ -52,41 +78,19 @@ nonisolated struct SSHWriter {
     mutating func raw(_ value: Data) { data.append(value) }
 }
 
-nonisolated struct SSHReader {
-    private let data: Data
-    private var offset: Int
-
-    init(_ data: Data) {
-        self.data = data
-        offset = data.startIndex
-    }
-
-    var isAtEnd: Bool { offset >= data.endIndex }
-
-    mutating func bytes(_ count: Int) throws -> Data {
-        guard count >= 0, data.endIndex - offset >= count else { throw SSHWireError.truncated }
-        let slice = data[offset..<offset + count]
-        offset += count
-        return Data(slice)
-    }
+nonisolated struct SSHReader: BigEndianReader {
+    let data: Data
+    var offset: Int
 
     mutating func byte() throws -> UInt8 { try bytes(1)[0] }
 
     mutating func bool() throws -> Bool { try byte() != 0 }
 
-    mutating func uint32() throws -> UInt32 {
-        try bytes(4).reduce(0) { $0 << 8 | UInt32($1) }
-    }
-
-    mutating func uint64() throws -> UInt64 {
-        try bytes(8).reduce(0) { $0 << 8 | UInt64($1) }
-    }
-
     mutating func string() throws -> Data { try bytes(Int(try uint32())) }
 
     mutating func utf8() throws -> String {
         guard let text = String(data: try string(), encoding: .utf8) else {
-            throw SSHWireError.malformed("string is not UTF-8")
+            throw WireError.malformed("string is not UTF-8")
         }
         return text
     }

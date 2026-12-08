@@ -33,7 +33,7 @@ private nonisolated enum Packet {
     static let close: UInt8 = 4
     static let read: UInt8 = 5
     static let write: UInt8 = 6
-    static let lstat: UInt8 = 7
+    static let setStat: UInt8 = 9
     static let openDirectory: UInt8 = 11
     static let readDirectory: UInt8 = 12
     static let remove: UInt8 = 13
@@ -55,7 +55,7 @@ private nonisolated enum OpenFlag {
     static let truncate: UInt32 = 0x10
 }
 
-private nonisolated struct Attributes {
+nonisolated struct SFTPAttributes {
     var size: Int64?
     var permissions: UInt32?
     var modified: Date?
@@ -88,18 +88,26 @@ private nonisolated struct Attributes {
     }
 }
 
+/// Where SFTP requests go: the SSH session channel, or a fake server in tests.
+protocol SFTPChannel: Actor {
+    func write(_ data: Data) async throws
+    func close() async
+}
+
+extension SSHConnection: SFTPChannel {}
+
 actor SFTPClient {
     /// Bytes per READ or WRITE request, and how many are kept in flight.
     private static let chunkSize = 32 * 1024
     private static let pipelineDepth = 64
 
-    private let connection: SSHConnection
+    private let connection: any SFTPChannel
     private var nextRequestID: UInt32 = 0
-    private var pending: [UInt32: CheckedContinuation<Data, Error>] = [:]
+    private var pending: [UInt32: Reply] = [:]
     private var closedError: Error?
     private var readerTask: Task<Void, Never>?
 
-    private init(connection: SSHConnection) {
+    private init(connection: any SFTPChannel) {
         self.connection = connection
     }
 
@@ -115,7 +123,12 @@ actor SFTPClient {
             await connection.close()
             throw error
         }
-        let client = SFTPClient(connection: connection)
+        return try await start(over: connection, receiving: stream)
+    }
+
+    /// Starts SFTP over an open channel. Tests pass an in-memory server here.
+    static func start(over channel: any SFTPChannel, receiving stream: AsyncThrowingStream<Data, Error>) async throws -> SFTPClient {
+        let client = SFTPClient(connection: channel)
         try await client.start(stream)
         return client
     }
@@ -127,7 +140,7 @@ actor SFTPClient {
         try await connection.write(Self.frame(initialize.data))
 
         // The VERSION reply has no request ID, so read it before the dispatcher starts.
-        var buffer = Data()
+        var buffer = ByteQueue()
         var iterator = stream.makeAsyncIterator()
         var version: Data?
         while version == nil {
@@ -164,33 +177,51 @@ actor SFTPClient {
 
     // MARK: - Framing and dispatch
 
-    private static func frame(_ payload: Data) -> Data {
+    /// A request's reply, as far as it has got. The reply can arrive while the
+    /// request is still being written (the actor runs `deliver` whenever the
+    /// write suspends), so it is kept until the requester comes to wait for it.
+    private enum Reply {
+        case expected
+        case arrived(Data)
+        case awaited(CheckedContinuation<Data, Error>)
+    }
+
+    static func frame(_ payload: Data) -> Data {
         UInt32(payload.count).bigEndianData + payload
     }
 
-    private static func takeFrame(from buffer: inout Data) -> Data? {
-        guard buffer.count >= 4 else { return nil }
-        let length = Int(buffer.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
-        guard buffer.count >= 4 + length else { return nil }
-        let frame = Data(buffer.dropFirst(4).prefix(length))
-        buffer.removeFirst(4 + length)
-        return frame
+    /// The next whole length-prefixed packet at the front of `buffer`, if it has all arrived.
+    static func takeFrame(from buffer: inout ByteQueue) -> Data? {
+        guard let length = buffer.peekUInt32(), buffer.count - 4 >= Int(length) else { return nil }
+        _ = buffer.take(4)
+        return buffer.take(Int(length))
     }
 
     private func deliver(_ frame: Data) {
         guard frame.count >= 5 else { return }
         let id = frame.dropFirst().prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        pending.removeValue(forKey: id)?.resume(returning: frame)
+        switch pending[id] {
+        case .expected:
+            pending[id] = .arrived(frame)
+        case .awaited(let continuation):
+            pending[id] = nil
+            continuation.resume(returning: frame)
+        case .arrived, nil:
+            break // a duplicate or an ID we never sent
+        }
     }
 
     private func failAll(_ error: Error) {
         if closedError == nil { closedError = error }
         let waiting = pending
         pending.removeAll()
-        waiting.values.forEach { $0.resume(throwing: error) }
+        for case .awaited(let continuation) in waiting.values { continuation.resume(throwing: error) }
     }
 
     /// Sends one request and waits for its reply. `build` writes the fields after the ID.
+    /// The write is awaited here rather than in a Task of its own: the
+    /// connection already serializes writes, and concurrent callers (the
+    /// pipelined reads and writes) each wait in their own task anyway.
     private func request(_ type: UInt8, _ build: (inout SSHWriter) -> Void) async throws -> Data {
         if let closedError { throw closedError }
         let id = nextRequestID
@@ -199,21 +230,27 @@ actor SFTPClient {
         writer.byte(type)
         writer.uint32(id)
         build(&writer)
-        let packet = Self.frame(writer.data)
-        return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
-            Task {
-                do {
-                    try await self.connection.write(packet)
-                } catch {
-                    self.pending.removeValue(forKey: id)?.resume(throwing: error)
-                }
-            }
+        pending[id] = .expected
+        do {
+            try await connection.write(Self.frame(writer.data))
+        } catch {
+            pending[id] = nil
+            throw error
+        }
+        switch pending[id] {
+        case .arrived(let frame):
+            pending[id] = nil
+            return frame
+        case .expected:
+            return try await withCheckedThrowingContinuation { pending[id] = .awaited($0) }
+        case .awaited, nil:
+            // failAll cleared it while the write was under way.
+            throw closedError ?? SSHError.disconnected("the file session ended")
         }
     }
 
     /// Throws unless the reply is STATUS OK. EOF counts as OK when `eofIsOK`.
-    private static func checkStatus(_ reply: Data, eofIsOK: Bool = false) throws {
+    static func checkStatus(_ reply: Data, eofIsOK: Bool = false) throws {
         var reader = SSHReader(reply)
         guard try reader.byte() == Packet.status else { throw SFTPError.badMessage }
         _ = try reader.uint32()
@@ -260,10 +297,10 @@ actor SFTPClient {
                 for _ in 0..<(try reader.uint32()) {
                     let name = try reader.utf8()
                     _ = try reader.string() // long name
-                    let attributes = try Attributes(reader: &reader)
+                    let attributes = try SFTPAttributes(reader: &reader)
                     guard name != ".", name != ".." else { continue }
                     files.append(RemoteFile(
-                        path: Self.join(path, name), name: name, isDirectory: attributes.isDirectory,
+                        path: joinPath(path, name), name: name, isDirectory: attributes.isDirectory,
                         size: attributes.size ?? 0, modified: attributes.modified
                     ))
                 }
@@ -283,15 +320,15 @@ actor SFTPClient {
         if type == Packet.status { try Self.checkStatus(reply); throw SFTPError.badMessage }
         guard type == Packet.attributes else { throw SFTPError.badMessage }
         _ = try reader.uint32()
-        let attributes = try Attributes(reader: &reader)
+        let attributes = try SFTPAttributes(reader: &reader)
         let name = (path as NSString).lastPathComponent
         return RemoteFile(path: path, name: name, isDirectory: attributes.isDirectory,
                           size: attributes.size ?? 0, modified: attributes.modified)
     }
 
     /// Writes the remote file into `fileDescriptor` from offset 0, keeping
-    /// many reads in flight. Returns the number of bytes written.
-    func download(_ path: String, to fileDescriptor: Int32, progress: @escaping @Sendable (Int64) -> Void) async throws -> Int64 {
+    /// many reads in flight.
+    func download(_ path: String, to fileDescriptor: Int32) async throws {
         let handle = try handle(from: try await request(Packet.open) {
             $0.string(path)
             $0.uint32(OpenFlag.read)
@@ -299,7 +336,6 @@ actor SFTPClient {
         })
 
         do {
-            var total: Int64 = 0
             try await withThrowingTaskGroup(of: (Int64, Int, Int).self) { group in
                 var nextOffset: Int64 = 0
                 var reachedEnd = false
@@ -319,8 +355,6 @@ actor SFTPClient {
                         reachedEnd = true // EOF at `offset`
                         continue
                     }
-                    total += Int64(got)
-                    progress(total)
                     if got < requested {
                         // A short read: fetch the rest of this request.
                         schedule(offset + Int64(got), requested - got)
@@ -331,7 +365,6 @@ actor SFTPClient {
                 }
             }
             await closeHandle(handle)
-            return total
         } catch {
             await closeHandle(handle)
             throw error
@@ -341,21 +374,7 @@ actor SFTPClient {
     /// Reads one chunk and writes it at its offset. Returns (offset, requested,
     /// bytes read), with -1 bytes at end of file.
     private func readChunk(_ handle: Data, offset: Int64, length: Int, into fileDescriptor: Int32) async throws -> (Int64, Int, Int) {
-        let reply = try await request(Packet.read) {
-            $0.string(handle)
-            $0.uint64(UInt64(offset))
-            $0.uint32(UInt32(length))
-        }
-        var reader = SSHReader(reply)
-        let type = try reader.byte()
-        if type == Packet.status {
-            try Self.checkStatus(reply, eofIsOK: true)
-            return (offset, length, -1)
-        }
-        guard type == Packet.data else { throw SFTPError.badMessage }
-        _ = try reader.uint32()
-        let data = try reader.string()
-        guard !data.isEmpty else { return (offset, length, -1) }
+        guard let data = try await readOnce(handle, offset: offset, length: length) else { return (offset, length, -1) }
         let written = data.withUnsafeBytes { pwrite(fileDescriptor, $0.baseAddress, data.count, off_t(offset)) }
         guard written == data.count else { throw SFTPError.failure("Couldn't write the downloaded file.") }
         return (offset, length, data.count)
@@ -363,8 +382,7 @@ actor SFTPClient {
 
     /// Uploads `size` bytes from `fileDescriptor` (read from offset 0) to `path`,
     /// replacing it, then sets its modification date.
-    func upload(from fileDescriptor: Int32, size: Int64, to path: String, modified: Date?,
-                progress: @escaping @Sendable (Int64) -> Void) async throws {
+    func upload(from fileDescriptor: Int32, size: Int64, to path: String, modified: Date?) async throws {
         let handle = try handle(from: try await request(Packet.open) {
             $0.string(path)
             $0.uint32(OpenFlag.write | OpenFlag.create | OpenFlag.truncate)
@@ -372,10 +390,9 @@ actor SFTPClient {
         })
 
         do {
-            try await withThrowingTaskGroup(of: Int.self) { group in
+            try await withThrowingTaskGroup(of: Void.self) { group in
                 var nextOffset: Int64 = 0
                 var inFlight = 0
-                var sent: Int64 = 0
 
                 func scheduleNext() throws {
                     guard nextOffset < size else { return }
@@ -393,14 +410,11 @@ actor SFTPClient {
                             $0.string(buffer)
                         }
                         try Self.checkStatus(reply)
-                        return length
                     }
                 }
                 for _ in 0..<Self.pipelineDepth { try scheduleNext() }
-                while inFlight > 0, let length = try await group.next() {
+                while inFlight > 0, try await group.next() != nil {
                     inFlight -= 1
-                    sent += Int64(length)
-                    progress(sent)
                     try scheduleNext()
                 }
             }
@@ -412,9 +426,9 @@ actor SFTPClient {
 
         if let modified {
             // Keep the Mac's modification date; a phone that refuses is fine.
-            _ = try? await request(9) { // SETSTAT
+            _ = try? await request(Packet.setStat) {
                 $0.string(path)
-                Attributes.write(modified: modified, to: &$0)
+                SFTPAttributes.write(modified: modified, to: &$0)
             }
         }
     }
@@ -485,18 +499,6 @@ actor SFTPClient {
         return data.isEmpty ? nil : data
     }
 
-    /// Reads several ranges of an open file at once (pipelined).
-    func read(_ handle: Data, ranges: [(offset: Int64, length: Int)]) async throws -> [Data] {
-        try await withThrowingTaskGroup(of: (Int, Data).self) { group in
-            for (index, range) in ranges.enumerated() {
-                group.addTask { (index, try await self.read(handle, offset: range.offset, length: range.length)) }
-            }
-            var results = [Data](repeating: Data(), count: ranges.count)
-            for try await (index, data) in group { results[index] = data }
-            return results
-        }
-    }
-
     func makeDirectory(_ path: String) async throws {
         try Self.checkStatus(try await request(Packet.makeDirectory) {
             $0.string(path)
@@ -529,9 +531,5 @@ actor SFTPClient {
             $0.string(from)
             $0.string(to)
         })
-    }
-
-    static func join(_ directory: String, _ name: String) -> String {
-        directory.hasSuffix("/") ? directory + name : directory + "/" + name
     }
 }

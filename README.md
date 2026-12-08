@@ -54,7 +54,7 @@ Pairfoil updates itself, and every update must carry the same signature as the a
 
 ## Build from source
 
-You need **Xcode 26** or later. There are no package dependencies.
+You need **Xcode 27** or later. There are no package dependencies.
 
 ```bash
 git clone https://github.com/harshmandan/pairfoil.git

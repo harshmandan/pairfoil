@@ -26,6 +26,8 @@ Pairfoil/
     Messages/  Notifications/  Files/  Commands/  Calls/
   Resources/           files shipped in the app bundle
 PairfoilShare/         the Share menu extension
+PairfoilWidgets/       desktop widgets, and Control Center controls on macOS 26
+Shared/                code built into both the app and PairfoilWidgets
 PairfoilTests/  PairfoilUITests/
 ```
 
@@ -35,6 +37,7 @@ PairfoilTests/  PairfoilUITests/
 |---|---|---|
 | `App/` | `PairfoilApp` (the scenes), menu commands, Dock presence, quitting on SIGTERM | `app/main.cpp`, `daemon/kdeconnectd.cpp` |
 | `App/Updates/` | Checks the release feed, verifies and installs updates | none (KDE leaves this to the system) |
+| `App/Widgets/` | Writes the widgets' snapshot and carries out their buttons | none |
 | `Core/NetworkPacket.swift`, `PacketType.swift`, `PairState.swift` | The packet, the packet type names, pairing states | `core/networkpacket.*`, `core/networkpackettypes.h`, `core/pairstate.h` |
 | `Core/Device/` | `DeviceInfo` (identity packet, capabilities), `PairedDevice` (a trusted device we remember) | `core/deviceinfo.h`, `core/device.*` |
 | `Core/Backends/Lan/` | UDP and mDNS discovery, the TCP listener, one TLS `DeviceConnection` per device (it also runs the pairing handshake), payload upload and download | `core/backends/lan/` (`lanlinkprovider`, `server`, `mdnsdiscovery`, `landevicelink`, `uploadjob`), `core/backends/pairinghandler.*`, `core/filetransferjob.*` |
@@ -167,6 +170,64 @@ Devices shows the version of each connected device.
   a data race is a compile error and a closure that runs off the actor it was
   written for traps at run time. Use `nonisolated(unsafe)` only with a comment
   saying what makes it safe (a lock, a single queue, a happens-before edge).
+
+## Widgets
+
+`PairfoilWidgets` is a WidgetKit extension embedded in the app: phone battery
+(small), unread texts with the latest sender (small, medium), and now playing
+with play/pause and next (medium). On macOS 26 it also offers two Control
+Center and menu bar controls, Ring Phone and Play/Pause Phone, behind
+`#available(macOS 26, *)`; on macOS 15 the bundle has the widgets only.
+
+A widget extension must be sandboxed, and without an Apple team ID there's
+no App Group to share a container with it. So:
+
+- **Data goes app → widget as a file.** `WidgetBridge` (`App/Widgets/`)
+  writes `~/Library/Application Support/Pairfoil/Widgets/snapshot.json`
+  (format in `Shared/WidgetSnapshot.swift`: device name, battery, unread count
+  and latest sender, now playing, time written; no message text) and calls
+  `WidgetCenter.shared.reloadAllTimelines()`. The extension reads it through
+  a read-only `temporary-exception.files.home-relative-path` entitlement for
+  that one folder. Temporary exceptions are plain entitlements: they need no
+  provisioning profile, so self-signing keeps them. Writing into the
+  extension's own container instead would need the app to reach into another
+  app's container, which macOS 14 and later guard with a privacy prompt.
+- **Reloads are throttled.** A battery-only change waits until 30 seconds
+  have passed since the last reload; a text, a track change, or the phone
+  connecting or leaving reloads at once (`WidgetReloadThrottle`).
+- **Buttons go widget → app as distributed notifications**
+  (`WidgetShared.Command`), with the device ID as the object, since a
+  sandboxed sender can't attach userInfo. The Shortcuts actions in
+  `App/Intents` can't run in the extension: they need the phone connection,
+  which lives in the app. Any process can post these notifications, so only
+  harmless actions (play/pause, next, ring) are allowed.
+- The extension shows "Open Pairfoil" when Pairfoil isn't running, as the
+  snapshot would be stale.
+
+To drop the widgets, remove the `PairfoilWidgets` target and folder, `Shared/`,
+`App/Widgets/`, the `WidgetBridge` calls in `PairfoilApp` and
+`PairfoilAppModel`, and the extension from `scripts/release.sh`.
+
+### Testing by hand
+
+WidgetKit only offers widgets from an app that Launch Services has
+registered, so this needs the installed app.
+
+1. Build Release (or `scripts/release.sh`) and copy `Pairfoil.app` to
+   `/Applications`, replacing the old copy. Remove other copies (build
+   folders, DerivedData) so only one Pairfoil is registered.
+2. Open Pairfoil once and connect the phone.
+3. Check the extension registered: `pluginkit -m -v -i com.harshmandan.Pairfoil.Widgets`
+   should list it. If not, `pluginkit -a /Applications/Pairfoil.app/Contents/PlugIns/PairfoilWidgets.appex`.
+4. Right-click the desktop › Edit Widgets, search "Pairfoil", and add Phone
+   Battery, Unread Texts and Phone Now Playing.
+5. Check the battery, the unread count and latest sender (send yourself a
+   text), and the track. Play/pause and next must act on the phone.
+6. Quit Pairfoil: within 15 minutes the widgets say to open it.
+7. macOS 26: Control Center › Edit Controls (or System Settings › Menu Bar),
+   add Ring Phone and Play/Pause Phone, and try both.
+8. If a widget shows nothing: `log stream --predicate 'subsystem == "com.apple.chronod" OR process == "PairfoilWidgets"'`,
+   and look for sandbox denials with `log stream --predicate 'sender == "Sandbox"' | grep PairfoilWidgets`.
 
 ## Text and translation
 

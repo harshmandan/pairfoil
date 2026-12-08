@@ -66,7 +66,7 @@ for pair in "arm64 AppleSilicon" "x86_64 Intel"; do
   ! size -m "$binary" | grep -q __llvm_prf || { echo "$binary has code coverage built in" >&2; exit 1; }
   (( $(nm "$binary" | wc -l) < 5000 )) || { echo "$binary isn't stripped" >&2; exit 1; }
   codesign --verify --deep --strict "$app"
-  for code in "$app" "$app/Contents/PlugIns/PairfoilShare.appex"; do
+  for code in "$app" "$app/Contents/PlugIns/PairfoilShare.appex" "$app/Contents/PlugIns/PairfoilWidgets.appex"; do
     [[ "$(codesign -dvv "$code" 2>&1)" == *"Authority=$IDENTITY"* ]] \
       || { echo "$code isn't signed with $IDENTITY" >&2; exit 1; }
   done

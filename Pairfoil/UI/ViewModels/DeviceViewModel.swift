@@ -311,7 +311,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         }
         actions?.markThreadRead(threadId, on: id)
     }
-    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int(val * 100), deviceId: id) }
+    func setVolume(_ val: Float) { actions?.setPhoneVolume(Int((val * 100).rounded()), deviceId: id) }
     func playPauseMedia() { actions?.mediaAction("PlayPause", deviceId: id) }
     func chooseMediaPlayer(_ player: String) { actions?.chooseMediaPlayer(player, on: id) }
     func nextMedia() { actions?.mediaAction("Next", deviceId: id) }

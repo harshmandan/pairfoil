@@ -247,6 +247,7 @@ private struct NowPlayingPanel: View {
     @Bindable var device: DeviceViewModel
     @State private var draftVolume: Float = 0.5
     @State private var isEditingVolume = false
+    @State private var lastVolumeSent = Date.distantPast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -298,8 +299,8 @@ private struct NowPlayingPanel: View {
                     Image(systemName: "speaker.fill").foregroundStyle(.secondary)
                     Slider(value: $draftVolume, in: 0...1) { Text("Volume") } onEditingChanged: { editing in
                         isEditingVolume = editing
-                        // Send once when the drag ends rather than on every tick.
-                        if !editing { device.setVolume(draftVolume) }
+                        // Where the drag ended, whatever was sent on the way.
+                        if !editing { sendVolume() }
                     }
                     .labelsHidden()
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
@@ -314,6 +315,22 @@ private struct NowPlayingPanel: View {
         .onChange(of: device.volume) {
             if !isEditingVolume { draftVolume = device.volume }
         }
+        // Arrow keys and VoiceOver move the slider without a drag, so
+        // nothing was sent and the phone's next update moved it back. A
+        // drag is sent as it goes, at most every so often.
+        .onChange(of: draftVolume) {
+            if !isEditingVolume || Date.now.timeIntervalSince(lastVolumeSent) >= 0.15 {
+                sendVolume()
+            }
+        }
+    }
+
+    /// Sends the slider's volume unless it's what the phone already has,
+    /// as it is when the phone's own update moved the slider.
+    private func sendVolume() {
+        guard (draftVolume * 100).rounded() != (device.volume * 100).rounded() else { return }
+        lastVolumeSent = .now
+        device.setVolume(draftVolume)
     }
 
     private var subtitle: String? {

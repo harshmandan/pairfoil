@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		3800AD02308A000000A0B001 /* MediaRemoteAdapter.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 3800AD01308A000000A0B001 /* MediaRemoteAdapter.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		38226D9A307CF7BF00449642 /* PairfoilShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 38226D8E307CF7BE00449642 /* PairfoilShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		3810E0AC309F00A100D15C0D /* PairfoilWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 3810E0A2309F00A100D15C0D /* PairfoilWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		38F25CBC307F5E5B00B2D78B /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 38F25CBB307F5E5B00B2D78B /* UniformTypeIdentifiers.framework */; };
 /* End PBXBuildFile section */
 
@@ -34,6 +35,13 @@
 			remoteGlobalIDString = 38226D8D307CF7BE00449642;
 			remoteInfo = PairfoilShare;
 		};
+		3810E0AD309F00A100D15C0D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 380DA59E306B8D3000598FE4 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3810E0A1309F00A100D15C0D;
+			remoteInfo = PairfoilWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -52,6 +60,7 @@
 			dstSubfolder = PlugIns;
 			files = (
 				38226D9A307CF7BF00449642 /* PairfoilShare.appex in Embed Foundation Extensions */,
+				3810E0AC309F00A100D15C0D /* PairfoilWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 		};
@@ -63,6 +72,7 @@
 		380DA5B3306B8D3200598FE4 /* PairfoilTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PairfoilTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		380DA5BD306B8D3200598FE4 /* PairfoilUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = PairfoilUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		38226D8E307CF7BE00449642 /* PairfoilShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PairfoilShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		3810E0A2309F00A100D15C0D /* PairfoilWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = PairfoilWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		38F25CBB307F5E5B00B2D78B /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 		3800C0F1308A000000A0B001 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -88,6 +98,14 @@
 				ShareRefusal.swift,
 			);
 			target = 380DA5A5306B8D3000598FE4 /* Pairfoil */;
+		};
+		3810E0A5309F00A100D15C0D /* Exceptions for "PairfoilWidgets" folder in "PairfoilWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				PairfoilWidgets.entitlements,
+			);
+			target = 3810E0A1309F00A100D15C0D /* PairfoilWidgets */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -119,6 +137,19 @@
 			path = PairfoilShare;
 			sourceTree = "<group>";
 		};
+		3810E0A3309F00A100D15C0D /* PairfoilWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				3810E0A5309F00A100D15C0D /* Exceptions for "PairfoilWidgets" folder in "PairfoilWidgets" target */,
+			);
+			path = PairfoilWidgets;
+			sourceTree = "<group>";
+		};
+		3810E0A4309F00A100D15C0D /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +173,11 @@
 			files = (
 			);
 		};
+		3810E0A7309F00A100D15C0D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -160,6 +196,8 @@
 				380DA5B6306B8D3200598FE4 /* PairfoilTests */,
 				380DA5C0306B8D3200598FE4 /* PairfoilUITests */,
 				38226D8F307CF7BE00449642 /* PairfoilShare */,
+				3810E0A3309F00A100D15C0D /* PairfoilWidgets */,
+				3810E0A4309F00A100D15C0D /* Shared */,
 				3800AD04308A000000A0B001 /* Vendor */,
 				3800C0F2308A000000A0B001 /* Config */,
 				38F25CBA307F5E5B00B2D78B /* Frameworks */,
@@ -174,6 +212,7 @@
 				380DA5B3306B8D3200598FE4 /* PairfoilTests.xctest */,
 				380DA5BD306B8D3200598FE4 /* PairfoilUITests.xctest */,
 				38226D8E307CF7BE00449642 /* PairfoilShare.appex */,
+				3810E0A2309F00A100D15C0D /* PairfoilWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -211,9 +250,11 @@
 			);
 			dependencies = (
 				38226D99307CF7BF00449642 /* PBXTargetDependency */,
+				3810E0AE309F00A100D15C0D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				380DA5A8306B8D3000598FE4 /* Pairfoil */,
+				3810E0A4309F00A100D15C0D /* Shared */,
 			);
 			name = Pairfoil;
 			productName = Pairfoil;
@@ -280,6 +321,25 @@
 			productReference = 38226D8E307CF7BE00449642 /* PairfoilShare.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		3810E0A1309F00A100D15C0D /* PairfoilWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3810E0A9309F00A100D15C0D /* Build configuration list for PBXNativeTarget "PairfoilWidgets" */;
+			buildPhases = (
+				3810E0A6309F00A100D15C0D /* Sources */,
+				3810E0A7309F00A100D15C0D /* Frameworks */,
+				3810E0A8309F00A100D15C0D /* Resources */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				3810E0A3309F00A100D15C0D /* PairfoilWidgets */,
+				3810E0A4309F00A100D15C0D /* Shared */,
+			);
+			name = PairfoilWidgets;
+			productName = PairfoilWidgets;
+			productReference = 3810E0A2309F00A100D15C0D /* PairfoilWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -304,6 +364,9 @@
 					38226D8D307CF7BE00449642 = {
 						CreatedOnToolsVersion = 27.0;
 					};
+					3810E0A1309F00A100D15C0D = {
+						CreatedOnToolsVersion = 27.0;
+					};
 				};
 			};
 			buildConfigurationList = 380DA5A1306B8D3000598FE4 /* Build configuration list for PBXProject "Pairfoil" */;
@@ -324,6 +387,7 @@
 				380DA5B2306B8D3200598FE4 /* PairfoilTests */,
 				380DA5BC306B8D3200598FE4 /* PairfoilUITests */,
 				38226D8D307CF7BE00449642 /* PairfoilShare */,
+				3810E0A1309F00A100D15C0D /* PairfoilWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -345,6 +409,11 @@
 			);
 		};
 		38226D8C307CF7BE00449642 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			files = (
+			);
+		};
+		3810E0A8309F00A100D15C0D /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			files = (
 			);
@@ -372,6 +441,11 @@
 			files = (
 			);
 		};
+		3810E0A6309F00A100D15C0D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -389,6 +463,11 @@
 			isa = PBXTargetDependency;
 			target = 38226D8D307CF7BE00449642 /* PairfoilShare */;
 			targetProxy = 38226D98307CF7BF00449642 /* PBXContainerItemProxy */;
+		};
+		3810E0AE309F00A100D15C0D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3810E0A1309F00A100D15C0D /* PairfoilWidgets */;
+			targetProxy = 3810E0AD309F00A100D15C0D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -768,6 +847,70 @@
 			};
 			name = Release;
 		};
+		3810E0AA309F00A100D15C0D /* Debug configuration for PBXNativeTarget "PairfoilWidgets" */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3800C0F1308A000000A0B001 /* Debug.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = PairfoilWidgets/PairfoilWidgets.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PairfoilWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Pairfoil;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Subhash. Licensed under GPL-2.0.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.harshmandan.Pairfoil.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		3810E0AB309F00A100D15C0D /* Release configuration for PBXNativeTarget "PairfoilWidgets" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = PairfoilWidgets/PairfoilWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = PairfoilWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Pairfoil;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Subhash. Licensed under GPL-2.0.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.harshmandan.Pairfoil.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -808,6 +951,14 @@
 			buildConfigurations = (
 				38226D9D307CF7BF00449642 /* Debug configuration for PBXNativeTarget "PairfoilShare" */,
 				38226D9E307CF7BF00449642 /* Release configuration for PBXNativeTarget "PairfoilShare" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		3810E0A9309F00A100D15C0D /* Build configuration list for PBXNativeTarget "PairfoilWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3810E0AA309F00A100D15C0D /* Debug configuration for PBXNativeTarget "PairfoilWidgets" */,
+				3810E0AB309F00A100D15C0D /* Release configuration for PBXNativeTarget "PairfoilWidgets" */,
 			);
 			defaultConfigurationName = Release;
 		};

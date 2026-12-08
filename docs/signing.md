@@ -6,7 +6,7 @@ developer account), so this isn't about Gatekeeper. Signing with one fixed
 certificate does two things:
 
 - **The in-app updater can trust a download.** Before it replaces the running
-  app, it checks that the downloaded Pairfoil is intact, the Share extension
+  app, it checks that the downloaded Pairfoil is intact, its extensions
   included, and signed with exactly the certificate the running app was signed
   with. Only the private key in your keychain can produce that signature, so a
   tampered or substituted download is refused.

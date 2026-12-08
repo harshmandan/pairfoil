@@ -32,6 +32,9 @@ final class SettingsViewModel {
     /// How a paired device is doing right now, by ID, when the app knows;
     /// nil for one that isn't around.
     @ObservationIgnored var liveStatus: (String) -> [DeviceStatusItem]? = { _ in nil }
+    /// The TLS version of a device's current connection, by ID; nil when
+    /// it isn't connected.
+    @ObservationIgnored var liveTLSVersion: (String) -> String? = { _ in nil }
     /// Where the paired devices are read from; tests give their own.
     @ObservationIgnored private var trustStore = TrustStore.shared
 
@@ -43,6 +46,7 @@ final class SettingsViewModel {
             refresh()
             follow(TrustStore.shared)
             liveStatus = { id in PairfoilAppModel.shared.pairedDevices.first { $0.id == id }?.statusItems }
+            liveTLSVersion = { id in PairfoilService.shared.connectedDevices[id]?.tlsVersion }
             PairfoilService.shared.$tailscaleStatus
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.tailscaleStatus = $0 }
@@ -104,6 +108,13 @@ final class SettingsViewModel {
     /// The device's status line, as the sidebar and menu bar show it.
     func statusItems(for device: PairedDevice) -> [DeviceStatusItem] {
         liveStatus(device.deviceId) ?? DeviceStatusItem.away(lastSeen: device.lastSeenDate)
+    }
+
+    /// "TLS 1.2" while the device is connected. Read when the status line
+    /// is, which redraws as the device connects and leaves; the version is
+    /// settled before a connection counts as connected.
+    func tlsVersion(for device: PairedDevice) -> String? {
+        liveTLSVersion(device.deviceId)
     }
 
     /// Port the TCP listener actually bound, which peers dial back on.

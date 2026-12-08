@@ -37,6 +37,10 @@ struct DevicesSettings: View {
                     LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
                     // Said as the sidebar and the menu bar say it.
                     LabeledContent("Status") { DeviceStatusLine(viewModel.statusItems(for: device)) }
+                    if let version = viewModel.tlsVersion(for: device) {
+                        // The TLS version the connection settled on.
+                        LabeledContent("Encryption") { Text(verbatim: version) }
+                    }
                 } header: {
                     HStack(spacing: 8) {
                         DeviceSymbol(type: device.deviceType)

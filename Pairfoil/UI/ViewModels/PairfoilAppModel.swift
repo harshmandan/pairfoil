@@ -408,6 +408,7 @@ final class PairfoilAppModel {
             update(dev, \.canSetVolume, hasPlayer)
         }
         recountWaiting()
+        WidgetBridge.shared.publish(primaryDevice.map(WidgetSnapshot.Device.init))
     }
 
     /// Sets `waitingCount`, and the Dock badge with it, when the count moved.

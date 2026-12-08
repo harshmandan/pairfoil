@@ -425,7 +425,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         DeviceInfo(
             deviceId: deviceId,
             deviceName: deviceName,
-            deviceType: .laptop,
+            deviceType: .thisMac,
             tcpPort: tcpPort ?? advertisedTCPPort
         )
     }

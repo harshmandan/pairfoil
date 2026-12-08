@@ -104,12 +104,4 @@ final class RemoteVolumePlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
         )
         connection.send(packet: packet)
     }
-
-    func setMuted(sinkName: String, muted: Bool, connection: DeviceConnection) {
-        let packet = NetworkPacket(
-            type: PacketType.systemvolumeRequest,
-            body: ["name": sinkName, "muted": muted]
-        )
-        connection.send(packet: packet)
-    }
 }

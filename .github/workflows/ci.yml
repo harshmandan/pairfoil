@@ -1,0 +1,83 @@
+# Builds Pairfoil and runs its unit tests on every push and pull request.
+#
+# No secrets and no signing identity: the app is signed ad hoc ("-"), which
+# is all the hosted unit tests need to load into it. The UI tests need a
+# logged-in desktop session and are left out. Tests that need a phone, a
+# fixture or an output folder skip themselves unless their PAIRFOIL_*
+# variable is set, and none is set here.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and unit tests
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DERIVED_DATA: ${{ github.workspace }}/.dd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Vendor/kdeconnect-kde is KDE Connect's source, kept for reading
+          # only. Nothing in the build uses it.
+          submodules: false
+
+      # The project file needs a current Xcode (26 or later). Runners carry
+      # several; pick the newest instead of trusting the default.
+      - name: Select Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -n 1)
+          echo "Using $xcode"
+          sudo xcode-select --switch "$xcode/Contents/Developer"
+          xcodebuild -version
+          major=$(xcodebuild -version | awk 'NR==1 { split($2, v, "."); print v[1] }')
+          if [ "$major" -lt 26 ]; then
+            echo "::error::Pairfoil needs Xcode 26 or later; the newest here is $major"
+            exit 1
+          fi
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Pairfoil.xcodeproj \
+            -scheme Pairfoil \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM= \
+            | tee build.log
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project Pairfoil.xcodeproj \
+            -scheme Pairfoil \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            -only-testing:PairfoilTests \
+            -resultBundlePath TestResults.xcresult \
+            | tee test.log
+
+      - name: Keep the logs and results
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            build.log
+            test.log
+            TestResults.xcresult
+          retention-days: 7

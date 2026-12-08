@@ -50,6 +50,9 @@ struct MenuBarView: View {
                     nowPlayingCard(device)
                         .staggeredEntrance(2)
                 }
+            } else if let problem = appModel.identityProblem {
+                identityProblemCard(problem)
+                    .staggeredEntrance(1)
             } else {
                 emptyCard
                     .staggeredEntrance(1)

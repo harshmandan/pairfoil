@@ -35,6 +35,8 @@ final class PairfoilAppModel {
     var incomingPairRequest: PairRequestViewModel?
     var selectedDeviceId: String?
     var isShowingConnectByIP = false
+    /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
+    var identityProblem: String?
     /// Set by the menu bar popover; the main window shows it and clears it.
     var sectionRequest: SectionRequest?
     /// Opens or brings forward the main window, from outside a view (a

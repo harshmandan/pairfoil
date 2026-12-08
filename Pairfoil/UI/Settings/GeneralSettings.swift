@@ -5,6 +5,7 @@
 //  Settings › General, with its Tailscale section.
 //
 
+import AppKit
 import SwiftUI
 
 struct GeneralSettings: View {
@@ -34,10 +35,7 @@ struct GeneralSettings: View {
             }
 
             Section {
-                Toggle("Open at Login", isOn: Binding(
-                    get: { viewModel.launchAtLogin },
-                    set: { viewModel.setLaunchAtLogin($0) }
-                ))
+                LaunchAtLoginRow(viewModel: viewModel)
                 Toggle(isOn: $reduceMotion) {
                     Text("Reduce motion")
                     Text("Turns off Pairfoil's animations, such as the drop highlight and list changes.")
@@ -96,6 +94,39 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        // Coming back from System Settings makes Pairfoil active again; the
+        // Login Items switch may have changed meanwhile.
+        .onAppear { viewModel.checkLaunchAtLoginStatus() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.checkLaunchAtLoginStatus()
+        }
+    }
+}
+
+// MARK: - Open at Login
+
+/// The switch shows what macOS will really do at login. When the user has
+/// turned Pairfoil off in System Settings › General › Login Items, only they
+/// can turn it back on there, so the row says so and offers the way.
+private struct LaunchAtLoginRow: View {
+    @Bindable var viewModel: SettingsViewModel
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { viewModel.launchAtLogin.isOn },
+            set: { viewModel.setLaunchAtLogin($0) }
+        )) {
+            Text("Open at Login")
+            if viewModel.launchAtLogin == .needsApproval {
+                Text("Turned off in System Settings › General › Login Items. Turn Pairfoil on there to open it at login.")
+            }
+        }
+        if viewModel.launchAtLogin == .needsApproval {
+            HStack {
+                Spacer()
+                Button("Open Login Items…") { viewModel.openLoginItemsSettings() }
+            }
+        }
     }
 }
 

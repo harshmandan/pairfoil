@@ -115,6 +115,20 @@ which sends a packet.
 - A few plugins (`MacMediaPlugin`, `MacVolumePlugin`, `SftpPlugin`) are
   `nonisolated` classes because they keep state on a private queue. Their
   protocol methods are still called from the main actor.
+- Value types that are made or read off the main thread (parsed packets,
+  SMS messages and conversations, Tailscale status, phone-drive files) are
+  `nonisolated` and `Sendable`.
+- System callbacks don't always come on the main thread. UserNotifications
+  calls its delegate and completion handlers on its own queue, so those
+  closures are marked `@Sendable` and hop to the main actor themselves, and
+  `NotificationPlugin` uses the async `didReceive` so Swift runs it on the
+  main actor. A closure written in main-actor code and handed to an API that
+  isn't annotated for concurrency is taken to be main-actor code; in Swift 6
+  mode it traps if the API calls it elsewhere.
+- The app, share extension and unit tests build with
+  `SWIFT_STRICT_CONCURRENCY = complete` (still Swift 5 mode). Keep them free
+  of concurrency warnings. Use `nonisolated(unsafe)` only with a comment
+  saying what makes it safe (a lock, a single queue, a happens-before edge).
 
 ## Adding a plugin
 

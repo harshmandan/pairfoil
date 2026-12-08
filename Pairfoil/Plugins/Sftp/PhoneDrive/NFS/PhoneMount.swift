@@ -71,14 +71,7 @@ final class PhoneMount {
         let serverName = host?.name ?? "localhost"
 
         try? FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        let options = [
-            "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
-            "soft", "intr", "timeo=100", "retrans=5",       // give up after ~50 s, never hang
-            "locallocks", "nonegnamecache",
-            "rsize=131072", "wsize=262144", "readahead=1",   // Pairfoil decides how far to read ahead
-            "acregmax=10", "acdirmax=10",
-        ].joined(separator: ",")
-        let result = await Self.run("/sbin/mount_nfs", ["-o", options, "\(serverName):/\(name)", mountPoint.path])
+        let result = await Self.run("/sbin/mount_nfs", ["-o", Self.mountOptions(port: port),"\(serverName):\(server.exportPath)", mountPoint.path])
         guard result.status == 0 else {
             await server.stop()
             hostName?.remove()
@@ -87,6 +80,16 @@ final class PhoneMount {
         }
         PairfoilLog("[Files] Mounted \(name) from \(serverName) port \(port)")
         startWatcher()
+    }
+
+    nonisolated static func mountOptions(port: UInt16) -> String {
+        [
+            "vers=3", "tcp", "port=\(port)", "mountport=\(port)",
+            "soft", "intr", "timeo=100", "retrans=5",       // give up after ~50 s, never hang
+            "locallocks", "nonegnamecache",
+            "rsize=131072", "wsize=262144", "readahead=1",   // Pairfoil decides how far to read ahead
+            "acregmax=10", "acdirmax=10",
+        ].joined(separator: ",")
     }
 
     private func startWatcher() {

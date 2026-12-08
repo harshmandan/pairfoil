@@ -60,6 +60,28 @@ struct MessagesViewStateTests {
         #expect(!device.hasThreads)
     }
 
+    @Test func typedNewMessageGoesToTheRecipientsConversation() {
+        let deviceId = "drafts-\(UUID().uuidString)"
+        defer { MessageDrafts.forget(deviceId: deviceId) }
+        let new = MessageDrafts.key(deviceId: deviceId, threadId: nil)
+        let alex = MessageDrafts.key(deviceId: deviceId, threadId: 5)
+        MessageDrafts.set("See you at 6", for: new)
+
+        // Picking someone you already text keeps what you typed.
+        #expect(MessageDrafts.switching("See you at 6", from: new, to: alex) == "See you at 6")
+        #expect(MessageDrafts.text(for: alex) == "See you at 6")
+        #expect(MessageDrafts.text(for: new).isEmpty)
+        // And removing them again brings it back.
+        #expect(MessageDrafts.switching("See you at 6", from: alex, to: new) == "See you at 6")
+
+        // A conversation's own half-typed message wins.
+        let sam = MessageDrafts.key(deviceId: deviceId, threadId: 6)
+        MessageDrafts.set("Running late", for: sam)
+        #expect(MessageDrafts.switching("See you at 6", from: new, to: sam) == "Running late")
+        // Opening a composer on its own draft changes nothing.
+        #expect(MessageDrafts.switching("", from: sam, to: sam) == "Running late")
+    }
+
     @Test func onlyAChosenConversationCountsAsRead() {
         let state = MessagesState()
         state.showUnchosen(7)

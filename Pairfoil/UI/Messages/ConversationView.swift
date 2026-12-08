@@ -217,10 +217,23 @@ enum MessageDrafts {
     private static var texts: [String: String] = [:]
 
     static func key(device: DeviceViewModel, thread: SMSConversation?) -> String {
-        "\(device.id):\(thread.map { String($0.threadId) } ?? "new")"
+        key(deviceId: device.id, threadId: thread?.threadId)
+    }
+    /// A conversation's draft, or the new message's when `threadId` is nil.
+    static func key(deviceId: String, threadId: Int64?) -> String {
+        "\(deviceId):\(threadId.map(String.init) ?? "new")"
     }
     static func text(for key: String) -> String { texts[key] ?? "" }
     static func set(_ text: String, for key: String) { texts[key] = text.isEmpty ? nil : text }
+    /// The text to show after a composer moves from one draft to another:
+    /// the new one's own, or else what was typed, which then moves with it.
+    static func switching(_ typed: String, from oldKey: String, to newKey: String) -> String {
+        let saved = text(for: newKey)
+        guard oldKey != newKey, saved.isEmpty, !typed.isEmpty else { return saved }
+        set(typed, for: newKey)
+        set("", for: oldKey)
+        return typed
+    }
     /// Drops an unpaired device's half-typed messages.
     static func forget(deviceId: String) { texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") } }
 }
@@ -265,9 +278,14 @@ struct MessageComposer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .onChange(of: thread?.threadId, initial: true) {
+        .onChange(of: thread?.threadId, initial: true) { oldThreadId, _ in
             sim = device.defaultSIM(for: thread)
-            draft = MessageDrafts.text(for: draftKey)
+            // The conversation changes under a composer only in a new
+            // message, when a recipient you already text is picked or
+            // removed. What was typed goes along, unless the conversation
+            // has a half-typed message of its own.
+            draft = MessageDrafts.switching(draft, from: MessageDrafts.key(deviceId: device.id, threadId: oldThreadId),
+                                            to: draftKey)
         }
         .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
         .onChange(of: device.sims) { if sim == nil { sim = device.defaultSIM(for: thread) } }

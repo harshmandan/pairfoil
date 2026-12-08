@@ -53,31 +53,13 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
 
     private init() {
         let fm = FileManager.default
-        let appSupportRoot = URL.applicationSupportDirectory
-        let paths = Paths(directory: appSupportRoot.appendingPathComponent("Pairfoil", isDirectory: true))
+        let paths = Paths(directory: URL.applicationSupportDirectory.appendingPathComponent("Pairfoil", isDirectory: true))
 
         try? fm.createDirectory(at: paths.directory, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.directory.path)
 
-        // Migration from previous KDEConnect installation if available
-        let oldAppSupport = appSupportRoot.appendingPathComponent("KDEConnect", isDirectory: true)
-        let oldCertURL = oldAppSupport.appendingPathComponent("certificate.pem")
-        let oldKeyURL = oldAppSupport.appendingPathComponent("key.pem")
-
-        if !fm.fileExists(atPath: paths.key.path),
-           fm.fileExists(atPath: oldKeyURL.path),
-           fm.fileExists(atPath: oldCertURL.path) {
-            try? fm.copyItem(at: oldCertURL, to: paths.cert)
-            try? fm.copyItem(at: oldKeyURL, to: paths.key)
-            Self.exportPKCS12(paths: paths, passphrase: Self.storedOrNewPassphrase(paths: paths))
-            if let oldId = UserDefaults.standard.string(forKey: "kdeconnect_device_id") {
-                UserDefaults.standard.set(oldId, forKey: "pairfoil_device_id")
-            }
-        }
-
         var id = UserDefaults.standard.string(forKey: "pairfoil_device_id")
         let name = UserDefaults.standard.string(forKey: "pairfoil_device_name")
-            ?? UserDefaults.standard.string(forKey: "kdeconnect_device_name")
             ?? Host.current().localizedName ?? "Mac"
 
         if id == nil || !fm.fileExists(atPath: paths.p12.path) {
@@ -220,17 +202,6 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
                 return
             }
         }
-    }
-
-    private static func storedOrNewPassphrase(paths: Paths) -> String {
-        if let stored = try? String(contentsOf: paths.passphrase, encoding: .utf8), !stored.isEmpty {
-            return stored
-        }
-        let fresh = newPassphrase()
-        if !writePassphrase(fresh, paths: paths) {
-            PairfoilLog("[DeviceIdentity] Couldn't save the identity's passphrase")
-        }
-        return fresh
     }
 
     private static func newPassphrase() -> String {

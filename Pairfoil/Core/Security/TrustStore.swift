@@ -23,7 +23,7 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
     private static let removedPreloadedDeviceIds: Set<String> = ["5bbcb3e152d34b9597997d39ca4587ce"]
 
     private func loadDevices() {
-        let stored = Self.decode(key: userDefaultsKey) ?? Self.decode(key: "kdeconnect_paired_devices") ?? []
+        let stored = Self.decode(key: userDefaultsKey) ?? []
         // The device ID names folders, so an entry with an invalid one is dropped.
         let kept = stored.filter {
             !Self.removedPreloadedDeviceIds.contains($0.deviceId) && DeviceInfo.isValidDeviceId($0.deviceId)
@@ -31,8 +31,7 @@ final class TrustStore: ObservableObject, @unchecked Sendable {
 
         self.pairedDevices = Dictionary(kept.map { ($0.deviceId, $0) }, uniquingKeysWith: { _, latest in latest })
 
-        // Persist when migrating from the legacy key or when an entry was dropped.
-        if kept.count != stored.count || UserDefaults.standard.data(forKey: userDefaultsKey) == nil {
+        if kept.count != stored.count {
             write(encodedDevices())
         }
     }

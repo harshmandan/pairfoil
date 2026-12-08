@@ -64,6 +64,8 @@ xcodebuild test -project Pairfoil.xcodeproj -scheme Pairfoil -destination "platf
 
 `scripts/release.sh` builds the signed disk images; see [docs/signing.md](docs/signing.md).
 
+The source is laid out like KDE Connect's; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains where things live.
+
 ## License
 
 GPL-2.0, as KDE Connect is. See [LICENSE](LICENSE). Pairfoil is an independent project and isn't part of KDE.

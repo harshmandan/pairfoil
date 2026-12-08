@@ -142,13 +142,14 @@ struct MessageList: View {
 
     private enum Entry: Identifiable {
         case stamp(Date)
-        /// `startsRun` is false for a message that follows one from the same side.
-        case message(SMSMessage, startsRun: Bool)
+        /// `startsRun` is false for a message that follows one from the same
+        /// side. `sender` names who wrote an incoming message in a group.
+        case message(SMSMessage, startsRun: Bool, sender: String?)
 
         var id: String {
             switch self {
             case .stamp(let date): "stamp-\(date.timeIntervalSince1970)"
-            case .message(let message, _): "message-\(message.id)"
+            case .message(let message, _, _): "message-\(message.id)"
             }
         }
     }
@@ -161,12 +162,15 @@ struct MessageList: View {
         var previous: SMSMessage?
         // The plugin keeps each thread sorted oldest first.
         for message in thread.messages {
-            let isNewStretch = previous.map {
-                message.date.timeIntervalSince($0.date) > Self.stampGap
-                    || !Calendar.current.isDate(message.date, inSameDayAs: $0.date)
-            } ?? true
+            let isNewDay = previous.map { !Calendar.current.isDate(message.date, inSameDayAs: $0.date) } ?? true
+            let isNewStretch = isNewDay || previous.map { message.date.timeIntervalSince($0.date) > Self.stampGap } ?? true
             if isNewStretch { result.append(.stamp(message.date)) }
-            result.append(.message(message, startsRun: isNewStretch || previous?.isOutgoing != message.isOutgoing))
+            // As in Messages, a group names the sender once for a run of their
+            // messages, and again at the start of each day.
+            let sender = thread.showsSender(of: message, after: isNewDay ? nil : previous)
+                ? message.sender.map(device.name(for:)) : nil
+            result.append(.message(message, startsRun: isNewStretch || previous?.isOutgoing != message.isOutgoing,
+                                   sender: sender))
             previous = message
         }
         return result
@@ -187,9 +191,9 @@ struct MessageList: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 16)
                             .padding(.bottom, 6)
-                    case .message(let message, let startsRun):
-                        MessageBubble(message: message, device: device)
-                            .padding(.top, startsRun ? 8 : 2)
+                    case .message(let message, let startsRun, let sender):
+                        MessageBubble(message: message, device: device, senderName: sender)
+                            .padding(.top, startsRun || sender != nil ? 8 : 2)
                     }
                 }
             }
@@ -282,11 +286,20 @@ struct MessageComposer: View {
 struct MessageBubble: View {
     let message: SMSMessage
     let device: DeviceViewModel
+    /// Shown above an incoming message in a group, so you know who wrote it.
+    var senderName: String? = nil
 
     private var alignment: Alignment { message.isOutgoing ? .trailing : .leading }
 
     var body: some View {
         VStack(alignment: message.isOutgoing ? .trailing : .leading, spacing: 4) {
+            if let senderName {
+                Text(senderName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.leading, 12)
+            }
             // Pictures sit above the bubble on their own, as in Messages.
             ForEach(message.attachments) { attachment in
                 AttachmentView(attachment: attachment) { device.openAttachment(attachment) }

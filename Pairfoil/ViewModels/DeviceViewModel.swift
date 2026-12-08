@@ -226,7 +226,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     func title(for thread: SMSConversation) -> String {
         guard !thread.addresses.isEmpty else { return thread.title }
         if let business = thread.addresses.lazy.compactMap(Self.businessName).first { return business }
-        return Self.unique(thread.addresses).map { contacts.contact(for: $0)?.name ?? $0 }.joined(separator: ", ")
+        return Self.unique(thread.addresses).map(name(for:)).joined(separator: ", ")
+    }
+
+    /// A contact's name for the number, or the number when no contact has it.
+    func name(for address: String) -> String {
+        contacts.contact(for: address)?.name ?? address
     }
 
     /// A thread's addresses once each, in order. The phone can list one twice.

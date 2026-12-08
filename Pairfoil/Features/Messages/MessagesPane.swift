@@ -123,8 +123,8 @@ struct MessagesPane: View {
 
     /// Selects the conversation a new message started, once the phone reports it.
     private func selectPendingThread() {
-        guard let pendingRecipient, let key = ContactBook.key(for: pendingRecipient),
-              let thread = device.smsThreads.first(where: { $0.addresses.count == 1 && ContactBook.key(for: $0.addresses[0]) == key })
+        guard let pendingRecipient,
+              let thread = device.smsThreads.first(where: { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], pendingRecipient) })
         else { return }
         selectedThreadId = thread.id
         self.pendingRecipient = nil
@@ -195,6 +195,23 @@ struct MessagesPane: View {
             SearchPill(text: $searchText)
                 .padding(.horizontal, 10)
                 .padding(.top, searchTop)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if device.contacts.isEmpty,
+               device.smsThreads.contains(where: { $0.addresses.contains(where: ContactBook.isPhoneNumber) }) {
+                // The phone only shares contacts once its Contacts Synchronizer
+                // plugin is on and allowed to read them; until then every
+                // conversation shows a bare number.
+                Label {
+                    Text("To see names, open KDE Connect on \(device.name), go to this Mac's plugin settings, and turn on Contacts Synchronizer.")
+                } icon: {
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .ignoresSafeArea(.container, edges: isSidebarCollapsed ? [] : .top)
     }

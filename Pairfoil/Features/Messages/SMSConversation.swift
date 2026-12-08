@@ -30,6 +30,21 @@ struct SMSConversation: Identifiable, Sendable, Equatable {
         return "Conversation \(threadId)"
     }
 
+    /// More than one other person takes part. The phone can list one
+    /// address twice, which isn't a group.
+    var isGroup: Bool {
+        Set(addresses).count > 1
+    }
+
+    /// Whether a message in a group carries its sender's name: incoming, and
+    /// not straight after another message from the same person.
+    func showsSender(of message: SMSMessage, after previous: SMSMessage?) -> Bool {
+        guard isGroup, let sender = message.sender else { return false }
+        guard let previousSender = previous?.sender else { return true }
+        // Sender names such as "Mom" aren't numbers, so compare them as written too.
+        return sender != previousSender && !ContactBook.isSameNumber(sender, previousSender)
+    }
+
     var snippet: String {
         lastMessage?.body ?? ""
     }

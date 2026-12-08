@@ -37,13 +37,13 @@ struct NewConversationView: View {
     /// The text in the To field when it's a phone number.
     private var typedNumber: String? {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        return ContactBook.key(for: trimmed) == nil ? nil : trimmed
+        return ContactBook.isPhoneNumber(trimmed) ? trimmed : nil
     }
 
     /// The one-to-one conversation already held with the recipient.
     private var existingThread: SMSConversation? {
-        guard let recipient, let key = ContactBook.key(for: recipient.number) else { return nil }
-        return device.smsThreads.first { $0.addresses.count == 1 && ContactBook.key(for: $0.addresses[0]) == key }
+        guard let recipient else { return nil }
+        return device.smsThreads.first { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], recipient.number) }
     }
 
     var body: some View {

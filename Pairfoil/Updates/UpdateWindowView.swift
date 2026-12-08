@@ -57,14 +57,12 @@ struct UpdateWindowView: View {
             HStack {
                 Button("Skip This Version") { controller.skip() }
                 Spacer()
+                Button("Later") { controller.closeWindow() }
+                    .keyboardShortcut(.cancelAction)
                 if controller.canInstall {
-                    Button("Later") { controller.closeWindow() }
-                        .keyboardShortcut(.cancelAction)
                     Button("Install and Relaunch") { controller.install() }
                         .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Later") { controller.closeWindow() }
-                        .keyboardShortcut(.cancelAction)
                     Button("Download…") { controller.openReleasePage() }
                         .keyboardShortcut(.defaultAction)
                 }

@@ -23,6 +23,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private let images: NotificationImages
     private var imageTracker = NotificationImageTracker()
+    private var deduper = NotificationDeduper()
     /// Holds one file of glyphs per device.
     private let glyphsDirectory: URL
 
@@ -148,6 +149,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 startSync(deviceId: deviceId, connection: connection)
             } else if !enabled, syncingDevices.remove(deviceId) != nil {
                 imageTracker.removeDevice(deviceId)
+                deduper.removeDevice(deviceId)
                 notifications[deviceId] = nil
                 removeDeliveredBanners(deviceId: deviceId, keepingListed: false)
             }
@@ -182,6 +184,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 activeConnections.removeValue(forKey: deviceId)
                 syncingDevices.remove(deviceId)
                 imageTracker.removeDevice(deviceId)
+                // The phone resends what it shows, copies included, when it's back.
+                deduper.removeDevice(deviceId)
                 // The artwork cache stays: after a reconnect the phone names
                 // pictures it already sent by hash and doesn't send them again.
                 // The phone re-sends everything it is still showing on reconnect.
@@ -196,6 +200,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         activeConnections.removeValue(forKey: deviceId)
         syncingDevices.remove(deviceId)
         imageTracker.removeDevice(deviceId)
+        deduper.removeDevice(deviceId)
         if notifications[deviceId] != nil { notifications[deviceId] = nil }
         if appGlyphs[deviceId] != nil { appGlyphs[deviceId] = nil }
         images.removeDevice(deviceId)
@@ -282,10 +287,13 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     private func dismiss(id: String, deviceId: String, over connection: DeviceConnection?) {
-        connection?.send(packet: NetworkPacket(
-            type: PacketType.notificationRequest,
-            body: ["cancel": id]
-        ))
+        let copies = notifications[deviceId]?.first { $0.id == id }.map { deduper.takeCopies(of: $0) } ?? []
+        for target in [id] + copies {
+            connection?.send(packet: NetworkPacket(
+                type: PacketType.notificationRequest,
+                body: ["cancel": target]
+            ))
+        }
         removeLocally(id: id, deviceId: deviceId)
     }
 
@@ -333,16 +341,36 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         guard let notifId = packet.string(for: "id") else { return }
 
         if isCancel {
+            let listed = notifications[deviceId]?.first { $0.id == notifId }
             removeLocally(id: notifId, deviceId: deviceId)
+            // A copy hidden behind it is still on the phone: listed now, quietly.
+            if let standIn = deduper.removed(id: notifId, deviceId: deviceId, listedItem: listed) {
+                var list = notifications[deviceId] ?? []
+                list.append(standIn)
+                list.sort { $0.date > $1.date }
+                notifications[deviceId] = list
+            }
             return
         }
 
-        let silent = packet.bool(for: "silent")
         let item = Self.notification(from: packet, id: notifId, deviceId: deviceId,
                                      image: images.image(deviceId: deviceId, hash: packet.string(for: "payloadHash")))
         rememberGlyph(of: item)
         var list = notifications[deviceId] ?? []
-        let isUpdate = list.contains { $0.id == notifId }
+        let previous = list.first { $0.id == notifId }
+        let isUpdate = previous != nil
+        // The phone marks an update that shouldn't alert again (a download's
+        // progress, a timer) and the current notifications it sends on
+        // request as silent. The deduper also quiets a repeat of the same
+        // words, and hides a second copy of one already listed.
+        let silent: Bool
+        switch deduper.handle(item, previous: previous, listed: list, silent: packet.bool(for: "silent"), now: Date()) {
+        case .hide:
+            PairfoilLog("[NotificationPlugin] Skipped a copy of a notification from \(item.appName) already shown")
+            return
+        case .list(let alerts):
+            silent = !alerts
+        }
         list.removeAll { $0.id == notifId }
         list.insert(item, at: 0)
         list.sort { $0.date > $1.date }
@@ -353,9 +381,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         let waitForImage = !silent && !suppressNativeDuplicate && item.imageData == nil && Self.expectsImage(packet)
         let token = imageTracker.begin(key, packetId: packet.id, hash: packet.string(for: "payloadHash"), waiting: waitForImage)
 
-        // The phone marks an update that shouldn't alert again (a download's
-        // progress, a timer) and the current notifications it sends on
-        // request as silent. An update still refreshes its banner, quietly.
+        // An update that doesn't alert still refreshes its banner, quietly.
         if silent {
             if isUpdate, !suppressNativeDuplicate { updateDeliveredBanner(item) }
             return

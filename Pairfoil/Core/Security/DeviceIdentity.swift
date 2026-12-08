@@ -3,19 +3,39 @@
 //  Pairfoil
 //
 
+import CryptoKit
 import Foundation
 import Security
 
 /// This Mac's identity. Read on every connection's thread, so it's not tied
 /// to the main actor; what can change after launch is behind a lock.
 nonisolated final class DeviceIdentity: @unchecked Sendable {
-    static let shared: DeviceIdentity = {
+    /// Loaded once, on first use. A failure is kept rather than crashing, so
+    /// Pairfoil can start and say what's wrong (see PairfoilApp).
+    static let loaded: Result<DeviceIdentity, IdentityError> = {
         do {
-            return try DeviceIdentity(storage: .forCurrentProcess)
+            return .success(try DeviceIdentity(storage: .forCurrentProcess))
+        } catch let error as IdentityError {
+            PairfoilLog("[DeviceIdentity] No identity: \(error)")
+            return .failure(error)
         } catch {
-            fatalError("Pairfoil could not create a TLS identity: \(error)")
+            PairfoilLog("[DeviceIdentity] No identity: \(error)")
+            return .failure(.cannotCreate("\(error)"))
         }
     }()
+
+    /// This Mac's identity, or nil if it couldn't be loaded. For the UI, which
+    /// can show something else; the network code uses `shared`.
+    static var current: DeviceIdentity? { try? loaded.get() }
+
+    /// This Mac's identity. Only for code that runs once the services have
+    /// started, which PairfoilApp doesn't do without an identity.
+    static var shared: DeviceIdentity {
+        switch loaded {
+        case .success(let identity): return identity
+        case .failure(let error): preconditionFailure("Used the identity, but there is none: \(error)")
+        }
+    }
 
     let deviceId: String
     var deviceName: String {
@@ -54,6 +74,16 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
             switch self {
             case .keychainUnavailable(let status): return "the keychain didn't give out the identity's passphrase (\(status))"
             case .cannotCreate(let reason): return reason
+            }
+        }
+
+        /// What the user sees. Without an identity Pairfoil can't connect.
+        var userMessage: String {
+            switch self {
+            case .keychainUnavailable:
+                return "Pairfoil couldn't read its certificate's passphrase from your login keychain. Unlock the keychain or allow Pairfoil to use it, then open Pairfoil again."
+            case .cannotCreate:
+                return "Pairfoil couldn't create its certificate. Check that the folder ~/Library/Application Support/Pairfoil can be written to, then open Pairfoil again."
             }
         }
     }
@@ -206,7 +236,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
                     removePlaintextKey(paths: paths)
                 }
             case .legacy:
-                rewrapLegacyBundle(p12Data, paths: paths, store: store)
+                rewrapLegacyBundle(p12Data, identity: identity, paths: paths, store: store)
             }
             return .success(identity)
         }
@@ -216,20 +246,26 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
     }
 
     /// Re-wraps a bundle protected by a password shared by every install with
-    /// a random passphrase. Needs the old plaintext key to export again.
-    private static func rewrapLegacyBundle(_ p12Data: Data, paths: Paths, store: (any IdentityPassphraseStore)?) {
-        guard FileManager.default.fileExists(atPath: paths.key.path) else { return }
+    /// a random passphrase. Same key and certificate, so peers see no change.
+    private static func rewrapLegacyBundle(_ p12Data: Data, identity: SecIdentity, paths: Paths, store: (any IdentityPassphraseStore)?) {
         let fresh = newPassphrase()
-        exportPKCS12(paths: paths, passphrase: fresh)
+        guard let parts = try? SelfSignedIdentity.keyAndCertificate(of: identity),
+              let rewrapped = try? SelfSignedIdentity.makePKCS12(key: parts.key, certificate: parts.certificate,
+                                                                 passphrase: fresh, friendlyName: "Pairfoil"),
+              importPKCS12(rewrapped, passphrase: fresh) != nil else {
+            PairfoilLog("[DeviceIdentity] Couldn't re-wrap the identity; keeping the old one")
+            return
+        }
         // The bundle and its passphrase change together, or not at all: a new
         // bundle without its passphrase couldn't be opened at the next launch.
-        let rewrapped = (try? Data(contentsOf: paths.p12)) ?? Data()
-        guard importPKCS12(rewrapped, passphrase: fresh) != nil,
+        guard (try? rewrapped.write(to: paths.p12, options: .atomic)) != nil,
               storePassphrase(fresh, p12: rewrapped, paths: paths, store: store) else {
             PairfoilLog("[DeviceIdentity] Couldn't re-wrap the identity; keeping the old one")
             try? p12Data.write(to: paths.p12, options: .atomic)
+            restrictPermissions(paths: paths)
             return
         }
+        restrictPermissions(paths: paths)
         removePlaintextKey(paths: paths)
     }
 
@@ -281,64 +317,37 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
 
     // MARK: - Creating an identity
 
-    /// Creates a fresh key, certificate and bundle, and returns the new device ID.
+    /// Creates a fresh key, certificate and bundle, and returns the new device
+    /// ID. All in-process: nothing to launch, so nothing that can be missing.
     private static func generateIdentity(paths: Paths, store: (any IdentityPassphraseStore)?) throws -> (identity: SecIdentity, deviceId: String) {
         let newId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let passphrase = newPassphrase()
+        let key = P256.Signing.PrivateKey()
 
-        runOpenSSL([
-            ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", paths.key.path],
-            ["req", "-new", "-x509", "-key", paths.key.path, "-out", paths.cert.path, "-days", "3650",
-             "-subj", "/CN=\(newId)/O=KDE/OU=KDE Connect"],
-            pkcs12Export(paths)
-        ], passphrase: passphrase)
-        restrictPermissions(paths: paths)
-
-        guard let p12 = try? Data(contentsOf: paths.p12),
-              let identity = importPKCS12(p12, passphrase: passphrase) else {
-            throw IdentityError.cannotCreate("openssl didn't produce a usable identity")
+        let p12: Data
+        do {
+            let certificate = try SelfSignedIdentity.makeCertificate(commonName: newId, key: key)
+            p12 = try SelfSignedIdentity.makePKCS12(key: key, certificate: certificate,
+                                                    passphrase: passphrase, friendlyName: newId)
+        } catch {
+            throw IdentityError.cannotCreate("couldn't build the certificate (\(error))")
         }
+        // Check it opens before anything depends on it.
+        guard let identity = importPKCS12(p12, passphrase: passphrase) else {
+            throw IdentityError.cannotCreate("the new identity didn't open")
+        }
+        do {
+            try p12.write(to: paths.p12, options: .atomic)
+        } catch {
+            throw IdentityError.cannotCreate("couldn't save the identity: \(error.localizedDescription)")
+        }
+        restrictPermissions(paths: paths)
         guard storePassphrase(passphrase, p12: p12, paths: paths, store: store) else {
             throw IdentityError.cannotCreate("couldn't store the identity's passphrase")
         }
-        // The bundle opens with a stored passphrase, so the plaintext key has
-        // done its job.
+        // Left over from an earlier identity made with openssl.
         removePlaintextKey(paths: paths)
         return (identity, newId)
-    }
-
-    private static func exportPKCS12(paths: Paths, passphrase: String) {
-        runOpenSSL([pkcs12Export(paths)], passphrase: passphrase)
-        restrictPermissions(paths: paths)
-    }
-
-    private static func pkcs12Export(_ paths: Paths) -> [String] {
-        ["pkcs12", "-export", "-in", paths.cert.path, "-inkey", paths.key.path, "-out", paths.p12.path,
-         "-passout", "env:PAIRFOIL_P12_PASS"]
-    }
-
-    /// Runs /usr/bin/openssl once per step, stopping at the first failure. No
-    /// shell is involved; the passphrase goes through the environment so it
-    /// never shows in the process list. The key's 0600 comes from
-    /// restrictPermissions afterwards, and the folder is already 0700.
-    private static func runOpenSSL(_ steps: [[String]], passphrase: String) {
-        for arguments in steps {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
-            process.arguments = arguments
-            process.environment = ["PAIRFOIL_P12_PASS": passphrase]
-            do {
-                try process.run()
-                process.waitUntilExit()
-            } catch {
-                PairfoilLog("[DeviceIdentity] openssl failed to launch: \(error)")
-                return
-            }
-            guard process.terminationStatus == 0 else {
-                PairfoilLog("[DeviceIdentity] openssl \(arguments[0]) exited with \(process.terminationStatus)")
-                return
-            }
-        }
     }
 
     // MARK: - Files

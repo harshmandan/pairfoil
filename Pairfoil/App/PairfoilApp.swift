@@ -45,8 +45,14 @@ struct PairfoilApp: App {
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
 
         QuitOnTerminateSignal.install()
-        // Eagerly initialize identity on main thread
-        _ = DeviceIdentity.shared
+        // Load the identity now, on the main thread, before anything connects.
+        // Without one nothing can connect, so say why and start only the
+        // updater, which may bring the fix.
+        if case .failure(let error) = DeviceIdentity.loaded {
+            PairfoilAppModel.shared.identityProblem = error.userMessage
+            UpdateController.shared.start()
+            return
+        }
         PairfoilService.shared.start()
         ShareInbox.shared.start()
         // Look for a newer release once a day

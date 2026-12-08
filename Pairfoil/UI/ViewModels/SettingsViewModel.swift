@@ -15,9 +15,9 @@ import ServiceManagement
 final class SettingsViewModel {
     static let shared = SettingsViewModel()
 
-    var deviceName: String = DeviceIdentity.shared.deviceName
-    var deviceId: String = DeviceIdentity.shared.deviceId
-    var certificateFingerprint: String = DeviceIdentity.shared.certificateFingerprint
+    var deviceName: String = DeviceIdentity.current?.deviceName ?? ""
+    var deviceId: String = DeviceIdentity.current?.deviceId ?? ""
+    var certificateFingerprint: String = DeviceIdentity.current?.certificateFingerprint ?? ""
     var pairedDevices: [PairedDevice] = []
     var launchAtLogin: Bool = false
     var tailscaleStatus: TailscaleStatus = .notInstalled
@@ -45,9 +45,9 @@ final class SettingsViewModel {
 
     func refresh() {
         guard !isMockMode else { return }
-        self.deviceName = DeviceIdentity.shared.deviceName
-        self.deviceId = DeviceIdentity.shared.deviceId
-        self.certificateFingerprint = DeviceIdentity.shared.certificateFingerprint
+        self.deviceName = DeviceIdentity.current?.deviceName ?? ""
+        self.deviceId = DeviceIdentity.current?.deviceId ?? ""
+        self.certificateFingerprint = DeviceIdentity.current?.certificateFingerprint ?? ""
         reloadPairedDevices()
         self.checkLaunchAtLoginStatus()
     }
@@ -56,8 +56,10 @@ final class SettingsViewModel {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         self.deviceName = trimmed
-        DeviceIdentity.shared.deviceName = trimmed
         UserDefaults.standard.set(trimmed, forKey: "pairfoil_device_name")
+        // Without an identity nothing is running to advertise the new name.
+        guard let identity = DeviceIdentity.current else { return }
+        identity.deviceName = trimmed
         PairfoilService.shared.refreshAdvertisement()
     }
 
@@ -78,7 +80,7 @@ final class SettingsViewModel {
     }
 
     /// Port the TCP listener actually bound, which peers dial back on.
-    var listeningPort: Int { DeviceIdentity.shared.advertisedTCPPort }
+    var listeningPort: Int { DeviceIdentity.current?.advertisedTCPPort ?? 0 }
 
     private func reloadPairedDevices() {
         self.pairedDevices = TrustStore.shared.pairedDevices.values

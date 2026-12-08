@@ -59,8 +59,6 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     /// The art each device's current track points to, as the phone names it.
     private var albumArtURLs: [String: String] = [:]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {
         requestState(connection: connection)
     }
@@ -79,8 +77,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.mpris,
-              let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
         if packet.body["playerList"] != nil {
             let playerList = packet.stringArray(for: "playerList")
@@ -90,10 +87,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
             if let chosen = chosenPlayer[deviceId], !playerList.contains(chosen) { chosenPlayer[deviceId] = nil }
             // Each player answers for itself, so a new one is asked directly.
             for player in playerList where !known.contains(player) {
-                connection.send(packet: NetworkPacket(
-                    type: PacketType.mprisRequest,
-                    body: ["player": player, "requestNowPlaying": true, "requestVolume": true]
-                ))
+                requestNowPlaying(of: player, connection: connection)
             }
             if playerList.isEmpty {
                 nowPlaying.removeValue(forKey: deviceId)
@@ -108,17 +102,13 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
         if let title = packet.string(for: "title") { state.title = title }
         if let artist = packet.string(for: "artist") { state.artist = artist }
         if let album = packet.string(for: "album") { state.album = album }
-
-        if packet.body["length"] != nil { state.length = packet.int(for: "length") }
-        if packet.body["pos"] != nil { state.position = packet.int(for: "pos") }
-        if packet.body["volume"] != nil { state.volume = packet.int(for: "volume") }
-        if packet.body["isPlaying"] != nil { state.isPlaying = packet.bool(for: "isPlaying") }
-
-        if packet.body["canPlay"] != nil { state.canPlay = packet.bool(for: "canPlay") }
-        if packet.body["canPause"] != nil { state.canPause = packet.bool(for: "canPause") }
-        if packet.body["canGoNext"] != nil { state.canGoNext = packet.bool(for: "canGoNext") }
-        if packet.body["canGoPrevious"] != nil { state.canGoPrevious = packet.bool(for: "canGoPrevious") }
-        if packet.body["canSeek"] != nil { state.canSeek = packet.bool(for: "canSeek") }
+        let ints: [(String, WritableKeyPath<NowPlaying, Int>)] = [("length", \.length), ("pos", \.position), ("volume", \.volume)]
+        for (key, field) in ints where packet.body[key] != nil { state[keyPath: field] = packet.int(for: key) }
+        let bools: [(String, WritableKeyPath<NowPlaying, Bool>)] = [
+            ("isPlaying", \.isPlaying), ("canPlay", \.canPlay), ("canPause", \.canPause),
+            ("canGoNext", \.canGoNext), ("canGoPrevious", \.canGoPrevious), ("canSeek", \.canSeek),
+        ]
+        for (key, field) in bools where packet.body[key] != nil { state[keyPath: field] = packet.bool(for: key) }
 
         playerStates[deviceId, default: [:]][player] = state
         if let url = packet.string(for: "albumArtUrl"), !packet.bool(for: "transferringAlbumArt") {
@@ -167,12 +157,14 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
         guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
         chosenPlayer[deviceId] = player
         showCurrentPlayer(deviceId: deviceId, connection: connection)
-        if let player {
-            connection.send(packet: NetworkPacket(
-                type: PacketType.mprisRequest,
-                body: ["player": player, "requestNowPlaying": true, "requestVolume": true]
-            ))
-        }
+        if let player { requestNowPlaying(of: player, connection: connection) }
+    }
+
+    private func requestNowPlaying(of player: String, connection: DeviceConnection) {
+        connection.send(packet: NetworkPacket(
+            type: PacketType.mprisRequest,
+            body: ["player": player, "requestNowPlaying": true, "requestVolume": true]
+        ))
     }
 
     func handlePayload(connection: DeviceConnection, packet: NetworkPacket, fileURL: URL) {
@@ -211,25 +203,21 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
 
     /// Sends a transport action: Play, Pause, PlayPause, Next or Previous.
     func sendAction(_ action: String, connection: DeviceConnection) {
-        var body: [String: Any] = ["action": action]
-        if let player = currentPlayer(connection: connection) {
-            body["player"] = player
-        }
-        connection.send(packet: NetworkPacket(type: PacketType.mprisRequest, body: body))
+        sendToShownPlayer(["action": action], connection: connection)
     }
 
     func setVolume(_ volume: Int, connection: DeviceConnection) {
-        var body: [String: Any] = ["setVolume": max(0, min(100, volume))]
-        if let player = currentPlayer(connection: connection) {
-            body["player"] = player
-        }
-        connection.send(packet: NetworkPacket(type: PacketType.mprisRequest, body: body))
+        sendToShownPlayer(["setVolume": max(0, min(100, volume))], connection: connection)
     }
 
     /// Moves to a position in the track, in milliseconds. The phone takes
     /// only an absolute position; it ignores a relative `Seek`.
     func setPosition(milliseconds: Int, connection: DeviceConnection) {
-        var body: [String: Any] = ["SetPosition": max(0, milliseconds)]
+        sendToShownPlayer(["SetPosition": max(0, milliseconds)], connection: connection)
+    }
+
+    private func sendToShownPlayer(_ body: [String: Any], connection: DeviceConnection) {
+        var body = body
         if let player = currentPlayer(connection: connection) {
             body["player"] = player
         }

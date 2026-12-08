@@ -159,22 +159,18 @@ private struct NotificationRow: View {
             } else if !notification.conversation.isEmpty {
                 ConversationText(notification: notification)
                     .lineLimit(isLong && !isExpanded ? 4 : nil)
-                if isLong {
-                    Button(isExpanded ? "Show Less" : "Show More") { isExpanded.toggle() }
-                        .buttonStyle(.link)
-                        .font(.callout)
-                }
             } else if !notification.text.isEmpty {
                 // The message is the content, so it isn't greyed out.
                 Text(notification.text)
                     .textSelection(.enabled)
                     .lineLimit(isLong && !isExpanded ? 4 : nil)
                     .fixedSize(horizontal: false, vertical: true)
-                if isLong {
-                    Button(isExpanded ? "Show Less" : "Show More") { isExpanded.toggle() }
-                        .buttonStyle(.link)
-                        .font(.callout)
-                }
+            }
+            // Long text is never empty, so this follows either kind of message.
+            if isLong, !notification.isRedacted {
+                Button(isExpanded ? "Show Less" : "Show More") { isExpanded.toggle() }
+                    .buttonStyle(.link)
+                    .font(.callout)
             }
 
             if isReplying {

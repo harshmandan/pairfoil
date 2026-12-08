@@ -14,7 +14,6 @@ final class FindMyPhonePlugin: PairfoilPlugin, @unchecked Sendable {
     init() {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.findmyphoneRequest else { return }
         let name = connection.peerDeviceInfo?.deviceName ?? "Your phone"
         Task { @MainActor in MacRinger.shared.toggle(from: name) }
     }

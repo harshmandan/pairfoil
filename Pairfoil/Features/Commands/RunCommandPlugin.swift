@@ -9,13 +9,8 @@ import Foundation
 import Combine
 
 final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.runcommandRequest
-    static let runCommandType = PacketType.runcommand
-    static let outputType = PacketType.runcommandOutput
 
-    var supportedPacketTypes: [String] {
-        [Self.requestType]
-    }
+    let supportedPacketTypes = [PacketType.runcommandRequest]
 
     @Published private(set) var commands: [RemoteCommand] = []
     @Published private(set) var commandLogs: [String: [String]] = [:]
@@ -106,34 +101,31 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
     // MARK: - Command Management
 
     func addCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            self.commands.append(command)
-            self.saveCommands()
-        }
-        if let conn = connection {
-            sendConfig(to: conn)
-        }
+        edit(connection: connection) { $0.append(command); return true }
     }
 
     func removeCommand(id: String, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            self.commands.removeAll(where: { $0.id == id })
-            self.saveCommands()
-        }
-        if let conn = connection {
-            sendConfig(to: conn)
-        }
+        edit(connection: connection) { $0.removeAll(where: { $0.id == id }); return true }
     }
 
     func updateCommand(_ command: RemoteCommand, connection: DeviceConnection? = nil) {
-        lock.withLock {
-            if let index = self.commands.firstIndex(where: { $0.id == command.id }) {
-                self.commands[index] = command
-                self.saveCommands()
-            }
+        edit(connection: connection) { commands in
+            guard let index = commands.firstIndex(where: { $0.id == command.id }) else { return false }
+            commands[index] = command
+            return true
         }
-        if let conn = connection {
-            sendConfig(to: conn)
+    }
+
+    /// Saves the list if `change` returns true, then sends it to `connection`.
+    private func edit(connection: DeviceConnection?, _ change: (inout [RemoteCommand]) -> Bool) {
+        lock.withLock {
+            var edited = commands
+            guard change(&edited) else { return }
+            commands = edited
+            saveCommands()
+        }
+        if let connection {
+            sendConfig(to: connection)
         }
     }
 
@@ -172,7 +164,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         }
 
         let packet = NetworkPacket(
-            type: Self.runCommandType,
+            type: PacketType.runcommand,
             body: [
                 "commandList": AnyCodable(jsonString),
                 // The phone's Add Command button sends {"setup": true},
@@ -202,7 +194,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
 
         if let conn = connection {
             let startPacket = NetworkPacket(
-                type: Self.outputType,
+                type: PacketType.runcommandOutput,
                 body: [
                     "commandStarted": AnyCodable(true),
                     "command": AnyCodable(command.command),
@@ -269,7 +261,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
                     self?.appendLog(commandId: command.id, line: isError ? "stderr: \(line)" : line)
                 }
             }
-            connection?.send(packet: NetworkPacket(type: Self.outputType, body: [
+            connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
                 "commandOutput": AnyCodable(true),
                 "stdout": AnyCodable(isError ? [] : lines),
                 "stderr": AnyCodable(isError ? lines : []),
@@ -284,7 +276,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         DispatchQueue.main.async {
             self.appendLog(commandId: command.id, line: "■ Finished with exit code \(exitCode)")
         }
-        connection?.send(packet: NetworkPacket(type: Self.outputType, body: [
+        connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
             "commandFinished": AnyCodable(true),
             "success": AnyCodable(exitCode == 0),
             "exitCode": AnyCodable(Int(exitCode)),

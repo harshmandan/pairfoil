@@ -36,8 +36,6 @@ final class RemoteVolumePlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     /// Sinks per device id.
     @Published private(set) var sinks: [String: [AudioSink]] = [:]
 
-    init() {}
-
     func onConnected(connection: DeviceConnection) {
         requestSinks(connection: connection)
     }
@@ -51,8 +49,7 @@ final class RemoteVolumePlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.systemvolume,
-              let deviceId = connection.peerDeviceInfo?.deviceId else { return }
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else { return }
 
         // Full list refresh.
         let listed = packet.objectArray(for: "sinkList")
@@ -101,14 +98,6 @@ final class RemoteVolumePlugin: ObservableObject, PairfoilPlugin, @unchecked Sen
         let packet = NetworkPacket(
             type: PacketType.systemvolumeRequest,
             body: ["name": sinkName, "volume": volume]
-        )
-        connection.send(packet: packet)
-    }
-
-    func setMuted(sinkName: String, muted: Bool, connection: DeviceConnection) {
-        let packet = NetworkPacket(
-            type: PacketType.systemvolumeRequest,
-            body: ["name": sinkName, "muted": muted]
         )
         connection.send(packet: packet)
     }

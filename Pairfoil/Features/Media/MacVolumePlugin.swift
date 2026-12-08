@@ -14,20 +14,16 @@ import CoreAudio
 import Foundation
 
 nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.systemvolumeRequest
-    static let reportType = PacketType.systemvolume
     /// The one sink the phone sees: whichever device is the Mac's output.
     private static let sinkName = "default"
 
-    let supportedPacketTypes = [requestType]
+    let supportedPacketTypes = [PacketType.systemvolumeRequest]
 
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.macvolume")
     private var connections: [String: DeviceConnection] = [:]
     private var listening = false
     private var watchedDevice: AudioObjectID?
     private var lastSent: (volume: Int, muted: Bool)?
-
-    init() {}
 
     /// KDE Connect on Android never asks for the list; like desktop KDE
     /// Connect, the Mac sends it as soon as the phone connects.
@@ -46,7 +42,6 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == Self.requestType else { return }
         queue.async {
             if packet.has("requestSinks") {
                 PairfoilLog("[MacVolume] \(connection.peerDeviceInfo?.deviceName ?? "Phone") asked for this Mac's volume")
@@ -69,7 +64,7 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
 
     private func sinkList() -> NetworkPacket {
         let device = SystemAudio.defaultOutputDevice()
-        let volume = device.flatMap(SystemAudio.volume(of:)).map { Int(($0 * 100).rounded()) } ?? 0
+        let volume = device.flatMap(SystemAudio.volumePercent(of:)) ?? 0
         let muted = device.flatMap(SystemAudio.isMuted) ?? false
         lastSent = (volume, muted)
         let sink: [String: Any] = [
@@ -80,17 +75,17 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
             "maxVolume": 100,
             "enabled": true,
         ]
-        return NetworkPacket(type: Self.reportType, body: ["sinkList": [sink]])
+        return NetworkPacket(type: PacketType.systemvolume, body: ["sinkList": [sink]])
     }
 
     /// Sends the current volume to every connected phone, if it changed.
     private func reportChange() {
         guard let device = SystemAudio.defaultOutputDevice() else { return }
-        let volume = SystemAudio.volume(of: device).map { Int(($0 * 100).rounded()) } ?? 0
+        let volume = SystemAudio.volumePercent(of: device) ?? 0
         let muted = SystemAudio.isMuted(device) ?? false
         guard lastSent?.volume != volume || lastSent?.muted != muted else { return }
         lastSent = (volume, muted)
-        let packet = NetworkPacket(type: Self.reportType, body: ["name": Self.sinkName, "volume": volume, "muted": muted])
+        let packet = NetworkPacket(type: PacketType.systemvolume, body: ["name": Self.sinkName, "volume": volume, "muted": muted])
         for connection in connections.values { connection.send(packet: packet) }
     }
 

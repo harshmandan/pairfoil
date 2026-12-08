@@ -68,8 +68,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.battery,
-              let deviceId = connection.peerDeviceInfo?.deviceId else {
+        guard let deviceId = connection.peerDeviceInfo?.deviceId else {
             return
         }
 

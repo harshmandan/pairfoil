@@ -12,8 +12,6 @@ final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
     init() {}
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.ping else { return }
-
         let message = packet.string(for: "message") ?? "Ping!"
         let deviceName = connection.peerDeviceInfo?.deviceName ?? "Device"
 
@@ -35,12 +33,8 @@ final class PingPlugin: PairfoilPlugin, @unchecked Sendable {
         }
     }
 
-    func sendPing(to connection: DeviceConnection, message: String? = nil) {
-        var body: [String: Any] = [:]
-        if let msg = message, !msg.isEmpty {
-            body["message"] = msg
-        }
-        let packet = NetworkPacket(type: PacketType.ping, body: body)
+    func sendPing(to connection: DeviceConnection) {
+        let packet = NetworkPacket(type: PacketType.ping, body: [:])
         connection.send(packet: packet)
     }
 }

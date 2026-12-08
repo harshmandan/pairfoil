@@ -8,32 +8,16 @@
 import Foundation
 
 nonisolated struct SMSAttachment: Identifiable, Sendable, Equatable {
-    let id: String
+    var id: String { "\(partId)_\(uniqueIdentifier)" }
     let partId: Int64
     let mimeType: String
-    let encodedThumbnail: String?
+    var encodedThumbnail: String? = nil
     let uniqueIdentifier: String
     var localURL: URL?
-
-    init(
-        partId: Int64,
-        mimeType: String,
-        encodedThumbnail: String? = nil,
-        uniqueIdentifier: String,
-        localURL: URL? = nil
-    ) {
-        self.id = "\(partId)_\(uniqueIdentifier)"
-        self.partId = partId
-        self.mimeType = mimeType
-        self.encodedThumbnail = encodedThumbnail
-        self.uniqueIdentifier = uniqueIdentifier
-        self.localURL = localURL
-    }
 }
 
 nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
-    let id: UUID
-    let event: Int
+    var id = UUID()
     let body: String
     let addresses: [String]
     let date: Date
@@ -42,8 +26,8 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
     let threadId: Int64
     let read: Bool
     /// The SIM it went through (`sub_id`), when the phone knows.
-    let subId: Int64?
-    var attachments: [SMSAttachment]
+    var subId: Int64? = nil
+    var attachments: [SMSAttachment] = []
     /// The phone's own ID for it (`_id`); nil for one Pairfoil added while
     /// sending, before the phone reported it. SMS and MMS number theirs
     /// separately, so it's paired with the date to name one message.
@@ -73,33 +57,8 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         isOutgoing ? nil : addresses.first
     }
 
-    init(
-        id: UUID = UUID(),
-        event: Int = 1,
-        body: String,
-        addresses: [String],
-        date: Date,
-        type: Int,
-        threadId: Int64,
-        read: Bool,
-        subId: Int64? = nil,
-        attachments: [SMSAttachment] = []
-    ) {
-        self.id = id
-        self.event = event
-        self.body = body
-        self.addresses = addresses
-        self.date = date
-        self.type = type
-        self.threadId = threadId
-        self.read = read
-        self.subId = subId
-        self.attachments = attachments
-    }
-
     nonisolated static func from(dictionary dict: [String: Any]) -> SMSMessage? {
         let body = (dict["body"] as? String) ?? ""
-        let event = integer(dict["event"]).map(Int.init) ?? 1
         let type = integer(dict["type"]).map(Int.init) ?? 1
         let threadId = integer(dict["thread_id"]) ?? 0
 
@@ -144,7 +103,6 @@ nonisolated struct SMSMessage: Identifiable, Sendable, Equatable {
         }
 
         var message = SMSMessage(
-            event: event,
             body: body,
             addresses: addressList,
             date: date,

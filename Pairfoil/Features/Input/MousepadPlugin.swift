@@ -8,20 +8,13 @@
 import Foundation
 
 final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.mousepadRequest
-    static let keyboardStateType = PacketType.mousepadKeyboardstate
-    static let echoType = PacketType.mousepadEcho
 
-    var supportedPacketTypes: [String] {
-        [Self.requestType]
-    }
-
-    init() {}
+    let supportedPacketTypes = [PacketType.mousepadRequest]
 
     func onConnected(connection: DeviceConnection) {
         // Announce that we support keyboard input
         let packet = NetworkPacket(
-            type: Self.keyboardStateType,
+            type: PacketType.mousepadKeyboardstate,
             body: ["state": AnyCodable(true)]
         )
         connection.send(packet: packet)
@@ -29,15 +22,13 @@ final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == Self.requestType else { return }
-
         // Synthesize input event
         InputSynthesizer.shared.handlePacket(packet)
 
         // Send ack if requested
         if packet.bool(for: "sendAck") == true {
             let echo = NetworkPacket(
-                type: Self.echoType,
+                type: PacketType.mousepadEcho,
                 body: ["isAck": AnyCodable(true)]
             )
             connection.send(packet: echo)

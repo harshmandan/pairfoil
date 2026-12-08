@@ -12,11 +12,6 @@ struct SignalStrength: Sendable, Equatable {
     /// 0...4, as reported by the peer.
     let strength: Int
 
-    init(networkType: String, strength: Int) {
-        self.networkType = networkType
-        self.strength = strength
-    }
-
     /// Short label for the menu bar, e.g. "LTE" or "5G".
     var shortLabel: String {
         networkType.isEmpty || networkType == "Unknown" ? "Cellular" : networkType
@@ -49,8 +44,7 @@ final class ConnectivityReportPlugin: ObservableObject, PairfoilPlugin, @uncheck
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == PacketType.connectivityReport,
-              let deviceId = connection.peerDeviceInfo?.deviceId,
+        guard let deviceId = connection.peerDeviceInfo?.deviceId,
               let strengths = packet.object(for: "signalStrengths") else { return }
 
         var parsed: [Int64: SignalStrength] = [:]

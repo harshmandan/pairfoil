@@ -41,89 +41,35 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             .sink { [weak self] _ in self?.applySyncSettings() }
     }
 
+    private static let replyAction = "PAIRFOIL_REPLY_ACTION"
+    private static let dismissAction = "PAIRFOIL_DISMISS_ACTION"
+    private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
+    private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
+    private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
+
     private func setupNotificationCategories() {
-        let replyAction = UNTextInputNotificationAction(
-            identifier: "PAIRFOIL_REPLY_ACTION",
-            title: "Reply",
-            options: [],
-            textInputButtonTitle: "Send",
-            textInputPlaceholder: "Type a reply..."
-        )
-
-        let dismissAction = UNNotificationAction(
-            identifier: "PAIRFOIL_DISMISS_ACTION",
-            title: "Dismiss on Phone",
-            options: [.destructive]
-        )
-
+        let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: "Reply", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Type a reply...")
+        let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: "Dismiss on Phone", options: [.destructive])
+        let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: "Copy Code", options: [])
+        func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
+            UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
+        }
         // Reply is offered only where the phone offered it; typing into a
         // field that goes nowhere loses the text.
-        let category = UNNotificationCategory(
-            identifier: Self.plainCategory,
-            actions: [dismissAction],
-            intentIdentifiers: [],
-            options: []
-        )
-        let replyCategory = UNNotificationCategory(
-            identifier: Self.replyCategory,
-            actions: [replyAction, dismissAction],
-            intentIdentifiers: [],
-            options: []
-        )
-
-        let acceptAction = UNNotificationAction(
-            identifier: "PAIRFOIL_PAIR_ACCEPT_ACTION",
-            title: "Accept",
-            options: [.foreground]
-        )
-
-        let rejectAction = UNNotificationAction(
-            identifier: "PAIRFOIL_PAIR_REJECT_ACTION",
-            title: "Reject",
-            options: [.destructive]
-        )
-
-        let pairCategory = UNNotificationCategory(
-            identifier: "PAIRFOIL_PAIR_REQUEST_CATEGORY",
-            actions: [acceptAction, rejectAction],
-            intentIdentifiers: [],
-            options: []
-        )
-
-        let copyCodeAction = UNNotificationAction(
-            identifier: "PAIRFOIL_COPY_CODE_ACTION",
-            title: "Copy Code",
-            options: []
-        )
-
-        let codeCategory = UNNotificationCategory(
-            identifier: Self.codeCategory,
-            actions: [copyCodeAction, dismissAction],
-            intentIdentifiers: [],
-            options: []
-        )
-        let codeReplyCategory = UNNotificationCategory(
-            identifier: Self.codeReplyCategory,
-            actions: [copyCodeAction, replyAction, dismissAction],
-            intentIdentifiers: [],
-            options: []
-        )
-
-        let muteAction = UNNotificationAction(
-            identifier: TelephonyPlugin.muteAction,
-            title: "Mute Ringer",
-            options: []
-        )
-
-        let callCategory = UNNotificationCategory(
-            identifier: TelephonyPlugin.callCategory,
-            actions: [muteAction],
-            intentIdentifiers: [],
-            options: []
-        )
-
-        UNUserNotificationCenter.current().setNotificationCategories(
-            [category, replyCategory, codeCategory, codeReplyCategory, pairCategory, callCategory])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            category(Self.plainCategory, [dismiss]),
+            category(Self.replyCategory, [reply, dismiss]),
+            category(Self.codeCategory, [copyCode, dismiss]),
+            category(Self.codeReplyCategory, [copyCode, reply, dismiss]),
+            category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
+                UNNotificationAction(identifier: Self.pairAcceptAction, title: "Accept", options: [.foreground]),
+                UNNotificationAction(identifier: Self.pairRejectAction, title: "Reject", options: [.destructive])
+            ]),
+            category(TelephonyPlugin.callCategory, [
+                UNNotificationAction(identifier: TelephonyPlugin.muteAction, title: "Mute Ringer", options: [])
+            ])
+        ])
     }
 
     /// How long after asking for the phone's notifications they're all in,
@@ -250,11 +196,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     func reply(to notification: PhoneNotification, text: String) {
         guard let replyId = notification.replyId,
               let connection = activeConnections[notification.deviceId] else { return }
+        sendReply(replyId: replyId, text: text, deviceId: notification.deviceId, over: connection)
+    }
+
+    private func sendReply(replyId: String, text: String, deviceId: String, over connection: DeviceConnection) {
         connection.send(packet: NetworkPacket(
             type: PacketType.notificationReply,
             body: ["requestReplyId": replyId, "message": text]
         ))
-        PairfoilLog("[NotificationPlugin] Sent notification reply to \(notification.deviceId)")
+        PairfoilLog("[NotificationPlugin] Sent notification reply to \(deviceId)")
     }
 
     // MARK: - App glyphs
@@ -308,13 +258,15 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// Asks the phone to dismiss a notification; the phone confirms with a cancel packet.
     func dismiss(_ notification: PhoneNotification) {
-        if let connection = activeConnections[notification.deviceId] {
-            connection.send(packet: NetworkPacket(
-                type: PacketType.notificationRequest,
-                body: ["cancel": notification.id]
-            ))
-        }
-        removeLocally(id: notification.id, deviceId: notification.deviceId)
+        dismiss(id: notification.id, deviceId: notification.deviceId, over: activeConnections[notification.deviceId])
+    }
+
+    private func dismiss(id: String, deviceId: String, over connection: DeviceConnection?) {
+        connection?.send(packet: NetworkPacket(
+            type: PacketType.notificationRequest,
+            body: ["cancel": id]
+        ))
+        removeLocally(id: id, deviceId: deviceId)
     }
 
     /// Puts a verification code on the clipboard.
@@ -555,18 +507,19 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             // Keep the source until scheduling has finished: the system moves
             // the file when adding the request, not when creating the attachment.
             defer { prepared?.removeSource() }
-            guard let self, self.imageTracker.currentToken(for: key) == token,
-                  self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true,
-                  TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true,
-                  !NativeNotificationFilter.shouldSuppress(item) else { return }
+            guard let self else { return }
+            @MainActor func isStillWanted() -> Bool {
+                self.imageTracker.currentToken(for: key) == token
+                    && self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true
+                    && TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true
+                    && !NativeNotificationFilter.shouldSuppress(item)
+            }
+            guard isStillWanted() else { return }
             do {
                 try await UNUserNotificationCenter.current().add(request)
             } catch {
                 PairfoilLog("[NotificationPlugin] Failed to display notification: \(error)")
-                guard prepared != nil, self.imageTracker.currentToken(for: key) == token,
-                      self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true,
-                      TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true,
-                      !NativeNotificationFilter.shouldSuppress(item) else { return }
+                guard prepared != nil, isStillWanted() else { return }
                 // A rejected attachment must not suppress the text notification.
                 content.attachments = []
                 let fallback = UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil)
@@ -599,7 +552,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             return
         }
 
-        if response.actionIdentifier == "PAIRFOIL_PAIR_ACCEPT_ACTION" {
+        if response.actionIdentifier == Self.pairAcceptAction {
             let info = response.notification.request.content.userInfo
             let deviceId = info["deviceId"] as? String ?? ""
             let fingerprint = info["fingerprint"] as? String
@@ -608,7 +561,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             }
             completionHandler()
             return
-        } else if response.actionIdentifier == "PAIRFOIL_PAIR_REJECT_ACTION" {
+        } else if response.actionIdentifier == Self.pairRejectAction {
             DispatchQueue.main.async {
                 PairfoilService.shared.rejectIncomingPairRequest()
             }
@@ -626,7 +579,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         }
 
         // Copying needs no connection: the code is in the notification.
-        if response.actionIdentifier == "PAIRFOIL_COPY_CODE_ACTION" {
+        if response.actionIdentifier == Self.copyCodeAction {
             if let code = userInfo["code"] as? String, !code.isEmpty {
                 Self.copyToPasteboard(code)
             }
@@ -691,26 +644,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
         if let textResponse = response as? UNTextInputNotificationResponse,
            let replyId = userInfo["replyId"] as? String, !replyId.isEmpty {
-            let replyText = textResponse.userText
-            let replyPacket = NetworkPacket(
-                type: PacketType.notificationReply,
-                body: [
-                    "requestReplyId": replyId,
-                    "message": replyText
-                ]
-            )
-            connection.send(packet: replyPacket)
-            PairfoilLog("[NotificationPlugin] Sent a notification reply to \(deviceId)")
-        } else if response.actionIdentifier == "PAIRFOIL_DISMISS_ACTION" {
-            if let notifId = userInfo["notifId"] as? String {
-                let dismissPacket = NetworkPacket(
-                    type: PacketType.notificationRequest,
-                    body: ["cancel": notifId]
-                )
-                connection.send(packet: dismissPacket)
-                removeLocally(id: notifId, deviceId: deviceId)
-                PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
-            }
+            sendReply(replyId: replyId, text: textResponse.userText, deviceId: deviceId, over: connection)
+        } else if response.actionIdentifier == Self.dismissAction,
+                  let notifId = userInfo["notifId"] as? String {
+            dismiss(id: notifId, deviceId: deviceId, over: connection)
+            PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
         }
 
         completionHandler()

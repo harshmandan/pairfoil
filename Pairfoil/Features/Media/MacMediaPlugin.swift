@@ -18,11 +18,9 @@
 import Foundation
 
 nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
-    static let requestType = PacketType.mprisRequest
-    static let reportType = PacketType.mpris
     static let playerName = "This Mac"
 
-    let supportedPacketTypes = [requestType]
+    let supportedPacketTypes = [PacketType.mprisRequest]
 
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.macmedia")
     private var connections: [String: DeviceConnection] = [:]
@@ -57,14 +55,13 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == Self.requestType else { return }
         queue.async { self.handle(packet, from: connection) }
     }
 
     private func handle(_ packet: NetworkPacket, from connection: DeviceConnection) {
         if packet.bool(for: "requestPlayerList") || packet.string(for: "player") != Self.playerName {
             PairfoilLog("[MacMedia] \(connection.peerDeviceInfo?.deviceName ?? "Phone") asked for this Mac's players")
-            connection.send(packet: NetworkPacket(type: Self.reportType, body: [
+            connection.send(packet: NetworkPacket(type: PacketType.mpris, body: [
                 "playerList": [Self.playerName],
                 "supportAlbumArtPayload": true,
             ]))
@@ -125,8 +122,8 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     private func nowPlaying(_ state: MacNowPlaying?) -> NetworkPacket {
-        let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volume(of:)).map { Int(($0 * 100).rounded()) } ?? 0
-        return NetworkPacket(type: Self.reportType, body: [
+        let volume = SystemAudio.defaultOutputDevice().flatMap(SystemAudio.volumePercent(of:)) ?? 0
+        return NetworkPacket(type: PacketType.mpris, body: [
             "player": Self.playerName,
             "title": state?.title ?? "Media on this Mac",
             "artist": state?.artist ?? "",
@@ -154,7 +151,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
     private func sendArtwork(_ url: String, to connection: DeviceConnection) {
         guard let artwork = reader.artwork(named: url) else { return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-artwork-\(UUID().uuidString)")
-        guard (try? artwork.data.write(to: file)) != nil else { return }
+        guard (try? artwork.write(to: file)) != nil else { return }
 
         let id = UUID()
         let uploader = PayloadUploader()
@@ -164,7 +161,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
             expectedPeerFingerprint: connection.peerCertificateFingerprint,
             onReady: { offer in
                 connection.send(packet: NetworkPacket(
-                    type: Self.reportType,
+                    type: PacketType.mpris,
                     body: ["player": Self.playerName, "transferringAlbumArt": true, "albumArtUrl": url],
                     payloadSize: offer.size,
                     payloadTransferInfo: ["port": Int(offer.port)]

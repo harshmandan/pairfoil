@@ -9,11 +9,8 @@ import Foundation
 import AppKit
 
 final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
-    static let presenterType = PacketType.presenter
 
-    var supportedPacketTypes: [String] {
-        [Self.presenterType]
-    }
+    let supportedPacketTypes = [PacketType.presenter]
 
     private let lock = NSLock()
     private var xPos: CGFloat = 0.5
@@ -30,8 +27,6 @@ final class PresenterPlugin: PairfoilPlugin, @unchecked Sendable {
     }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
-        guard packet.type == Self.presenterType else { return }
-
         if packet.bool(for: "stop") == true {
             lock.withLock {
                 self.xPos = 0.5

@@ -67,15 +67,10 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     private init() {}
 
-    /// Checks if accessibility permission is granted to synthesize events.
-    var isAccessibilityTrusted: Bool {
-        AXIsProcessTrusted()
-    }
-
     /// Handles a kdeconnect.mousepad.request packet and synthesizes events.
     @discardableResult
     func handlePacket(_ packet: NetworkPacket) -> Bool {
-        guard isAccessibilityTrusted else {
+        guard AXIsProcessTrusted() else {
             PairfoilLog("[InputSynthesizer] Dropped event: Accessibility permission not granted")
             return false
         }
@@ -113,19 +108,10 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left)
                 lock.withLock { self.isLeftButtonPressed = false }
             } else if isDoubleClick {
-                // First click
                 postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left)
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left)
-
-                // Second click with click state = 2
-                if let eventDown = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: currentPoint, mouseButton: .left) {
-                    eventDown.setIntegerValueField(.mouseEventClickState, value: 2)
-                    eventDown.post(tap: .cghidEventTap)
-                }
-                if let eventUp = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: currentPoint, mouseButton: .left) {
-                    eventUp.setIntegerValueField(.mouseEventClickState, value: 2)
-                    eventUp.post(tap: .cghidEventTap)
-                }
+                postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left, clickState: 2)
+                postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left, clickState: 2)
                 lock.withLock { self.isLeftButtonPressed = false }
             } else if isMiddleClick {
                 postMouseEvent(type: .otherMouseDown, point: currentPoint, button: .center)
@@ -160,16 +146,10 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     /// Types text or a special key, holding the packet's modifiers around it.
     private func typeKeys(_ key: String, specialKey: Int?, packet: NetworkPacket) {
-        let ctrl = packet.bool(for: "ctrl") ?? false
-        let alt = packet.bool(for: "alt") ?? false
-        let shift = packet.bool(for: "shift") ?? false
-        let superKey = packet.bool(for: "super") ?? false
-
-        // Press modifiers
-        if ctrl { postKeyEvent(keyCode: CGKeyCode(kVK_Control), isDown: true) }
-        if alt { postKeyEvent(keyCode: CGKeyCode(kVK_Option), isDown: true) }
-        if shift { postKeyEvent(keyCode: CGKeyCode(kVK_Shift), isDown: true) }
-        if superKey { postKeyEvent(keyCode: CGKeyCode(kVK_Command), isDown: true) }
+        let modifiers = [("ctrl", kVK_Control), ("alt", kVK_Option), ("shift", kVK_Shift), ("super", kVK_Command)]
+            .filter { packet.bool(for: $0.0) }
+            .map { CGKeyCode($0.1) }
+        for code in modifiers { postKeyEvent(keyCode: code, isDown: true) }
 
         if let specialKey {
             let code = Self.specialKeysMap[specialKey]
@@ -185,11 +165,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
             }
         }
 
-        // Release modifiers in reverse order
-        if superKey { postKeyEvent(keyCode: CGKeyCode(kVK_Command), isDown: false) }
-        if shift { postKeyEvent(keyCode: CGKeyCode(kVK_Shift), isDown: false) }
-        if alt { postKeyEvent(keyCode: CGKeyCode(kVK_Option), isDown: false) }
-        if ctrl { postKeyEvent(keyCode: CGKeyCode(kVK_Control), isDown: false) }
+        for code in modifiers.reversed() { postKeyEvent(keyCode: code, isDown: false) }
     }
 
     // MARK: - Event Helpers
@@ -239,8 +215,10 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
         return nearest ?? point
     }
 
-    private func postMouseEvent(type: CGEventType, point: CGPoint, button: CGMouseButton) {
+    /// `clickState` 2 makes the click the second of a double-click.
+    private func postMouseEvent(type: CGEventType, point: CGPoint, button: CGMouseButton, clickState: Int64? = nil) {
         if let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) {
+            if let clickState { event.setIntegerValueField(.mouseEventClickState, value: clickState) }
             event.post(tap: .cghidEventTap)
         }
     }
@@ -264,7 +242,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
     /// without Accessibility access.
     @discardableResult
     func pressMediaKey(_ key: MediaKey) -> Bool {
-        guard isAccessibilityTrusted else { return false }
+        guard AXIsProcessTrusted() else { return false }
         for down in [true, false] {
             let event = NSEvent.otherEvent(
                 with: .systemDefined, location: .zero,

@@ -56,7 +56,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     private var failures = 0
     private(set) var current: MacNowPlaying?
     /// The current track's artwork, read once per track.
-    private var artwork: (url: String, data: Data, mimeType: String)?
+    private var artwork: (url: String, data: Data)?
 
     private init() {
         // The reader is a separate process; it would outlive Pairfoil otherwise.
@@ -92,36 +92,37 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     }
 
     /// The artwork named `url`, if it's still the current track's.
-    func artwork(named url: String) -> (data: Data, mimeType: String)? {
+    func artwork(named url: String) -> Data? {
         queue.sync {
             guard let artwork, artwork.url == url else { return nil }
-            return (artwork.data, artwork.mimeType)
+            return artwork.data
         }
     }
 
     /// Moves playback to `seconds` into the track.
     func seek(to seconds: Double) {
         guard let script, let framework else { return }
+        try? Self.perl([script.path, framework.path, "seek", String(Int64(max(seconds, 0) * 1_000_000))]).run()
+    }
+
+    private static func perl(_ arguments: [String], output: Any = FileHandle.nullDevice) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = [script.path, framework.path, "seek", String(Int64(max(seconds, 0) * 1_000_000))]
-        process.standardOutput = FileHandle.nullDevice
+        process.arguments = arguments
+        process.standardOutput = output
         process.standardError = FileHandle.nullDevice
-        try? process.run()
+        return process
     }
 
     // MARK: - Stream
 
     private func launch() {
         guard wanted, process == nil, let script, let framework else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        process.arguments = ["-e", Self.lifelineWrapper,
-                             script.path, framework.path, "stream", "--no-diff", "--no-artwork", "--debounce=200"]
-        process.standardInput = lifeline
         let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        let process = Self.perl(["-e", Self.lifelineWrapper,
+                                 script.path, framework.path, "stream", "--no-diff", "--no-artwork", "--debounce=200"],
+                                output: pipe)
+        process.standardInput = lifeline
         let started = Date()
 
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -190,7 +191,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         state.title = title
         state.artist = payload["artist"] as? String ?? ""
         state.album = payload["album"] as? String ?? ""
-        state.app = payload["parentApplicationBundleIdentifier"] as? String ?? payload["bundleIdentifier"] as? String ?? ""
+        state.app = app
         state.isPlaying = payload["playing"] as? Bool ?? false
         state.duration = payload["duration"] as? Double ?? 0
         state.elapsed = payload["elapsedTime"] as? Double ?? 0
@@ -243,26 +244,22 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     private func fetchArtwork(for trackKey: String) {
         guard let script, let framework else { return }
         DispatchQueue.global(qos: .utility).async {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-            process.arguments = [script.path, framework.path, "get"]
             let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = FileHandle.nullDevice
+            let process = Self.perl([script.path, framework.path, "get"], output: pipe)
             guard (try? process.run()) != nil else { return }
             let output = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             guard let payload = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
                   let base64 = payload["artworkData"] as? String,
                   let raw = Data(base64Encoded: base64), !raw.isEmpty,
-                  let (data, mimeType) = Self.phoneReadable(raw) else { return }
+                  let (data, _) = Self.phoneReadable(raw) else { return }
             self.queue.async {
                 guard var state = self.current, state.trackKey == trackKey else { return }
                 // A name that changes with the image, so the phone never shows
                 // the previous track's art from its cache. KDE Connect on
                 // Android only asks the computer for file: and kdeconnect: URLs.
                 let url = "kdeconnect://artwork/\(data.hashValue.magnitude)"
-                self.artwork = (url, data, mimeType)
+                self.artwork = (url, data)
                 state.artworkURL = url
                 self.current = state
                 self.onChange?(state)

@@ -29,4 +29,11 @@ nonisolated struct TransferItem: Identifiable, Equatable, Sendable {
     var progress = 0.0
     var timestamp = Date()
     var localURL: URL?
+
+    /// The file to preview: a finished transfer's. Not checked on disk:
+    /// this is read for every row on every progress tick, and Quick Look
+    /// copes with a file that has since been moved.
+    var previewableFile: URL? {
+        status == .completed ? localURL : nil
+    }
 }

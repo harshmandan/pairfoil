@@ -8,6 +8,7 @@
 import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
+import QuickLook
 
 struct ConversationView: View {
     let thread: SMSConversation
@@ -399,6 +400,8 @@ struct AttachmentView: View {
     /// Who sent it, for VoiceOver; nil when it was this Mac's user.
     var sender: String? = nil
     let open: () -> Void
+    /// The fetched file in the Quick Look panel, if it's open.
+    @State private var previewURL: URL?
 
     /// The phone's preview, decoded once per attachment.
     private var thumbnail: NSImage? {
@@ -429,6 +432,15 @@ struct AttachmentView: View {
         .help(attachment.localURL == nil ? "Get from phone and open" : "Open")
         .accessibilityLabel(MessageSpeech.attachmentLabel(kind: kind, from: sender))
         .accessibilityHint(attachment.localURL == nil ? "Gets it from the phone and opens it" : "Opens it")
+        // Only once fetched: before that there's no file to look at.
+        .contextMenu {
+            if let url = attachment.localURL {
+                Button("Open", action: open)
+                Button("Quick Look") { previewURL = url }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        }
+        .quickLookPreview($previewURL)
     }
 }
 

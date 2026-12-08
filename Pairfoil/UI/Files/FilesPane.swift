@@ -5,6 +5,7 @@
 
 import SwiftUI
 import AppKit
+import QuickLook
 
 struct FilesPane: View {
     let device: DeviceViewModel
@@ -46,6 +47,10 @@ struct FilesPane: View {
 struct TransfersCard: View {
     let device: DeviceViewModel
     var limit: Int?
+    /// The row the space bar previews, as in Finder.
+    @FocusState private var focusedItem: UUID?
+    /// The file in the Quick Look panel, if it's open.
+    @State private var previewURL: URL?
 
     private var items: [TransferItem] {
         limit.map { Array(device.transfers.prefix($0)) } ?? device.transfers
@@ -79,12 +84,23 @@ struct TransfersCard: View {
 
             ForEach(items) { item in
                 Divider().padding(.leading, 16)
-                TransferRow(item: item) { device.cancelTransfer(item.id) }
+                let file = item.previewableFile
+                TransferRow(item: item, onCancel: { device.cancelTransfer(item.id) },
+                            onQuickLook: file.map { file in { previewURL = file } })
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
+                    .focusable(file != nil)
+                    .focused($focusedItem, equals: item.id)
+                    .onKeyPress(.space) {
+                        guard let file else { return .ignored }
+                        // Space again closes it, as in Finder.
+                        previewURL = previewURL == nil ? file : nil
+                        return .handled
+                    }
             }
         }
         .contentCard()
+        .quickLookPreview($previewURL)
     }
 }
 
@@ -198,6 +214,8 @@ struct TransferRow: View {
     let item: TransferItem
     /// Stops the transfer; nil where it can't be stopped from here.
     var onCancel: (() -> Void)? = nil
+    /// Opens the file in Quick Look; nil until there's a file to look at.
+    var onQuickLook: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -236,12 +254,16 @@ struct TransferRow: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .contain)
-        .onTapGesture(count: 2) {
-            if let url = item.localURL, item.status == .completed { NSWorkspace.shared.open(url) }
-        }
+        // A look first, as a double click in Finder's Quick Look would
+        // be; Open in the menu starts an app.
+        .onTapGesture(count: 2) { onQuickLook?() }
+        .accessibilityAction(named: "Quick Look") { onQuickLook?() }
         .contextMenu {
             if let url = item.localURL {
                 Button("Open") { NSWorkspace.shared.open(url) }
+                if let onQuickLook {
+                    Button("Quick Look", action: onQuickLook)
+                }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }

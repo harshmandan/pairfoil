@@ -116,6 +116,30 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         transfers.remove(at: oldestFinished)
     }
 
+    // MARK: - Received notifications
+
+    /// The "File Received" notifications, which offer Show in Finder.
+    nonisolated static let receivedCategory = "PAIRFOIL_FILE_RECEIVED_CATEGORY"
+    nonisolated static let showInFinderAction = "PAIRFOIL_SHOW_IN_FINDER_ACTION"
+
+    /// The saved files a received notification names, those still there.
+    /// A single file is "filePath", a batch "filePaths".
+    nonisolated static func receivedFiles(in userInfo: [AnyHashable: Any], fileManager: FileManager = .default) -> [URL] {
+        var paths = userInfo["filePaths"] as? [String] ?? []
+        if let path = userInfo["filePath"] as? String { paths.append(path) }
+        return paths.filter { fileManager.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Selects a received notification's files in Finder. False when it
+    /// names none, so the caller handles the click some other way.
+    @discardableResult
+    static func showReceivedFiles(from userInfo: [AnyHashable: Any]) -> Bool {
+        let files = receivedFiles(in: userInfo)
+        guard !files.isEmpty else { return false }
+        NSWorkspace.shared.activateFileViewerSelecting(files)
+        return true
+    }
+
     // MARK: - Batches
 
     nonisolated static func numberOfFiles(in packet: NetworkPacket) -> Int? {
@@ -171,6 +195,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 : String(localized: "\(saved.count) of \(batch.numberOfFiles) Files Received")
             content.body = String(localized: "From \(deviceName)")
             content.sound = .default
+            content.categoryIdentifier = Self.receivedCategory
         } else {
             content.title = String(localized: "Receiving Files from \(deviceName)")
             content.body = batch.summary
@@ -224,7 +249,8 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
                 endBatch(after: matchingItem, savedTo: destinationURL, bytes: size, deviceName: deviceName, failed: false)
             } else {
                 notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
-                       userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""])
+                       userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""],
+                       category: Self.receivedCategory)
             }
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
@@ -496,12 +522,13 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// A banner about something from a device names it in `userInfo`
     /// ("deviceId"), so unpairing the device can take the banner down.
-    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:]) {
+    private func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = userInfo
+        if let category { content.categoryIdentifier = category }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

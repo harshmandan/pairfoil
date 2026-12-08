@@ -213,6 +213,8 @@ nonisolated final class PayloadTransferLimiter: @unchecked Sendable {
     /// can't hold up what the phone is sending.
     static let downloads = PayloadTransferLimiter(limit: 4)
     static let uploads = PayloadTransferLimiter(limit: 4)
+    /// For payloads small enough that queueing them costs more than it saves.
+    static let unlimited = PayloadTransferLimiter(limit: .max)
 
     let limit: Int
     private let lock = NSLock()
@@ -485,6 +487,9 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
 // MARK: - Download (we receive a payload: we are the TLS client)
 
 nonisolated enum PayloadDownloader {
+    /// Payloads this size or under don't wait for a download slot.
+    static let smallPayloadBytes: Int64 = 1 << 20
+
 
     /// Holds one folder of in-flight downloads per running Pairfoil process.
     static var incomingRoot: URL {
@@ -584,9 +589,11 @@ nonisolated enum PayloadDownloader {
             return handle
         }
         // A download that waits its turn past the phone's 10 s accept timeout
-        // fails as one the phone gave up on. Most payloads (icons,
-        // attachments) take well under a second, so the line moves quickly.
-        PayloadTransferLimiter.downloads.run { done in
+        // fails as one the phone gave up on. Small payloads (notification
+        // icons, thumbnails) skip the line: a burst of them is exactly what
+        // would wait too long, and each holds a thread for well under a second.
+        let limiter = (size > 0 && size <= Self.smallPayloadBytes) ? PayloadTransferLimiter.unlimited : PayloadTransferLimiter.downloads
+        limiter.run { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 let result = performDownload(
                     host: host,

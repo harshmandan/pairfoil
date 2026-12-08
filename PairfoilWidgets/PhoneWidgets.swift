@@ -189,8 +189,10 @@ private struct PhoneWidgetContainer<Content: View>: View {
             switch entry.state {
             case .phone(let device):
                 content(device)
-            case .noPhone:
+            case .noPhone(paired: true):
                 StatusView(symbol: "iphone.slash", text: "No phone connected")
+            case .noPhone(paired: false):
+                StatusView(symbol: "iphone.gen3.badge.plus", text: "No phone paired. Pair one in Pairfoil.")
             case .notRunning:
                 StatusView(symbol: "power", text: "Open Pairfoil to see your phone")
             }

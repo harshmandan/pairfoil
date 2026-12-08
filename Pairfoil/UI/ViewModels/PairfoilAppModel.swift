@@ -61,6 +61,19 @@ final class PairfoilAppModel {
     @ObservationIgnored var routeStore: UserDefaults?
     nonisolated static let routeKey = "pairfoil_main_route"
     var isShowingConnectByIP = false
+    /// True while a search the user asked for, or opened a window for, is
+    /// running: what the "Looking for phones…" spinners show. It ends after
+    /// `lookingDuration`, so a spinner never turns for good. Discovery
+    /// itself goes on quietly in the background.
+    private(set) var isLooking = false
+    /// How long a spinner says it's looking. The service keeps searching
+    /// for longer (DiscoverySchedule.lookingWindow); a phone that answers
+    /// later still appears in the nearby list.
+    @ObservationIgnored var lookingDuration: Duration = .seconds(20)
+    @ObservationIgnored private var lookingTask: Task<Void, Never>?
+    /// Ends a pause once no phone is paired; nil for demo data, so previews
+    /// and tests never touch the real pause.
+    @ObservationIgnored var pause: PairfoilPause?
     /// The "Can't find your phone?" panel.
     var isShowingDiagnostics = false
     /// Why Pairfoil can't connect at all: it has no identity. Set at launch.
@@ -75,6 +88,15 @@ final class PairfoilAppModel {
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var deviceCache: [String: DeviceViewModel] = [:]
     @ObservationIgnored private var isMockMode: Bool = false
+
+    /// Whether any phone is paired, connected or not. With none, there's
+    /// nothing to pause, and the empty states offer pairing instead.
+    var hasPairedPhone: Bool { !connectedDevices.isEmpty || !offlineDevices.isEmpty }
+
+    /// Pausing holds back a paired phone's banners and sounds; with no
+    /// phone paired it would do nothing, so the menu bar and Settings don't
+    /// offer it. A pause already running can still be ended.
+    var canPause: Bool { hasPairedPhone }
 
     /// Paired devices first (connected, then offline), as shown in the sidebar.
     var pairedDevices: [DeviceViewModel] {
@@ -122,6 +144,7 @@ final class PairfoilAppModel {
         self.isMockMode = isMock
         if !isMock {
             routeStore = .standard
+            pause = .shared
             restoreSavedRoute()
             setupLiveSubscriptions()
             rebuildDeviceLists()
@@ -274,7 +297,39 @@ final class PairfoilAppModel {
             filesOff: Set(paired.values.filter { !$0.isPluginEnabled(.sftp) }.map(\.deviceId))
         )
 
-        settleRoute(connectedIds: connectedIds)
+        devicesChanged()
+    }
+
+    /// What follows from the device lists changing, beyond the lists: the
+    /// route stays on a device that exists, and a pause ends with the last
+    /// pairing. Tests call it after setting demo lists.
+    func devicesChanged() {
+        settleRoute(connectedIds: Set(connectedDevices.map(\.id)))
+        // A pause outliving every pairing would silently hold back the
+        // next phone's banners, with no menu bar row left to end it.
+        if !hasPairedPhone, pause?.isPaused == true { pause?.resume() }
+    }
+
+    // MARK: - Looking for phones
+
+    /// "Look for Phones": announces this Mac to every phone and browses
+    /// for them, and shows a spinner while it does.
+    func lookForPhones() {
+        refreshDiscovery(thorough: true)
+        showLooking()
+    }
+
+    /// Shows the spinner for `lookingDuration`, as when the popover or the
+    /// first-run page opens: the service is searching then anyway.
+    func showLooking() {
+        lookingTask?.cancel()
+        if !isLooking { isLooking = true }
+        let duration = lookingDuration
+        lookingTask = Task { [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            self?.isLooking = false
+        }
     }
 
     // MARK: - Route
@@ -312,8 +367,11 @@ final class PairfoilAppModel {
                 heldRoute = nil
             }
         }
+        // Only paired devices are chosen for the user. With none, the window
+        // shows its first-run page, which lists nearby phones to pair; a
+        // nearby phone's own page is a click away in the sidebar.
         if selectedDeviceId == nil || !allDevices.contains(where: { $0.id == selectedDeviceId }) {
-            selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id ?? availableDevices.first?.id
+            selectedDeviceId = connectedDevices.first?.id ?? offlineDevices.first?.id
         }
     }
 
@@ -415,7 +473,7 @@ final class PairfoilAppModel {
             update(dev, \.canSetVolume, hasPlayer)
         }
         recountWaiting()
-        WidgetBridge.shared.publish(primaryDevice.map(WidgetSnapshot.Device.init))
+        WidgetBridge.shared.publish(primaryDevice.map(WidgetSnapshot.Device.init), hasPairedPhone: hasPairedPhone)
     }
 
     /// Sets `waitingCount`, and the Dock badge with it, when the count moved.
@@ -455,13 +513,35 @@ final class PairfoilAppModel {
         NSApp.activate()
     }
 
-    private func forget(deviceId: String) {
+    /// Everything the window and menu bar hold for a device that was
+    /// unpaired, from this Mac or from the phone.
+    func forget(deviceId: String) {
         if let vm = deviceCache.removeValue(forKey: deviceId) {
             smsRevisionSeen[ObjectIdentifier(vm)] = nil
         }
+        // An unpaired phone often stays on the network and comes straight
+        // back as nearby, under the same ID. Pointing at it then would show
+        // its Pair page rather than the window's own empty state, and a
+        // held section would reopen its old Messages page if it paired again.
+        // Cleared through the setter, which also drops the saved route, so
+        // the next launch doesn't look for it either.
+        if heldRoute?.deviceId == deviceId { heldRoute = nil }
+        if route?.deviceId == deviceId {
+            route = nil
+        } else if routeStore?.string(forKey: Self.routeKey).flatMap(SidebarItem.init(storedValue:))?.deviceId == deviceId {
+            routeStore?.removeObject(forKey: Self.routeKey)
+        }
         quickReplyDrafts = quickReplyDrafts.filter { !$0.key.hasPrefix("\(deviceId):") }
         MessageDrafts.forget(deviceId: deviceId)
-        rebuildDeviceLists()
+        if isMockMode {
+            connectedDevices.removeAll { $0.id == deviceId }
+            offlineDevices.removeAll { $0.id == deviceId }
+            availableDevices.removeAll { $0.id == deviceId }
+            devicesChanged()
+            recountWaiting()
+        } else {
+            rebuildDeviceLists()
+        }
     }
 
     // MARK: - Quick reply

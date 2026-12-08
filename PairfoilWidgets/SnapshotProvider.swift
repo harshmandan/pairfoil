@@ -12,7 +12,8 @@ import WidgetKit
 struct PhoneEntry: TimelineEntry {
     enum State {
         case notRunning
-        case noPhone
+        /// No phone connected; `paired` says whether one is paired at all.
+        case noPhone(paired: Bool)
         case phone(WidgetSnapshot.Device)
     }
 
@@ -34,8 +35,11 @@ struct PhoneEntry: TimelineEntry {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: WidgetShared.appBundleIdentifier).isEmpty else {
             return PhoneEntry(date: .now, state: .notRunning)
         }
-        guard let snapshot = WidgetShared.read(), let device = snapshot.device else {
-            return PhoneEntry(date: .now, state: .noPhone)
+        guard let snapshot = WidgetShared.read() else {
+            return PhoneEntry(date: .now, state: .noPhone(paired: true))
+        }
+        guard let device = snapshot.device else {
+            return PhoneEntry(date: .now, state: .noPhone(paired: snapshot.hasPairedPhone ?? true))
         }
         return PhoneEntry(date: .now, state: .phone(device))
     }

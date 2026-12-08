@@ -56,6 +56,10 @@ final class WidgetBridge {
     /// What was last written: `.some(nil)` is "no phone", `nil` is "nothing yet".
     private(set) var published: WidgetSnapshot.Device??
     private var pending: WidgetSnapshot.Device?
+    /// Whether a phone is paired, as last written and as next to write.
+    /// Kept beside the device: the throttle only compares devices.
+    private var publishedPaired: Bool?
+    private var pendingPaired = true
     private var scheduled: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
 
@@ -80,17 +84,23 @@ final class WidgetBridge {
                 Task { @MainActor in WidgetBridge.shared.perform(command, deviceId: deviceId) }
             })
         }
-        publish(PairfoilAppModel.shared.primaryDevice.map(WidgetSnapshot.Device.init))
+        let model = PairfoilAppModel.shared
+        publish(model.primaryDevice.map(WidgetSnapshot.Device.init), hasPairedPhone: model.hasPairedPhone)
     }
 
     /// For tests: publishes without listening for buttons.
     func startPublishingOnly() { isStarted = true }
 
     /// Called after every device state update; cheap when nothing changed.
-    func publish(_ device: WidgetSnapshot.Device?) {
+    func publish(_ device: WidgetSnapshot.Device?, hasPairedPhone: Bool = true) {
         guard isStarted else { return }
         pending = device
-        switch throttle.decide(published: published, new: device, now: now()) {
+        pendingPaired = hasPairedPhone
+        // Pairing or unpairing the last phone changes what the widgets say
+        // at once, like any change that isn't the battery.
+        let pairingChanged = publishedPaired != nil && publishedPaired != hasPairedPhone
+        let decision = pairingChanged ? .now : throttle.decide(published: published, new: device, now: now())
+        switch decision {
         case .skip:
             scheduled?.cancel()
             scheduled = nil
@@ -109,7 +119,7 @@ final class WidgetBridge {
     private func flush() {
         scheduled?.cancel()
         scheduled = nil
-        let snapshot = WidgetSnapshot(updated: now(), device: pending)
+        let snapshot = WidgetSnapshot(updated: now(), device: pending, hasPairedPhone: pendingPaired)
         do {
             // Under a kilobyte, written at most every 30 seconds unless a text
             // or track changes, so it stays on the main thread.
@@ -121,6 +131,7 @@ final class WidgetBridge {
             return
         }
         published = .some(pending)
+        publishedPaired = pendingPaired
         throttle.lastReload = snapshot.updated
         reload()
     }

@@ -27,6 +27,10 @@ nonisolated struct WidgetSnapshot: Codable, Equatable, Sendable {
     var updated: Date
     /// The phone the menu bar acts on, nil when none is connected.
     var device: Device?
+    /// Whether any phone is paired, so a widget with no phone to show can
+    /// say "pair one" rather than "not connected". Optional so a snapshot
+    /// written before it existed still reads; nil reads as paired.
+    var hasPairedPhone: Bool?
 
     struct Device: Codable, Equatable, Sendable {
         var id: String

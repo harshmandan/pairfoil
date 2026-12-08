@@ -40,9 +40,10 @@ private nonisolated struct NFSFailure: Error {
 }
 
 /// Where the server's phone operations go: PhoneFilesRouter in the app, a
-/// stand-in phone in tests.
+/// stand-in phone in tests. `operation` is `@Sendable` because it runs on
+/// the router's actor, not the caller's.
 protocol PhoneFileRouting: Actor {
-    func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T
+    func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T
 }
 
 extension PhoneFilesRouter: PhoneFileRouting {}
@@ -606,7 +607,7 @@ actor PhoneNFSServer {
         return file
     }
 
-    private func transport<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
+    private func transport<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T {
         do {
             return try await router.run(operation)
         } catch {
@@ -840,7 +841,7 @@ actor PhoneNFSServer {
         let router = router
         let task = Task { () throws -> Data in
             await self.beginFetch(urgent: !prefetch)
-            defer { Task { await self.endFetch() } }
+            defer { Task { self.endFetch() } }
             return try await router.run { try await $0.read(path, offset: offset, length: length) }
         }
         chunkLoads[key] = task
@@ -1302,8 +1303,9 @@ actor PhoneNFSServer {
                 }
                 if upload.folder != folder || upload.name != name {
                     // Renamed meanwhile: move it on the phone too.
-                    let target = upload
-                    _ = try await router.run { try await $0.move(landed, toFolder: target.folder, name: target.name) }
+                    // Copied here: Upload belongs to this actor, and the move runs on the router's.
+                    let targetFolder = upload.folder, targetName = upload.name
+                    _ = try await router.run { try await $0.move(landed, toFolder: targetFolder, name: targetName) }
                 }
                 if staging.generation != generation || upload.restart {
                     continue // written again meanwhile: send the new version

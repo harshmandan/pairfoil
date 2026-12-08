@@ -422,7 +422,7 @@ actor PhoneFilesRouter {
         await old?.close()
     }
 
-    func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
+    func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T {
         if let adb {
             do {
                 let result = try await operation(adb)

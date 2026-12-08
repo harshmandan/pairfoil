@@ -81,7 +81,7 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         browser.stateUpdateHandler = { [weak self] state in
             guard case .failed(let error) = state else { return }
             PairfoilLog("[mDNS] Browsing failed: \(error); retrying in 10 s")
-            self?.queue.asyncAfter(deadline: .now() + 10) {
+            self?.queue.asyncAfter(deadline: .now() + 10) { [weak self] in
                 guard let self, self.isRunning, self.wantsBrowsing else { return }
                 self.browser?.cancel()
                 self.startBrowsing()

@@ -23,7 +23,7 @@ final class NotificationImages {
             ? FileManager.default.temporaryDirectory.appendingPathComponent("PairfoilTests/Pairfoil/NotificationImages", isDirectory: true)
             : DeviceStorage.standard.notificationImagesRoot
     }
-    private static let diskLimit = 400
+    nonisolated private static let diskLimit = 400
 
     init(directory: URL? = NotificationImages.defaultDirectory) {
         self.directory = directory
@@ -31,6 +31,7 @@ final class NotificationImages {
         cache.totalCostLimit = 8 * 1_048_576
         if let directory {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            // Both are nonisolated: they only touch files, so they run here.
             Self.ioQueue.async {
                 Self.removeUnsortedPictures(in: directory)
                 Self.prune(directory)
@@ -61,7 +62,7 @@ final class NotificationImages {
     /// named only by a hash, so nothing could say which phone sent them.
     /// They're a cache: the phone sends a picture again with a new
     /// notification that has none stored.
-    private static func removeUnsortedPictures(in directory: URL) {
+    nonisolated private static func removeUnsortedPictures(in directory: URL) {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
         for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
             try? FileManager.default.removeItem(at: item)
@@ -69,7 +70,7 @@ final class NotificationImages {
     }
 
     /// Drops the oldest pictures beyond the limit, across all devices.
-    private static func prune(_ directory: URL) {
+    nonisolated private static func prune(_ directory: URL) {
         let folders = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         let files = folders.flatMap {
             (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []

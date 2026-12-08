@@ -162,11 +162,11 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
 
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            self?.queue.async { self?.consume(data) }
+            self?.queue.async { [weak self] in self?.consume(data) }
         }
         process.terminationHandler = { [weak self] _ in
             pipe.fileHandleForReading.readabilityHandler = nil
-            self?.queue.async {
+            self?.queue.async { [weak self] in
                 guard let self else { return }
                 self.process = nil
                 self.hasReport = false
@@ -216,7 +216,9 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         }
     }
 
-    private static let isoFormatter = ISO8601DateFormatter()
+    // Safe to share: it is never changed after it is made, and Foundation's
+    // date formatters are thread-safe for reading.
+    nonisolated(unsafe) private static let isoFormatter = ISO8601DateFormatter()
 
     static func parse(_ payload: [String: Any]) -> MacNowPlaying? {
         guard let title = payload["title"] as? String, !title.isEmpty else { return nil }

@@ -311,7 +311,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
 
     /// Internal so tests can feed messages without a connection.
     func handleBatchMessages(packet: NetworkPacket, deviceId: String) {
-        let rawMessages = packet.objectArray(for: "messages")
+        // Safe to hand to parseQueue: plain JSON values from this packet
+        // alone, not touched here again (why NetworkPacket is Sendable too).
+        nonisolated(unsafe) let rawMessages = packet.objectArray(for: "messages")
         guard !rawMessages.isEmpty else { return }
         let directory = attachmentDirectory(for: deviceId)
         Self.parseQueue.async { self.merge(Self.parse(rawMessages, attachmentsIn: directory), deviceId: deviceId) }
@@ -331,7 +333,8 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
         return parsedMessages
     }
 
-    /// Messages parsed but not yet merged, by device. Used on parseQueue only.
+    /// Messages parsed but not yet merged, by device. nonisolated(unsafe) is
+    /// safe for both because they are used on parseQueue only.
     nonisolated(unsafe) private var pending: [String: [SMSMessage]] = [:]
     nonisolated(unsafe) private var isFlushScheduled = false
     /// How long parsed messages wait for more before they're merged. A phone

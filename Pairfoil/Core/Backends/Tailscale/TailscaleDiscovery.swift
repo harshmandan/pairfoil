@@ -120,7 +120,9 @@ nonisolated enum TailscaleDiscovery {
         }
 
         // Read concurrently so a large status can't fill the pipe and stall the CLI.
-        var data = Data()
+        // Safe unsynchronised: only the reader block writes it, and it is
+        // read after `reader.sync {}` has waited for that block to finish.
+        nonisolated(unsafe) var data = Data()
         let reader = DispatchQueue(label: "com.harshmandan.pairfoil.tailscale.read")
         reader.async { data = output.fileHandleForReading.readDataToEndOfFile() }
 

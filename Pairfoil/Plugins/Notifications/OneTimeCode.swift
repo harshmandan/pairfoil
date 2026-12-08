@@ -95,7 +95,9 @@ nonisolated enum OneTimeCode {
 
     /// Each match's capture groups (0 is the whole match) and character offset.
     /// Compiled once each; several run on every notification.
-    private static let compiled = NSCache<NSString, NSRegularExpression>()
+    /// Safe to share across threads: NSCache locks itself, and a compiled
+    /// NSRegularExpression is immutable.
+    nonisolated(unsafe) private static let compiled = NSCache<NSString, NSRegularExpression>()
 
     private static func matches(_ pattern: String, in text: String) -> [(groups: [String], position: Int)] {
         let regex: NSRegularExpression

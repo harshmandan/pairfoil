@@ -190,7 +190,7 @@ actor FakeRouter: PhoneFileRouting {
     let phone: FakePhone
     init(_ phone: FakePhone) { self.phone = phone }
 
-    func run<T: Sendable>(_ operation: (any PhoneFileTransport) async throws -> T) async throws -> T {
+    func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T {
         try await operation(phone)
     }
 }

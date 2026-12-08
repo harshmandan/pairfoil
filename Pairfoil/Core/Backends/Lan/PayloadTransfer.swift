@@ -292,7 +292,7 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
     private var listener: NWListener?
     private var connection: NWConnection?
     private var isFinished = false
-    private var onComplete: ((Result<Void, Error>) -> Void)?
+    private var onComplete: (@Sendable (Result<Void, Error>) -> Void)?
     /// Gives this upload's place in PayloadTransferLimiter.uploads to the next.
     private var slotDone: (@Sendable () -> Void)?
 
@@ -313,9 +313,9 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
     func start(
         fileURL: URL,
         expectedPeerFingerprint: String?,
-        onReady: @escaping (Offer) -> Void,
-        onProgress: @escaping (Double) -> Void,
-        onComplete: @escaping (Result<Void, Error>) -> Void
+        onReady: @escaping @Sendable (Offer) -> Void,
+        onProgress: @escaping @Sendable (Double) -> Void,
+        onComplete: @escaping @Sendable (Result<Void, Error>) -> Void
     ) {
         // attributesOfItem doesn't follow a symlink: its size would be the
         // link's, and only that many bytes of the target would be sent.
@@ -346,7 +346,7 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
     }
 
     private func offer(fileURL: URL, size: Int64, expectedPeerFingerprint: String?,
-                       onReady: @escaping (Offer) -> Void, onProgress: @escaping (Double) -> Void) {
+                       onReady: @escaping @Sendable (Offer) -> Void, onProgress: @escaping @Sendable (Double) -> Void) {
         let parameters = PayloadTLS.parameters(isServer: true, expectedPeerFingerprint: expectedPeerFingerprint,
                                                check: check, label: "server", queue: queue)
         guard let (listener, port) = Self.listen(using: parameters, queue: queue) else {
@@ -410,7 +410,7 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
         return nil
     }
 
-    private func stream(fileURL: URL, size: Int64, over connection: NWConnection, onProgress: @escaping (Double) -> Void) {
+    private func stream(fileURL: URL, size: Int64, over connection: NWConnection, onProgress: @escaping @Sendable (Double) -> Void) {
         connection.start(queue: queue)
         if let error = PayloadTLS.waitUntilReady(connection, timeout: PayloadPort.handshakeTimeout, check: check) {
             PairfoilLog("[PayloadUploader] Receiver didn't connect: \(error.localizedDescription)")
@@ -621,7 +621,7 @@ nonisolated enum PayloadDownloader {
         expectedPeerFingerprint: String?,
         destination: URL,
         handle: Handle,
-        onProgress: @escaping (Double) -> Void
+        onProgress: @escaping @Sendable (Double) -> Void
     ) -> Result<URL, Error> {
         guard let nwPort = NWEndpoint.Port(rawValue: port) else { return .failure(PayloadError.socketFailure(EINVAL)) }
         let queue = DispatchQueue(label: "com.harshmandan.pairfoil.payload.download", qos: .userInitiated)

@@ -20,6 +20,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     @Published private(set) var transfers: [TransferItem] = []
 
     nonisolated private let lock = NSLock()
+    // nonisolated(unsafe) is safe for these three: every access holds `lock`.
     nonisolated(unsafe) private var pendingIncomingItems: [Int64: TransferItem] = [:]
     nonisolated(unsafe) private var activeUploaders: [UUID: PayloadUploader] = [:]
     /// Downloads in progress, by the packet that announced them.
@@ -291,15 +292,17 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
 
         let semaphore = DispatchSemaphore(value: 0)
-        var outcome: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
+        // Safe unsynchronised: onComplete writes it once, before it signals
+        // the semaphore, and it is read only after the wait below.
+        nonisolated(unsafe) var outcome: Result<Void, Error> = .failure(PayloadError.connectionTimeout)
+        // Read before the offer, so only the dates cross into its closure.
+        let creationDate = (attributes[.creationDate] as? Date) ?? Date()
+        let modDate = (attributes[.modificationDate] as? Date) ?? Date()
 
         uploader.start(
             fileURL: file,
             expectedPeerFingerprint: connection.peerCertificateFingerprint,
             onReady: { offer in
-                let creationDate = (attributes[.creationDate] as? Date) ?? Date()
-                let modDate = (attributes[.modificationDate] as? Date) ?? Date()
-
                 let packet = NetworkPacket(
                     type: Self.shareRequestType,
                     body: [

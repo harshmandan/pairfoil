@@ -170,7 +170,8 @@ actor SFTPClient {
             do {
                 while true {
                     while let frame = Self.takeFrame(from: &buffer) { self.deliver(frame) }
-                    guard let chunk = try await iterator.next() else { break }
+                    // Read on this actor: the iterator isn't Sendable, so it must not leave it.
+                    guard let chunk = try await iterator.next(isolation: self) else { break }
                     buffer.append(chunk)
                 }
                 self.failAll(SSHError.disconnected("the file session ended"))

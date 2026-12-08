@@ -170,7 +170,7 @@ nonisolated final class MacMediaPlugin: PairfoilPlugin, @unchecked Sendable {
             onProgress: { _ in },
             onComplete: { [weak self] _ in
                 try? FileManager.default.removeItem(at: file)
-                self?.queue.async { self?.uploaders[id] = nil }
+                self?.queue.async { [weak self] in self?.uploaders[id] = nil }
             }
         )
     }

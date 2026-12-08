@@ -7,7 +7,8 @@
 
 import Foundation
 
-struct SMSConversation: Identifiable, Sendable, Equatable {
+// nonisolated like SMSMessage: a plain value, built and read on any thread.
+nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
     var id: Int64 { threadId }
     let threadId: Int64
     var addresses: [String] = []

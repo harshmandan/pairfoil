@@ -200,7 +200,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         // (cheap) and read off the main thread.
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-art-\(UUID().uuidString)")
         guard (try? FileManager.default.moveItem(at: fileURL, to: kept)) != nil else { return }
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let data = try? Data(contentsOf: kept)
             try? FileManager.default.removeItem(at: kept)
             DispatchQueue.main.async { [weak self] in

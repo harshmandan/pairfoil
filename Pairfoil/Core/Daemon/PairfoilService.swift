@@ -97,6 +97,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     nonisolated let connectionLock = NSLock()
     /// The live connection to each device, readable from any thread. Discovery
     /// also reads which devices are connected and at what address from it.
+    /// nonisolated(unsafe) is safe: every access holds `connectionLock`.
     nonisolated(unsafe) var activeConnections: [String: DeviceConnection] = [:]
     /// Connections whose plugins have been started, so each starts exactly once.
     var activatedConnections = Set<ObjectIdentifier>()

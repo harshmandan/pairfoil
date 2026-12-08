@@ -153,7 +153,7 @@ struct PairfoilTests {
         let expected = try Data(contentsOf: url)
         let guardOnce = ResumeGuard()
         let uploader = PayloadUploader()
-        var uploaderProgress: [Double] = []
+        let uploaderProgress = ProgressLog()
 
         let received: Data = try await withCheckedThrowingContinuation { continuation in
             uploader.start(
@@ -187,8 +187,8 @@ struct PairfoilTests {
 
         #expect(received.count == byteCount)
         #expect(received == expected)
-        #expect(uploaderProgress.count > 1, "expected multiple progress callbacks across chunks")
-        #expect(uploaderProgress.last.map { $0 >= 1.0 } == true)
+        #expect(uploaderProgress.values.count > 1, "expected multiple progress callbacks across chunks")
+        #expect(uploaderProgress.values.last.map { $0 >= 1.0 } == true)
     }
 
     /// A payload server holding a different certificate than the paired device
@@ -560,4 +560,14 @@ private final class ResumeGuard: @unchecked Sendable {
             return true
         }
     }
+}
+
+/// Progress reports arrive on the uploader's queue while the test waits;
+/// the lock makes the read afterwards see every one.
+private final class ProgressLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var reported: [Double] = []
+
+    func append(_ value: Double) { lock.withLock { reported.append(value) } }
+    var values: [Double] { lock.withLock { reported } }
 }

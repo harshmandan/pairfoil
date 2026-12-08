@@ -13,12 +13,11 @@ final class PresenterOverlayWindowController: @unchecked Sendable {
 
     private var window: NSWindow?
     private var dismissTimer: Timer?
-    private var dotPosition = CGPoint(x: 0.5, y: 0.5)
+    private(set) var dotPosition = CGPoint(x: 0.5, y: 0.5)
     private var hostingView: NSHostingView<PresenterDotView>?
 
     private init() {}
 
-    @MainActor
     func update(xPos: CGFloat, yPos: CGFloat) {
         dotPosition = CGPoint(x: xPos, y: yPos)
         ensureWindow()
@@ -33,7 +32,6 @@ final class PresenterOverlayWindowController: @unchecked Sendable {
         window?.orderFrontRegardless()
     }
 
-    @MainActor
     func hide() {
         dismissTimer?.invalidate()
         dismissTimer = nil
@@ -42,7 +40,6 @@ final class PresenterOverlayWindowController: @unchecked Sendable {
         hostingView = nil
     }
 
-    @MainActor
     private func ensureWindow() {
         guard let screen = NSScreen.main else { return }
         let screenFrame = screen.frame
@@ -68,10 +65,6 @@ final class PresenterOverlayWindowController: @unchecked Sendable {
 
         hostingView?.rootView = PresenterDotView(controller: self)
     }
-
-    var currentPosition: CGPoint {
-        dotPosition
-    }
 }
 
 struct PresenterDotView: View {
@@ -79,11 +72,8 @@ struct PresenterDotView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let pos = controller.currentPosition
+            let pos = controller.dotPosition
             let dotSize: CGFloat = max(18, geometry.size.width / 120)
-            let x = geometry.size.width * pos.x - (dotSize / 2)
-            // macOS screen coords vs SwiftUI: (0,0) top-left in GeometryReader
-            let y = geometry.size.height * pos.y - (dotSize / 2)
 
             Circle()
                 .fill(Color.red.opacity(0.85))
@@ -93,7 +83,8 @@ struct PresenterDotView: View {
                 )
                 .frame(width: dotSize, height: dotSize)
                 .shadow(color: Color.red.opacity(0.8), radius: 6, x: 0, y: 0)
-                .position(x: x + (dotSize / 2), y: y + (dotSize / 2))
+                // (0,0) is the top left here, as in the phone's coordinates.
+                .position(x: geometry.size.width * pos.x, y: geometry.size.height * pos.y)
         }
         .ignoresSafeArea()
     }

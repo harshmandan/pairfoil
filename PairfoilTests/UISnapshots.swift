@@ -112,6 +112,27 @@ import ScreenCaptureKit
         }
     }
 
+    /// Every Settings tab at full length, so a review sees all of each one
+    /// without scrolling. Run alone with
+    /// -only-testing:PairfoilTests/UISnapshots/renderSettings().
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderSettings() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tabs: [(String, AnyView, CGFloat)] = [
+            ("general", AnyView(GeneralSettings(viewModel: .mock())), 1500),
+            ("devices", AnyView(DevicesSettings(viewModel: .mock())), 700),
+            ("notifications", AnyView(NotificationsSettings(viewModel: .mock())), 1100),
+            ("files", AnyView(FilesSettings(viewModel: .mock())), 700),
+            ("permissions", AnyView(PermissionsSettings(viewModel: .mock())), 800),
+            ("about", AnyView(AboutSettings()), 600),
+        ]
+        for (name, view, height) in tabs {
+            try await render(view, size: CGSize(width: 560, height: height), dark: false,
+                             to: dir.appendingPathComponent("settings-tab-\(name).png"))
+        }
+    }
+
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
     private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, to url: URL) async throws {

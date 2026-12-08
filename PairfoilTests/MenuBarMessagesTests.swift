@@ -97,4 +97,6 @@ private final class SentTexts: DeviceActions {
     func reply(to notification: PhoneNotification, text: String) {}
     func dismiss(_ notification: PhoneNotification) {}
     func perform(_ action: String, on notification: PhoneNotification) {}
+    func muteApp(of notification: PhoneNotification) {}
+    func unmuteApp(of notification: PhoneNotification) {}
 }

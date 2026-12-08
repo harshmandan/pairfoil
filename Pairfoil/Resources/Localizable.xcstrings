@@ -412,6 +412,9 @@
     "Decline" : {
 
     },
+    "Default" : {
+
+    },
     "Delete" : {
 
     },
@@ -545,6 +548,9 @@
 
     },
     "Folders can't be sent" : {
+
+    },
+    "For phone notifications shown on this Mac. Focus and the settings for Pairfoil in System Settings › Notifications still apply." : {
 
     },
     "Found a bug?" : {
@@ -736,7 +742,22 @@
     "Mounts your phone as a drive while it's connected. macOS may ask whether Pairfoil can access files on a network volume; that's the drive." : {
 
     },
+    "Mute %@ on This Mac" : {
+
+    },
     "Mute Ringer" : {
+
+    },
+    "Mute This App on This Mac" : {
+
+    },
+    "Muted" : {
+
+    },
+    "Muted Apps" : {
+
+    },
+    "Muted on this Mac" : {
 
     },
     "My Devices" : {
@@ -779,6 +800,9 @@
 
     },
     "No Notifications" : {
+
+    },
+    "No apps are muted." : {
 
     },
     "No commands yet." : {
@@ -837,6 +861,9 @@
 
     },
     "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac." : {
+
+    },
+    "Notifications from a muted app still show in the Notifications list, without a banner or sound. To mute an app, Control-click one of its notifications. To stop an app's notifications on every computer, turn it off in KDE Connect on the phone." : {
 
     },
     "Notifications on %@ show up here and in Notification Center. Turn on notification sync in KDE Connect on your phone if they don't." : {
@@ -1231,6 +1258,9 @@
     "Software update" : {
 
     },
+    "Sound" : {
+
+    },
     "Source code" : {
 
     },
@@ -1423,6 +1453,12 @@
 
     },
     "Unknown number" : {
+
+    },
+    "Unmute" : {
+
+    },
+    "Unmute %@" : {
 
     },
     "Unpair" : {

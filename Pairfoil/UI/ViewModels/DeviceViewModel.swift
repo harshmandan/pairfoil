@@ -321,6 +321,12 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
     func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
+    /// Read from the shared preferences, which views observe, so a mute
+    /// made from a banner shows here at once.
+    func isMuted(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isMuted(notification) }
+    func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
+        if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }
+    }
 }
 
 #if DEBUG

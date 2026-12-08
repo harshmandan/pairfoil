@@ -38,6 +38,9 @@ protocol DeviceActions: AnyObject {
     func reply(to notification: PhoneNotification, text: String)
     func dismiss(_ notification: PhoneNotification)
     func perform(_ action: String, on notification: PhoneNotification)
+    /// Banners and sounds for the notification's app, from its phone, on this Mac.
+    func muteApp(of notification: PhoneNotification)
+    func unmuteApp(of notification: PhoneNotification)
 }
 
 extension PairfoilService: DeviceActions {
@@ -123,5 +126,13 @@ extension PairfoilService: DeviceActions {
 
     func perform(_ action: String, on notification: PhoneNotification) {
         notificationPlugin.perform(action, on: notification)
+    }
+
+    func muteApp(of notification: PhoneNotification) {
+        notificationPlugin.muteApp(of: notification)
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        notificationPlugin.unmuteApp(of: notification)
     }
 }

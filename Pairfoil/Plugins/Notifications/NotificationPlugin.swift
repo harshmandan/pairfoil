@@ -34,9 +34,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     /// Tests pass their own folders so they never touch the real caches.
     init(imagesDirectory: URL? = NotificationImages.defaultDirectory,
-         glyphsDirectory: URL = DeviceStorage.standard.appGlyphsRoot) {
+         glyphsDirectory: URL = DeviceStorage.standard.appGlyphsRoot,
+         preferences: NotificationPreferences = .shared) {
         images = NotificationImages(directory: imagesDirectory)
         self.glyphsDirectory = glyphsDirectory
+        self.preferences = preferences
         super.init()
         setupNotificationCategories()
         UNUserNotificationCenter.current().delegate = self
@@ -51,22 +53,26 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
+    private static let muteAppAction = "PAIRFOIL_MUTE_APP_ACTION"
+    private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "Reply"), options: [],
                                                   textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
         let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: String(localized: "Dismiss on Phone"), options: [.destructive])
         let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
+        // Last, after the actions on the notification itself.
+        let mute = UNNotificationAction(identifier: Self.muteAppAction, title: String(localized: "Mute This App on This Mac"), options: [])
         func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
         }
         // Reply is offered only where the phone offered it; typing into a
         // field that goes nowhere loses the text.
         UNUserNotificationCenter.current().setNotificationCategories([
-            category(Self.plainCategory, [dismiss]),
-            category(Self.replyCategory, [reply, dismiss]),
-            category(Self.codeCategory, [copyCode, dismiss]),
-            category(Self.codeReplyCategory, [copyCode, reply, dismiss]),
+            category(Self.plainCategory, [dismiss, mute]),
+            category(Self.replyCategory, [reply, dismiss, mute]),
+            category(Self.codeCategory, [copyCode, dismiss, mute]),
+            category(Self.codeReplyCategory, [copyCode, reply, dismiss, mute]),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
                 UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
                 UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
@@ -201,6 +207,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         syncingDevices.remove(deviceId)
         imageTracker.removeDevice(deviceId)
         deduper.removeDevice(deviceId)
+        preferences.forget(deviceId: deviceId)
         if notifications[deviceId] != nil { notifications[deviceId] = nil }
         if appGlyphs[deviceId] != nil { appGlyphs[deviceId] = nil }
         images.removeDevice(deviceId)
@@ -269,6 +276,28 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         Self.glyphQueue.async {
             if let data = try? PropertyListEncoder().encode(glyphs) { try? data.write(to: url, options: .atomic) }
         }
+    }
+
+    // MARK: - Muted apps
+
+    /// Stops banners and sounds for this notification's app from this phone.
+    func muteApp(of notification: PhoneNotification) {
+        muteApp(key: notification.glyphKey, name: notification.appName, deviceId: notification.deviceId)
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
+    }
+
+    /// Mutes the app and clears the banners it already left in
+    /// Notification Center; its notifications stay in the list.
+    private func muteApp(key: String, name: String, deviceId: String) {
+        preferences.mute(key: key, name: name, deviceId: deviceId)
+        let banners = (notifications[deviceId] ?? [])
+            .filter { $0.glyphKey == key }
+            .map { Self.identifier(deviceId: deviceId, id: $0.id) }
+        if !banners.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: banners) }
+        PairfoilLog("[NotificationPlugin] Muted \(name) on this Mac")
     }
 
     /// Presses one of the notification's own buttons on the phone.
@@ -369,7 +398,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             PairfoilLog("[NotificationPlugin] Skipped a copy of a notification from \(item.appName) already shown")
             return
         case .list(let alerts):
-            silent = !alerts
+            // A muted app's notifications are listed but never alert.
+            silent = !alerts || preferences.isMuted(item)
         }
         list.removeAll { $0.id == notifId }
         list.insert(item, at: 0)
@@ -530,11 +560,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     private func post(_ item: PhoneNotification, quietly: Bool = false) {
         // Recheck after an image wait: WhatsApp may have launched meanwhile.
-        guard !NativeNotificationFilter.shouldSuppress(item) else { return }
+        // Also rechecked: the app may have been muted during an image wait.
+        guard !NativeNotificationFilter.shouldSuppress(item), quietly || !preferences.isMuted(item) else { return }
         let content = UNMutableNotificationContent()
         content.title = item.title.isEmpty ? item.appName : "\(item.appName): \(item.title)"
         content.body = item.text
-        content.sound = quietly ? nil : .default
+        content.sound = quietly ? nil : NotificationPreferences.notificationSound(for: preferences.sound)
         if quietly { content.interruptionLevel = .passive }
         // A chat's banners stack together in Notification Center.
         content.threadIdentifier = "\(item.deviceId)|\(item.threadKey)"
@@ -546,7 +577,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             "title": item.title,
             "text": item.text,
             "replyId": item.replyId ?? "",
-            "code": item.code ?? ""
+            "code": item.code ?? "",
+            // What Mute This App mutes, as the Notifications pane names it.
+            "appKey": item.glyphKey,
         ]
         if let code = item.code {
             content.subtitle = UserDefaults.standard.bool(forKey: OneTimeCode.autoCopyKey)
@@ -577,6 +610,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                     && self.notifications[item.deviceId]?.contains(where: { $0.id == item.id }) == true
                     && TrustStore.shared.pairedDevice(for: item.deviceId)?.isNotificationSyncEnabled == true
                     && !NativeNotificationFilter.shouldSuppress(item)
+                    && (quietly || !self.preferences.isMuted(item))
             }
             guard isStillWanted() else { return }
             do {
@@ -632,6 +666,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if response.actionIdentifier == TelephonyPlugin.muteAction {
             if let deviceId = userInfo["deviceId"] as? String {
                 TelephonyPlugin.muteRinger(deviceId: deviceId)
+            }
+            return
+        }
+
+        // Muting is this Mac's own setting, so it needs no connection either.
+        if response.actionIdentifier == Self.muteAppAction {
+            if let deviceId = userInfo["deviceId"] as? String, let key = userInfo["appKey"] as? String {
+                muteApp(key: key, name: userInfo["appName"] as? String ?? key, deviceId: deviceId)
             }
             return
         }

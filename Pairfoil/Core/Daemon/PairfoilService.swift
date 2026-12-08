@@ -62,7 +62,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     let presenterPlugin = PresenterPlugin()
     let smsPlugin: SMSPlugin
     let contactsPlugin: ContactsPlugin
-    let runCommandPlugin = RunCommandPlugin()
+    let runCommandPlugin: RunCommandPlugin
     let lockDevicePlugin = LockDevicePlugin()
     let doNotDisturbPlugin: DoNotDisturbPlugin
     let sftpPlugin = SftpPlugin()
@@ -115,6 +115,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     init(storage: DeviceStorage = .standard, trustStore: TrustStore = .shared) {
         self.storage = storage
         self.trustStore = trustStore
+        // Before any plugin reads a setting that moved to each phone.
+        SettingsMigration.run(defaults: storage.defaults, trustStore: trustStore)
+        runCommandPlugin = RunCommandPlugin(defaults: storage.defaults, trustStore: trustStore)
         clipboardPlugin = ClipboardPlugin(defaults: storage.defaults)
         notificationPlugin = NotificationPlugin(
             imagesDirectory: storage.isStandard ? NotificationImages.defaultDirectory : storage.notificationImagesRoot,

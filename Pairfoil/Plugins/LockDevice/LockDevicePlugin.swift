@@ -25,24 +25,22 @@ struct SystemScreenLock: ScreenLocking {
 }
 
 final class LockDevicePlugin: PairfoilPlugin {
-    /// Settings › General › "Let your phone lock this Mac". On by default,
-    /// as in desktop KDE Connect: only a paired phone can ask, a lock is
-    /// undone with the user's own password, and nothing can unlock.
-    static let settingKey = "pairfoil_phone_can_lock"
+    // Whether a phone may lock this Mac is its Lock This Mac switch alone:
+    // with the plugin off, its requests never reach here. On by default, as
+    // in desktop KDE Connect: only a paired phone can ask, a lock is undone
+    // with the user's own password, and nothing can unlock. The old global
+    // switch was folded into it (SettingsMigration).
 
     let supportedPacketTypes = [PacketType.lockRequest]
 
     private let locker: any ScreenLocking
-    private let defaults: UserDefaults
     /// How long the window server takes to report a lock it was just asked for.
     private let settle: Duration
     private var observers: [NSObjectProtocol] = []
 
-    /// Tests pass their own lock, `defaults` and no wait.
-    init(locker: any ScreenLocking = SystemScreenLock(), defaults: UserDefaults = .standard,
-         settle: Duration = .milliseconds(500)) {
+    /// Tests pass their own lock and no wait.
+    init(locker: any ScreenLocking = SystemScreenLock(), settle: Duration = .milliseconds(500)) {
         self.locker = locker
-        self.defaults = defaults
         self.settle = settle
         // Like KDE, the phone hears whenever the lock changes, however it changed.
         for (name, locked) in [(ScreenLock.lockedNotification, true), (ScreenLock.unlockedNotification, false)] {
@@ -52,8 +50,6 @@ final class LockDevicePlugin: PairfoilPlugin {
             })
         }
     }
-
-    private var isAllowed: Bool { defaults.object(forKey: Self.settingKey) as? Bool ?? true }
 
     func handlePacket(connection: DeviceConnection, packet: NetworkPacket) {
         let name = connection.peerDeviceInfo?.deviceName ?? "Phone"
@@ -69,9 +65,7 @@ final class LockDevicePlugin: PairfoilPlugin {
         if packet.has("setLocked") {
             if packet.bool(for: "setLocked") {
                 var success = false
-                if !isAllowed {
-                    PairfoilLog("[LockDevice] \(name) asked to lock this Mac; not allowed in Settings")
-                } else if locker.isLocked {
+                if locker.isLocked {
                     success = true
                 } else if locker.lock() {
                     PairfoilLog("[LockDevice] \(name) locked this Mac")

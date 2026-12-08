@@ -90,10 +90,10 @@ private final class NoPower: PowerAssertions {
     @Test func aSavedCommandCantTakeABuiltInsKey() {
         let plugin = RunCommandPlugin(defaults: freshDefaults(), keepAwake: KeepAwake(power: NoPower()), controls: controls)
         for builtIn in BuiltInCommand.allCases {
-            plugin.addCommand(RemoteCommand(id: builtIn.rawValue, name: "Impostor", command: "touch /tmp/x"))
+            plugin.addCommand(RemoteCommand(id: builtIn.rawValue, name: "Impostor", command: "touch /tmp/x"), deviceId: "phone")
         }
-        #expect(!plugin.phoneCommands.contains { $0.name == "Impostor" })
-        plugin.startCommand(key: BuiltInCommand.lock.rawValue, connection: nil)
+        #expect(!plugin.phoneCommands(for: "phone").contains { $0.name == "Impostor" })
+        plugin.startCommand(key: BuiltInCommand.lock.rawValue, deviceId: "phone", connection: nil)
         // The key runs the built-in, never the impostor's shell command.
         #expect(controls.actions == ["lock"])
         #expect(plugin.commandLogs[BuiltInCommand.lock.rawValue] == ["Mac locked"])
@@ -102,7 +102,7 @@ private final class NoPower: PowerAssertions {
     // MARK: - Turning them on and off
 
     @Test func theDefaultsKeepTheListShort() {
-        let settings = BuiltInCommandSettings(defaults: freshDefaults())
+        let settings = BuiltInCommandSettings(defaults: freshDefaults(), deviceId: "phone")
         #expect(settings.enabled == [.status, .keepAwake, .allowSleep, .lock, .displayOff, .macStatus, .mute])
         // Off by default: can't be undone from the phone, needs a permission,
         // or repeats the phone's media controls.
@@ -113,24 +113,24 @@ private final class NoPower: PowerAssertions {
 
     @Test func aChoiceIsKeptAndOnlyChoicesAreStored() {
         let defaults = freshDefaults()
-        let settings = BuiltInCommandSettings(defaults: defaults)
+        let settings = BuiltInCommandSettings(defaults: defaults, deviceId: "phone")
         settings.setEnabled(false, for: .lock)
         settings.setEnabled(true, for: .darkMode)
         #expect(!settings.isEnabled(.lock))
         #expect(settings.isEnabled(.darkMode))
-        #expect(defaults.dictionary(forKey: BuiltInCommandSettings.key) as? [String: Bool]
+        #expect(defaults.dictionary(forKey: BuiltInCommandSettings.key(for: "phone")) as? [String: Bool]
             == ["pairfoil:lock": false, "pairfoil:dark-mode": true])
         // Another reader of the same defaults sees the same.
-        #expect(BuiltInCommandSettings(defaults: defaults).enabled.contains(.darkMode))
+        #expect(BuiltInCommandSettings(defaults: defaults, deviceId: "phone").enabled.contains(.darkMode))
     }
 
     @Test func thePhoneListFollowsTheSettings() {
         let defaults = freshDefaults()
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: NoPower()), controls: controls)
-        let builtInIds = { plugin.phoneCommands.map(\.id).filter(BuiltInCommand.isReserved) }
-        #expect(builtInIds() == BuiltInCommandSettings(defaults: defaults).enabled.map(\.rawValue))
-        plugin.builtInSettings.setEnabled(false, for: .lock)
-        plugin.builtInSettings.setEnabled(true, for: .sleep)
+        let builtInIds = { plugin.phoneCommands(for: "phone").map(\.id).filter(BuiltInCommand.isReserved) }
+        #expect(builtInIds() == BuiltInCommandSettings(defaults: defaults, deviceId: "phone").enabled.map(\.rawValue))
+        plugin.builtInSettings(for: "phone").setEnabled(false, for: .lock)
+        plugin.builtInSettings(for: "phone").setEnabled(true, for: .sleep)
         #expect(!builtInIds().contains(BuiltInCommand.lock.rawValue))
         #expect(builtInIds().contains(BuiltInCommand.sleep.rawValue))
     }
@@ -138,15 +138,76 @@ private final class NoPower: PowerAssertions {
     @Test func aTurnedOffBuiltInRefusesWithAReplyAndDoesNothing() {
         let defaults = freshDefaults()
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: NoPower()), controls: controls)
-        plugin.builtInSettings.setEnabled(false, for: .lock)
+        plugin.builtInSettings(for: "phone").setEnabled(false, for: .lock)
         var sent: [NetworkPacket] = []
         // A phone with an older list can still send the key.
-        plugin.run(.lock, deviceName: "Pixel", send: { sent.append($0) })
+        plugin.run(.lock, deviceId: "phone", deviceName: "Pixel", send: { sent.append($0) })
         #expect(controls.actions.isEmpty)
         #expect(sent.count == 3)
         guard sent.count == 3 else { return }
         #expect(sent[1].stringArray(for: "stderr") == ["“Lock Mac” is turned off in Pairfoil’s settings"])
         #expect(!sent[2].bool(for: "success"))
+    }
+
+    // MARK: - Following the plugins
+
+    /// A store with one phone whose `off` plugins are switched off.
+    private func store(_ deviceId: String, off: [PluginID]) -> TrustStore {
+        let store = TrustStore(defaults: freshDefaults())
+        var device = PairedDevice(deviceId: deviceId, deviceName: "Pixel", deviceType: .phone, certificateFingerprint: "")
+        for plugin in off { device[plugin: plugin] = false }
+        store.add(device: device)
+        return store
+    }
+
+    @Test func lockFollowsLockThisMacAndSoundAndMediaFollowTheirPlugins() {
+        let defaults = freshDefaults()
+        let plugin = RunCommandPlugin(defaults: defaults, trustStore: store("phone", off: [.lockdevice, .systemvolume, .mpriscontrol]),
+                                      keepAwake: KeepAwake(power: NoPower()), controls: controls)
+        for command in BuiltInCommand.allCases { plugin.builtInSettings(for: "phone").setEnabled(true, for: command) }
+        let listed = Set(plugin.phoneCommands(for: "phone").compactMap { BuiltInCommand(rawValue: $0.id) })
+        #expect(listed.isDisjoint(with: [.lock, .mute, .volumeUp, .volumeDown, .volumeHalf, .playPause]))
+        #expect(listed.isSuperset(of: [.status, .keepAwake, .displayOff, .sleep, .macStatus, .darkMode]))
+
+        // A phone with an older list can still send the key; nothing happens.
+        var sent: [NetworkPacket] = []
+        for command in [BuiltInCommand.lock, .mute, .volumeUp, .playPause] {
+            plugin.run(command, deviceId: "phone", deviceName: "Pixel", send: { sent.append($0) })
+        }
+        #expect(controls.actions.isEmpty)
+        #expect(sent.count == 12)
+        guard sent.count == 12 else { return }
+        #expect(sent[1].stringArray(for: "stderr")
+            == ["“Lock Mac” needs Lock This Mac, which is turned off for this phone in Pairfoil’s settings"])
+        #expect(!sent[2].bool(for: "success"))
+    }
+
+    @Test func lockRunsWhenLockThisMacIsOn() {
+        let plugin = RunCommandPlugin(defaults: freshDefaults(), trustStore: store("phone", off: [.systemvolume]),
+                                      keepAwake: KeepAwake(power: NoPower()), controls: controls)
+        #expect(plugin.phoneCommands(for: "phone").contains { $0.id == BuiltInCommand.lock.rawValue })
+        plugin.run(.lock, deviceId: "phone", deviceName: "Pixel", send: nil)
+        #expect(controls.actions == ["lock"])
+    }
+
+    @Test func eachPhoneHasItsOwnList() {
+        let defaults = freshDefaults()
+        let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: NoPower()), controls: controls)
+        plugin.addCommand(RemoteCommand(id: "a", name: "Backup", command: "true"), deviceId: "phone")
+        plugin.builtInSettings(for: "tablet").setEnabled(false, for: .lock)
+        #expect(plugin.commands(for: "phone").map(\.id) == ["a"])
+        #expect(plugin.commands(for: "tablet").isEmpty)
+        #expect(plugin.phoneCommands(for: "phone").contains { $0.id == BuiltInCommand.lock.rawValue })
+        #expect(!plugin.phoneCommands(for: "tablet").contains { $0.id == BuiltInCommand.lock.rawValue })
+        // Another phone can't run this phone's command.
+        plugin.startCommand(key: "a", deviceId: "tablet", connection: nil)
+        #expect(plugin.commandLogs["a"] == nil)
+        // Kept in keys named after each phone, which unpairing removes.
+        #expect(defaults.data(forKey: RunCommandPlugin.commandsKey(for: "phone")) != nil)
+        PairfoilService.removeStoredDefaults(of: "phone", in: defaults)
+        #expect(defaults.data(forKey: RunCommandPlugin.commandsKey(for: "phone")) == nil)
+        plugin.forget(deviceId: "phone")
+        #expect(plugin.commands(for: "phone").isEmpty)
     }
 
     // MARK: - Each handler
@@ -268,7 +329,7 @@ private final class NoPower: PowerAssertions {
         let plugin = RunCommandPlugin(defaults: defaults, keepAwake: KeepAwake(power: NoPower()), controls: controls)
         var sent: [NetworkPacket] = []
         controls.volume = 0.4
-        plugin.run(.mute, deviceName: "Pixel", send: { sent.append($0) })
+        plugin.run(.mute, deviceId: "phone", deviceName: "Pixel", send: { sent.append($0) })
         #expect(sent.count == 3)
         guard sent.count == 3 else { return }
         #expect(sent.allSatisfy { $0.type == PacketType.runcommandOutput })
@@ -279,7 +340,7 @@ private final class NoPower: PowerAssertions {
 
         controls.muted = nil
         sent = []
-        plugin.run(.mute, deviceName: "Pixel", send: { sent.append($0) })
+        plugin.run(.mute, deviceId: "phone", deviceName: "Pixel", send: { sent.append($0) })
         guard sent.count == 3 else { Issue.record("Expected three packets"); return }
         #expect(sent[1].stringArray(for: "stderr") == ["This sound output can't be muted"])
         #expect(sent[2].int(for: "exitCode") == 1)

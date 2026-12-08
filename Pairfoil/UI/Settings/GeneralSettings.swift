@@ -27,7 +27,6 @@ struct GeneralSettings: View {
     @AppStorage(BatteryPlugin.chargeAlertKey) private var alertsWhenCharged = false
     @AppStorage(BatteryPlugin.chargeAlertLevelKey) private var chargeAlertLevel = BatteryPlugin.defaultChargeAlertLevel
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
-    @AppStorage(LockDevicePlugin.settingKey) private var phoneCanLock = true
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = false
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
@@ -136,10 +135,6 @@ struct GeneralSettings: View {
                     }
                 }
                 .disabled(!pauseMediaWhenPhoneLeaves)
-                Toggle(isOn: $phoneCanLock) {
-                    Text("Let your phone lock this Mac")
-                    Text("KDE Connect on your phone can lock the screen. Unlocking still needs your password.")
-                }
             }
 
             TailscaleSection(viewModel: viewModel)

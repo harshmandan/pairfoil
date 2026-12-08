@@ -105,22 +105,37 @@ enum BuiltInCommand: String, CaseIterable {
     }
 
     var command: RemoteCommand { RemoteCommand(id: rawValue, name: name, command: summary) }
+
+    /// The plugin that does the same thing, which must be on for the phone
+    /// as well: one switch decides whether a phone may lock this Mac, set
+    /// its sound or control its media, however the phone asks.
+    var requiredPlugin: PluginID? {
+        switch self {
+        case .lock: .lockdevice
+        case .mute, .volumeUp, .volumeDown, .volumeHalf: .systemvolume
+        case .playPause: .mpriscontrol
+        case .status, .keepAwake, .allowSleep, .displayOff, .sleep, .macStatus, .darkMode: nil
+        }
+    }
 }
 
-/// Which built-ins the phone is offered. Only the user's own choices are
+/// Which built-ins a phone is offered. Only the user's own choices are
 /// stored, so one they never touched follows its default.
 struct BuiltInCommandSettings {
-    static let key = "pairfoil_builtin_commands"
+    /// One set of choices per phone, named after it so unpairing removes it.
+    nonisolated static func key(for deviceId: String) -> String { "pairfoil_builtin_commands_\(deviceId)" }
     let defaults: UserDefaults
+    let deviceId: String
 
-    private var choices: [String: Bool] { defaults.dictionary(forKey: Self.key) as? [String: Bool] ?? [:] }
+    private var key: String { Self.key(for: deviceId) }
+    private var choices: [String: Bool] { defaults.dictionary(forKey: key) as? [String: Bool] ?? [:] }
 
     func isEnabled(_ command: BuiltInCommand) -> Bool { choices[command.rawValue] ?? command.isOnByDefault }
 
     func setEnabled(_ enabled: Bool, for command: BuiltInCommand) {
         var choices = choices
         choices[command.rawValue] = enabled
-        defaults.set(choices, forKey: Self.key)
+        defaults.set(choices, forKey: key)
     }
 
     var enabled: [BuiltInCommand] { BuiltInCommand.allCases.filter(isEnabled) }

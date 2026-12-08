@@ -112,19 +112,20 @@ extension PairfoilService: DeviceActions {
     }
 
     func executeCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId, plugin: .runcommand))
+        runCommandPlugin.startCommand(key: commandId, deviceId: deviceId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func saveCommand(_ command: RemoteCommand, on deviceId: String) {
-        if runCommandPlugin.commands.contains(where: { $0.id == command.id }) {
-            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
+        let connection = connection(for: deviceId, plugin: .runcommand)
+        if runCommandPlugin.commands(for: deviceId).contains(where: { $0.id == command.id }) {
+            runCommandPlugin.updateCommand(command, deviceId: deviceId, connection: connection)
         } else {
-            runCommandPlugin.addCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
+            runCommandPlugin.addCommand(command, deviceId: deviceId, connection: connection)
         }
     }
 
     func deleteCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId, plugin: .runcommand))
+        runCommandPlugin.removeCommand(id: commandId, deviceId: deviceId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,

@@ -387,7 +387,7 @@ final class PairfoilAppModel {
                 update(dev, \.unreadMessageCount, dev.unreadCount(in: threads))
             }
             update(dev, \.contacts, contacts)
-            update(dev, \.commands, service.runCommandPlugin.commands)
+            update(dev, \.commands, service.runCommandPlugin.commands(for: id))
             update(dev, \.notifications, on(.notifications) ? service.notificationPlugin.notifications[id] ?? [] : [])
             update(dev, \.receivedClipboard, on(.clipboard) ? service.clipboardPlugin.received[id] ?? [] : [])
             let typing = on(.remotekeyboard)

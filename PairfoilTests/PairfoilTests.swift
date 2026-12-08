@@ -486,9 +486,9 @@ struct PairfoilTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let plugin = RunCommandPlugin(defaults: defaults)
         let cmd = RemoteCommand(id: "test_echo", name: "Echo Test", command: "echo 'Antigravity Test'")
-        plugin.addCommand(cmd)
+        plugin.addCommand(cmd, deviceId: "phone")
 
-        plugin.startCommand(key: "test_echo", connection: nil)
+        plugin.startCommand(key: "test_echo", deviceId: "phone", connection: nil)
 
         // Give process a moment to execute
         try await Task.sleep(nanoseconds: 300_000_000)

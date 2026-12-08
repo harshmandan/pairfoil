@@ -8,11 +8,25 @@
 import Foundation
 
 extension PairfoilService {
+    /// KDE Connect's cap on devices that aren't paired, so a crowded or
+    /// hostile network can't open connections without end. Applied to
+    /// connections still in their handshake (nobody is known to be paired
+    /// yet, and each lasts at most a few seconds) and to unpaired devices
+    /// that finished it. Verified paired devices never count against it.
+    static let maxUnpairedConnections = 42
+
     // MARK: - TCP Listener Delegate
     nonisolated func didAcceptConnection(socketFD: Int32, clientIP: String, clientPort: Int) {
         Task { @MainActor in
+            let handshaking = self.pendingConnections.keys.filter { $0.hasPrefix("in_") }.count
+            guard handshaking < Self.maxUnpairedConnections else {
+                PairfoilLog("[PairfoilService] Refusing \(clientIP): \(handshaking) connections are already introducing themselves")
+                close(socketFD)
+                return
+            }
             let key = "in_\(clientIP):\(clientPort)"
             let connection = DeviceConnection(socketFD: socketFD, host: clientIP, port: clientPort)
+            connection.pendingKey = key
             self.pendingConnections[key] = connection
             connection.delegate = self
             connection.connect()
@@ -28,16 +42,32 @@ extension PairfoilService {
     // MARK: - Connection Management
     func connect(to deviceId: String, host: String, port: Int) {
         guard connectedDevices[deviceId] == nil else { return }
-        let key = "out_\(deviceId)"
-        guard pendingConnections[key] == nil else { return }
-
-        connectingDeviceIds.insert(deviceId)
+        guard pendingConnections["out_\(deviceId)"] == nil else { return }
         PairfoilLog("[PairfoilService] Connecting to \(deviceId) at \(host):\(port)")
+        dial(deviceId, host: host, port: port)
+    }
 
+    /// Opens an outgoing connection and files it as pending under
+    /// "out_<id>" until it connects or fails.
+    func dial(_ deviceId: String, host: String, port: Int, requestPairing: Bool = false) {
+        let key = "out_\(deviceId)"
+        connectingDeviceIds.insert(deviceId)
         let connection = DeviceConnection(host: host, port: port, targetDeviceId: deviceId, isOutgoing: true)
-        self.pendingConnections[key] = connection
+        connection.pendingKey = key
+        connection.pendingPairingRequest = requestPairing
         connection.delegate = self
+        pendingConnections[key] = connection
         connection.connect()
+    }
+
+    /// Forgets a connection that was pending, by the key it was filed under
+    /// when it was made, never by what the peer later claimed to be.
+    func removePending(_ connection: DeviceConnection) {
+        guard let key = connection.pendingKey, pendingConnections[key] === connection else { return }
+        pendingConnections.removeValue(forKey: key)
+        if connection.isOutgoing, let dialled = connection.targetDeviceId {
+            connectingDeviceIds.remove(dialled)
+        }
     }
 
     // MARK: - DeviceConnectionDelegate
@@ -50,16 +80,22 @@ extension PairfoilService {
             if let current = self.connectedDevices[id], current !== connection,
                current.pairState == .paired, !current.isDisconnected, connection.pairState != .paired {
                 PairfoilLog("[PairfoilService] Keeping the verified connection to \(id); refusing an unverified one from \(connection.host)")
-                self.pendingConnections.removeValue(forKey: "in_\(connection.host):\(connection.port)")
-                if self.pendingConnections["out_\(id)"] === connection {
-                    self.pendingConnections.removeValue(forKey: "out_\(id)")
-                }
+                self.removePending(connection)
                 connection.disconnect()
                 return
             }
-            self.connectingDeviceIds.remove(id)
-            self.pendingConnections.removeValue(forKey: "out_\(id)")
-            self.pendingConnections.removeValue(forKey: "in_\(connection.host):\(connection.port)")
+            // A new unpaired device beyond the cap waits; a paired one, or
+            // one that already has a connection being replaced, doesn't.
+            if connection.pairState != .paired, self.connectedDevices[id] == nil {
+                let unpaired = self.connectedDevices.values.filter { $0.pairState != .paired && !$0.isDisconnected }.count
+                if unpaired >= Self.maxUnpairedConnections {
+                    PairfoilLog("[PairfoilService] Too many unpaired devices connected; ignoring \(id)")
+                    self.removePending(connection)
+                    connection.disconnect()
+                    return
+                }
+            }
+            self.removePending(connection)
 
             self.connectionLock.withLock { self.activeConnections[id] = connection }
             self.udpDiscovery.noteHost(connection.host, belongsTo: id)
@@ -94,14 +130,12 @@ extension PairfoilService {
 
     nonisolated func deviceConnectionDidDisconnect(_ connection: DeviceConnection) {
         Task { @MainActor in
+            // An inbound attempt only claims an ID; its failure must not
+            // cancel the outbound connection to the same device, hence the
+            // key it was filed under rather than the ID.
+            self.removePending(connection)
             let id = connection.peerDeviceInfo?.deviceId ?? connection.targetDeviceId
             if let id = id {
-                // An inbound attempt only claims this ID; its failure must not
-                // cancel the outbound connection to the same device.
-                if self.pendingConnections["out_\(id)"] === connection {
-                    self.pendingConnections.removeValue(forKey: "out_\(id)")
-                    self.connectingDeviceIds.remove(id)
-                }
                 if self.connectedDevices[id] === connection {
                     self.outgoingPairingKeys[id] = nil
                     self.connectionLock.withLock { self.activeConnections[id] = nil }
@@ -118,7 +152,6 @@ extension PairfoilService {
                     }
                 }
             }
-            self.pendingConnections.removeValue(forKey: "in_\(connection.host):\(connection.port)")
 
             // If we dialled out and never completed a handshake, announce ourselves
             // directly to the peer so it can dial back. Upstream does the same on any

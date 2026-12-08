@@ -14,13 +14,7 @@ extension PairfoilService {
         if let conn = connectedDevices[deviceInfo.deviceId], !conn.isDisconnected {
             conn.requestPairing()
         } else if let endpoint = discoveredDeviceEndpoints[deviceInfo.deviceId] {
-            let key = "out_\(deviceInfo.deviceId)"
-            let connection = DeviceConnection(host: endpoint.host, port: endpoint.port, targetDeviceId: deviceInfo.deviceId, isOutgoing: true)
-            connection.pendingPairingRequest = true
-            connection.delegate = self
-            self.pendingConnections[key] = connection
-            connectingDeviceIds.insert(deviceInfo.deviceId)
-            connection.connect()
+            dial(deviceInfo.deviceId, host: endpoint.host, port: endpoint.port, requestPairing: true)
         }
     }
 

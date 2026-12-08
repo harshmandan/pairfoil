@@ -19,6 +19,12 @@ extension PairfoilService {
         }
     }
 
+    /// The listener bound a port after failing at launch: what we advertise
+    /// over mDNS still names the old one.
+    nonisolated func tcpListenerDidStartListening(port: UInt16) {
+        Task { @MainActor in self.refreshAdvertisement() }
+    }
+
     // MARK: - Connection Management
     func connect(to deviceId: String, host: String, port: Int) {
         guard connectedDevices[deviceId] == nil else { return }

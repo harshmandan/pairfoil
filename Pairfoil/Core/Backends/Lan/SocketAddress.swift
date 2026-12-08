@@ -73,7 +73,11 @@ nonisolated enum SocketAddress {
             }
         }
         guard bound == 0 else {
+            // Callers read errno to tell a port in use (EADDRINUSE) from
+            // other failures; close() must not change it.
+            let error = errno
             close(fd)
+            errno = error
             return -1
         }
         return fd

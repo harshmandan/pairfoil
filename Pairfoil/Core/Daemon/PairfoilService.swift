@@ -129,7 +129,12 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor [weak self] in self?.redialPairedDevices() }
+            Task { @MainActor [weak self] in
+                // A listener that couldn't bind may be able to now.
+                self?.tcpListener.restartIfNeeded()
+                self?.udpDiscovery.restartIfNeeded()
+                self?.redialPairedDevices()
+            }
         }
         monitor.start(queue: .main)
         pathMonitor = monitor

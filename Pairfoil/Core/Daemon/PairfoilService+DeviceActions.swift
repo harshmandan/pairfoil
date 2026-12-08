@@ -40,9 +40,10 @@ protocol DeviceActions: AnyObject {
 extension PairfoilService: DeviceActions {
     /// To this device only, and even with clipboard sync off: it was asked
     /// for. Broadcasting reached every phone but this one when its sync was off.
+    /// Not with the Clipboard plugin off: that turns sending off entirely.
     func sendClipboard(to deviceId: String) {
         guard let text = NSPasteboard.general.string(forType: .string),
-              let conn = connection(for: deviceId) else { return }
+              let conn = connection(for: deviceId, plugin: .clipboard) else { return }
         clipboardPlugin.send(text, to: conn)
     }
 
@@ -62,42 +63,42 @@ extension PairfoilService: DeviceActions {
     }
 
     func executeCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId))
+        runCommandPlugin.startCommand(key: commandId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func saveCommand(_ command: RemoteCommand, on deviceId: String) {
         if runCommandPlugin.commands.contains(where: { $0.id == command.id }) {
-            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId))
+            runCommandPlugin.updateCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
         } else {
-            runCommandPlugin.addCommand(command, connection: connection(for: deviceId))
+            runCommandPlugin.addCommand(command, connection: connection(for: deviceId, plugin: .runcommand))
         }
     }
 
     func deleteCommand(_ commandId: String, on deviceId: String) {
-        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId))
+        runCommandPlugin.removeCommand(id: commandId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?, from deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, connection: conn)
     }
 
     func refreshMessages(on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.requestAllConversations(connection: conn)
     }
 
     func openThread(_ threadId: Int64, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.openThread(threadId: threadId, connection: conn)
     }
 
     func openAttachment(_ attachment: SMSAttachment, on deviceId: String) {
-        smsPlugin.openAttachment(attachment, deviceId: deviceId, connection: connection(for: deviceId))
+        smsPlugin.openAttachment(attachment, deviceId: deviceId, connection: connection(for: deviceId, plugin: .sms))
     }
 
     func loadEarlierMessages(_ threadId: Int64, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
         smsPlugin.requestEarlierMessages(threadId: threadId, connection: conn)
     }
 
@@ -106,7 +107,7 @@ extension PairfoilService: DeviceActions {
     }
 
     func chooseMediaPlayer(_ player: String?, on deviceId: String) {
-        guard let conn = connection(for: deviceId) else { return }
+        guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.choosePlayer(player, connection: conn)
     }
 

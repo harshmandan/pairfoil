@@ -141,7 +141,7 @@ final class PhoneNowPlaying {
         commands.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let deviceId = self?.deviceId,
                   let event = event as? MPChangePlaybackPositionCommandEvent,
-                  let connection = PairfoilService.shared.connection(for: deviceId) else { return .commandFailed }
+                  let connection = PairfoilService.shared.connection(for: deviceId, plugin: .mprisremote) else { return .commandFailed }
             PairfoilService.shared.mediaControlPlugin.setPosition(milliseconds: Int(event.positionTime * 1000), connection: connection)
             return .success
         }

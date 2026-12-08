@@ -98,7 +98,7 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
         guard status != lastSent, let packet = Self.packet(status) else { return }
         lastSent = status
         PairfoilLog("[Battery] This Mac: \(status.charge)%\(status.isCharging ? ", plugged in" : "")")
-        for connection in PairfoilService.shared.pluginConnections { connection.send(packet: packet) }
+        for connection in PairfoilService.shared.pluginConnections(for: .battery) { connection.send(packet: packet) }
     }
 
     /// Nothing on a Mac without a battery, as desktop KDE Connect does.

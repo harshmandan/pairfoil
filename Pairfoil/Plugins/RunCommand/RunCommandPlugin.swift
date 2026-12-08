@@ -57,7 +57,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
                 guard commands != self.shortcutCommands else { return }
                 self.shortcutCommands = commands
                 PairfoilLog("[RunCommandPlugin] Sharing \(commands.count) Shortcut(s)")
-                for connection in PairfoilService.shared.pluginConnections { self.sendConfig(to: connection) }
+                for connection in PairfoilService.shared.pluginConnections(for: .runcommand) { self.sendConfig(to: connection) }
             }
         }
     }

@@ -92,9 +92,8 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.systemvolume,
         // File, text, and URL sharing
         PacketType.shareRequest,
-        // Remote input keyboard state and echo
+        // Remote input keyboard state
         PacketType.mousepadKeyboardstate,
-        PacketType.mousepadEcho,
         // SMS requests
         PacketType.smsRequest,
         PacketType.sftpRequest,

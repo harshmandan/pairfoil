@@ -351,7 +351,6 @@ struct PairfoilTests {
             "kdeconnect.systemvolume",
             "kdeconnect.share.request",
             "kdeconnect.mousepad.keyboardstate",
-            "kdeconnect.mousepad.echo",
             "kdeconnect.sms.request",
             "kdeconnect.sms.request_conversations",
             "kdeconnect.sms.request_conversation",
@@ -374,6 +373,7 @@ struct PairfoilTests {
         // Android has no lock plugin, so nothing sends or answers a lock request.
         #expect(!outgoing.contains("kdeconnect.lock.request"))
         #expect(!incoming.contains("kdeconnect.lock"))
+        #expect(!outgoing.contains("kdeconnect.mousepad.echo"))
     }
 
     @Test func testSMSMessageParsing() throws {

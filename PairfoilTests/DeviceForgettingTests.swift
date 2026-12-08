@@ -71,6 +71,8 @@ final class ForgettingFixture {
             storage.attachmentsRoot.appendingPathComponent("\(folder)/photo.jpg"),
             storage.notificationImagesRoot.appendingPathComponent("\(folder)/abc.png"),
             storage.appGlyphsRoot.appendingPathComponent("\(folder).plist"),
+            storage.recentPhotosRoot.appendingPathComponent("\(folder)/Thumbnails/abc.jpg"),
+            storage.recentPhotosRoot.appendingPathComponent("\(folder)/Files/abc/PXL_1.jpg"),
             storage.finderMetadataRoot.appendingPathComponent("\(folder)/DCIM/.DS_Store"),
             storage.driveStaging(for: deviceId).appendingPathComponent("upload"),
         ]

@@ -22,6 +22,10 @@ extension PairfoilService {
             plugin.forget(deviceId: deviceId)
         }
         PhoneFilesController.shared.forget(deviceId, storage: storage)
+        // Its camera roll's thumbnails and fetched photos. Removed here as
+        // well as by Recent Photos, which knows only the app's own storage.
+        RecentPhotos.shared.forget(deviceId)
+        PhotoCache(root: storage.recentPhotosRoot, deviceId: deviceId).clear()
         udpDiscovery.forgetHosts(of: deviceId)
         AwayLock.shared.forget(deviceId)
         outgoingPairingKeys[deviceId] = nil

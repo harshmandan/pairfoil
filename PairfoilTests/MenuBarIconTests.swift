@@ -25,6 +25,12 @@ import Testing
         #expect(MenuBarIcon.batteryText(82).contains("82"))
     }
 
+    @Test func pausedHasItsOwnLookAndName() {
+        let paused = MenuBarIcon.cachedImage(count: 3, isConnected: true, isPaused: true)
+        #expect(paused !== MenuBarIcon.cachedImage(count: 3, isConnected: true))
+        #expect(paused.accessibilityDescription == String(localized: "Pairfoil paused"))
+    }
+
     @Test func eachChargeHasItsOwnCachedImage() {
         let a = MenuBarIcon.cachedImage(count: 1, isConnected: true, battery: 50)
         let b = MenuBarIcon.cachedImage(count: 1, isConnected: true, battery: 51)

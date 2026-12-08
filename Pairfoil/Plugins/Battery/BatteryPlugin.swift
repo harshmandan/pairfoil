@@ -159,19 +159,26 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
             isCharging: isCharging,
             thresholdBatteryEvent: threshold
         )
+        receive(info, deviceId: deviceId, deviceName: connection.peerDeviceInfo?.deviceName ?? "Phone")
+    }
 
-        defaults.set(["charge": charge, "charging": isCharging], forKey: Self.key(deviceId))
+    /// A battery report, once parsed. Separate so tests can feed reports
+    /// without a connection.
+    func receive(_ info: DeviceBatteryInfo, deviceId: String, deviceName: String) {
+        let charge = info.currentCharge
+        defaults.set(["charge": charge, "charging": info.isCharging], forKey: Self.key(deviceId))
         if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
 
-        // Tracked with the setting off too, so turning it on doesn't warn
-        // about a battery that went low an hour ago.
-        if lowAlerts.shouldAlert(deviceId: deviceId, info: info), lowBatteryAlertsEnabled {
-            postLowBattery(deviceId, connection.peerDeviceInfo?.deviceName ?? "Phone", charge)
+        // Tracked with the setting off or Pairfoil paused too, so turning it
+        // on or resuming doesn't warn about a battery that went low an hour ago.
+        let isPaused = PauseState.isPaused(in: defaults)
+        if lowAlerts.shouldAlert(deviceId: deviceId, info: info), lowBatteryAlertsEnabled, !isPaused {
+            postLowBattery(deviceId, deviceName, charge)
         }
         // Also tracked with the setting off, for the same reason.
         let level = chargeAlertLevel
-        if chargeAlerts.shouldAlert(deviceId: deviceId, info: info, level: level), chargeAlertEnabled {
-            postCharged(deviceId, connection.peerDeviceInfo?.deviceName ?? "Phone", level)
+        if chargeAlerts.shouldAlert(deviceId: deviceId, info: info, level: level), chargeAlertEnabled, !isPaused {
+            postCharged(deviceId, deviceName, level)
         }
     }
 

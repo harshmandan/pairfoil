@@ -12,11 +12,13 @@ import AppKit
 struct MenuBarLabel: View {
     let appModel: PairfoilAppModel
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBattery = false
+    var pause = PairfoilPause.shared
 
     var body: some View {
         Image(nsImage: MenuBarIcon.cachedImage(count: appModel.waitingCount,
                                                isConnected: !appModel.connectedDevices.isEmpty,
-                                               battery: battery))
+                                               battery: battery,
+                                               isPaused: pause.isPaused))
     }
 
     /// The charge of the phone the menu bar acts on, when the user wants it
@@ -37,15 +39,18 @@ extension MenuBarIcon {
         let count: Int
         let isConnected: Bool
         let battery: Int?
+        let isPaused: Bool
     }
 
-    static func cachedImage(count: Int, isConnected: Bool, battery: Int? = nil) -> NSImage {
+    static func cachedImage(count: Int, isConnected: Bool, battery: Int? = nil, isPaused: Bool = false) -> NSImage {
         // Past 9 the image is the same "*", but its spoken description
         // gives the real count, so it isn't shared.
-        guard (0...9).contains(count) else { return image(count: count, isConnected: isConnected, battery: battery) }
-        let key = Key(count: count, isConnected: isConnected, battery: battery)
+        guard (0...9).contains(count) else {
+            return image(count: count, isConnected: isConnected, battery: battery, isPaused: isPaused)
+        }
+        let key = Key(count: count, isConnected: isConnected, battery: battery, isPaused: isPaused)
         if let image = cache[key] { return image }
-        let image = image(count: count, isConnected: isConnected, battery: battery)
+        let image = image(count: count, isConnected: isConnected, battery: battery, isPaused: isPaused)
         cache[key] = image
         return image
     }

@@ -39,20 +39,6 @@ final class TCPListenerService: @unchecked Sendable {
         PairfoilLog("[TCPListener] Failed to bind to any port in range \(TCPListenerService.minPort)-\(TCPListenerService.maxPort)")
     }
 
-    func stop() {
-        guard isRunning else { return }
-        isRunning = false
-
-        readSource?.cancel()
-        readSource = nil
-
-        if serverFD >= 0 {
-            close(serverFD)
-            serverFD = -1
-        }
-        activePort = 0
-    }
-
     private func bindAndListen(on port: UInt16) -> Bool {
         // IPv4 and IPv6, as KDE Connect desktop listens.
         let fd = SocketAddress.listener(port: port)

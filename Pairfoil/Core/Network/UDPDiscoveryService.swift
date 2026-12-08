@@ -114,19 +114,6 @@ final class UDPDiscoveryService: @unchecked Sendable {
         startBroadcasting()
     }
 
-    func stop() {
-        guard isRunning else { return }
-        isRunning = false
-
-        broadcastTimer?.cancel()
-        broadcastTimer = nil
-
-        // The cancel handler closes the fd; closing it here too could hit a reused number.
-        readSource?.cancel()
-        readSource = nil
-        socketFD = -1
-    }
-
     private func setupSocket(port: UInt16) {
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
         guard fd >= 0 else {

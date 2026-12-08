@@ -142,48 +142,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         PairfoilLog("[PairfoilService] Service started successfully.")
     }
 
-    func stop() {
-        guard isRunning else { return }
-        isRunning = false
-
-        udpDiscovery.stop()
-        mdnsDiscovery.stop()
-        pairedDevicesObserver = nil
-        for task in reachOutTasks.values {
-            task.cancel()
-        }
-        reachOutTasks.removeAll()
-        wakeObserver = nil
-        wakeTask?.cancel()
-        wakeTask = nil
-        pathMonitor?.cancel()
-        pathMonitor = nil
-        for task in redialTasks.values {
-            task.cancel()
-        }
-        redialTasks.removeAll()
-        tcpListener.stop()
-        tailscaleTimer?.cancel()
-        tailscaleTimer = nil
-
-        for conn in connectedDevices.values {
-            conn.disconnect()
-        }
-        for conn in pendingConnections.values {
-            conn.disconnect()
-        }
-        pendingConnections.removeAll()
-        connectedDevices.removeAll()
-        discoveredDevices.removeAll()
-        connectingDeviceIds.removeAll()
-        connectionLock.withLock {
-            activeDeviceIds.removeAll()
-            activeHosts.removeAll()
-            activeConnections.removeAll()
-        }
-        PairfoilLog("[PairfoilService] Service stopped.")
-    }
-
     // MARK: - Remote device actions
 
     func ringPhone(_ deviceId: String) {

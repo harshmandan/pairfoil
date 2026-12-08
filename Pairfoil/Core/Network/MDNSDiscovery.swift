@@ -60,23 +60,6 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         }
     }
 
-    func stop() {
-        queue.async {
-            guard self.isRunning else { return }
-            self.isRunning = false
-            self.pathMonitor?.cancel()
-            self.pathMonitor = nil
-            self.browser?.cancel()
-            self.browser = nil
-            for connection in self.resolving.values {
-                connection.cancel()
-            }
-            self.resolving.removeAll()
-            self.stopListening()
-            self.stopAdvertising()
-        }
-    }
-
     func updateAdvertisement(_ identity: DeviceInfo) {
         queue.async {
             guard self.isRunning else { return }

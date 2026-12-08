@@ -38,13 +38,13 @@ struct PairfoilTests {
         #expect(!packet.bool(for: "missing"))
     }
 
-    /// Values wrapped in AnyCodable inside other containers, as an SMS
-    /// request builds its address list, must still reach the wire.
-    @Test func testNestedAnyCodableSerializes() throws {
+    /// Values nested inside other containers, as an SMS request builds its
+    /// address list, must still reach the wire.
+    @Test func testNestedValuesSerialize() throws {
         let packet = NetworkPacket(type: "kdeconnect.sms.request", body: [
-            "version": AnyCodable(2),
-            "addresses": AnyCodable([["address": AnyCodable("+15550100")]]),
-            "messageBody": AnyCodable("test")
+            "version": 2,
+            "addresses": [["address": "+15550100"]],
+            "messageBody": "test"
         ])
         let json = try #require(try JSONSerialization.jsonObject(with: packet.serialize()) as? [String: Any])
         let body = try #require(json["body"] as? [String: Any])
@@ -444,9 +444,9 @@ struct PairfoilTests {
         let packet = NetworkPacket(
             type: "kdeconnect.mousepad.request",
             body: [
-                "dx": AnyCodable(12.5),
-                "dy": AnyCodable(-4.25),
-                "singleclick": AnyCodable(true)
+                "dx": 12.5,
+                "dy": -4.25,
+                "singleclick": true
             ]
         )
         #expect(packet.double(for: "dx") == 12.5)
@@ -456,8 +456,6 @@ struct PairfoilTests {
         #expect(packet.has("nonexistent") == false)
     }
 
-    /// Nested JSON arrives shallowly typed through `AnyCodable`, so the object
-    /// accessors have to unwrap it by hand.
     @Test func testNestedObjectAccessors() throws {
         let json = """
         {"id":1,"type":"kdeconnect.systemvolume","body":{"sinkList":[\

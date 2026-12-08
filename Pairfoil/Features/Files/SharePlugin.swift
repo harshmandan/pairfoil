@@ -255,15 +255,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
                 let packet = NetworkPacket(
                     type: Self.shareRequestType,
                     body: [
-                        "filename": AnyCodable(filename),
-                        "creationTime": AnyCodable(Int64(creationDate.timeIntervalSince1970 * 1000)),
-                        "lastModified": AnyCodable(Int64(modDate.timeIntervalSince1970 * 1000)),
-                        "open": AnyCodable(false),
-                        "numberOfFiles": AnyCodable(batch.numberOfFiles),
-                        "totalPayloadSize": AnyCodable(batch.totalPayloadSize)
+                        "filename": filename,
+                        "creationTime": Int64(creationDate.timeIntervalSince1970 * 1000),
+                        "lastModified": Int64(modDate.timeIntervalSince1970 * 1000),
+                        "open": false,
+                        "numberOfFiles": batch.numberOfFiles,
+                        "totalPayloadSize": batch.totalPayloadSize
                     ],
                     payloadSize: offer.size,
-                    payloadTransferInfo: ["port": AnyCodable(Int(offer.port))]
+                    payloadTransferInfo: ["port": Int(offer.port)]
                 )
 
                 connection.send(packet: packet)
@@ -310,7 +310,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     }
 
     private func send(_ key: String, _ value: String, to connection: DeviceConnection) {
-        connection.send(packet: NetworkPacket(type: Self.shareRequestType, body: [key: AnyCodable(value)]))
+        connection.send(packet: NetworkPacket(type: Self.shareRequestType, body: [key: value]))
         PairfoilLog("[SharePlugin] Sent \(key) to \(connection.peerDeviceInfo?.deviceName ?? "Device")")
     }
 

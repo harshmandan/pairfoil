@@ -90,9 +90,9 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
             result = .failure(RequestError.refused(message))
         } else if let password = packet.string(for: "password"), let user = packet.string(for: "user") {
             let port = UInt16(clamping: packet.int(for: "port"))
-            let paths = (packet.body["multiPaths"]?.value as? [Any])?.compactMap { $0 as? String }
+            let paths = packet.body["multiPaths"].map { _ in packet.stringArray(for: "multiPaths") }
                 ?? [packet.string(for: "path") ?? "/"]
-            let names = (packet.body["pathNames"]?.value as? [Any])?.compactMap { $0 as? String } ?? []
+            let names = packet.stringArray(for: "pathNames")
             let volumes = paths.enumerated().map { index, path in
                 (path: path, name: index < names.count ? names[index] : (path as NSString).lastPathComponent)
             }

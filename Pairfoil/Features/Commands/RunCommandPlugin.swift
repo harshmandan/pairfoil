@@ -166,10 +166,10 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
         let packet = NetworkPacket(
             type: PacketType.runcommand,
             body: [
-                "commandList": AnyCodable(jsonString),
+                "commandList": jsonString,
                 // The phone's Add Command button sends {"setup": true},
                 // which Pairfoil doesn't handle; commands are added on the Mac.
-                "canAddCommand": AnyCodable(false)
+                "canAddCommand": false
             ]
         )
         connection.send(packet: packet)
@@ -196,9 +196,9 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
             let startPacket = NetworkPacket(
                 type: PacketType.runcommandOutput,
                 body: [
-                    "commandStarted": AnyCodable(true),
-                    "command": AnyCodable(command.command),
-                    "id": AnyCodable(Int(currentId))
+                    "commandStarted": true,
+                    "command": command.command,
+                    "id": Int(currentId)
                 ]
             )
             conn.send(packet: startPacket)
@@ -262,10 +262,10 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
                 }
             }
             connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
-                "commandOutput": AnyCodable(true),
-                "stdout": AnyCodable(isError ? [] : lines),
-                "stderr": AnyCodable(isError ? lines : []),
-                "id": AnyCodable(Int(id)),
+                "commandOutput": true,
+                "stdout": isError ? [] : lines,
+                "stderr": isError ? lines : [],
+                "id": Int(id),
             ]))
         }
     }
@@ -277,10 +277,10 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin, @unchecked Senda
             self.appendLog(commandId: command.id, line: "■ Finished with exit code \(exitCode)")
         }
         connection?.send(packet: NetworkPacket(type: PacketType.runcommandOutput, body: [
-            "commandFinished": AnyCodable(true),
-            "success": AnyCodable(exitCode == 0),
-            "exitCode": AnyCodable(Int(exitCode)),
-            "id": AnyCodable(Int(id)),
+            "commandFinished": true,
+            "success": exitCode == 0,
+            "exitCode": Int(exitCode),
+            "id": Int(id),
         ]))
         PairfoilLog("[RunCommandPlugin] Command [\(id)] finished with exit code \(exitCode)")
     }

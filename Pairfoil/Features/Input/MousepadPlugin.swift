@@ -15,7 +15,7 @@ final class MousepadPlugin: PairfoilPlugin, @unchecked Sendable {
         // Announce that we support keyboard input
         let packet = NetworkPacket(
             type: PacketType.mousepadKeyboardstate,
-            body: ["state": AnyCodable(true)]
+            body: ["state": true]
         )
         connection.send(packet: packet)
         PairfoilLog("[MousepadPlugin] Sent keyboardstate {state: true} to \(connection.peerDeviceInfo?.deviceName ?? "device")")

@@ -153,9 +153,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         let packet = NetworkPacket(
             type: PacketType.smsRequestConversation,
             body: [
-                "threadID": AnyCodable(threadId),
-                "rangeStartTimestamp": AnyCodable(rangeStartTimestamp),
-                "numberToRequest": AnyCodable(numberToRequest)
+                "threadID": threadId,
+                "rangeStartTimestamp": rangeStartTimestamp,
+                "numberToRequest": numberToRequest
             ]
         )
         connection.send(packet: packet)
@@ -185,8 +185,8 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         let packet = NetworkPacket(
             type: PacketType.smsRequestAttachment,
             body: [
-                "part_id": AnyCodable(partId),
-                "unique_identifier": AnyCodable(uniqueIdentifier)
+                "part_id": partId,
+                "unique_identifier": uniqueIdentifier
             ]
         )
         connection.send(packet: packet)
@@ -196,11 +196,11 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
     func sendSMS(text: String, to addresses: [String], threadId: Int64? = nil, subId: Int64? = nil, connection: DeviceConnection) {
         guard !text.isEmpty, !addresses.isEmpty else { return }
 
-        let addressList = addresses.map { ["address": AnyCodable($0)] }
-        var body: [String: AnyCodable] = [
-            "version": AnyCodable(2),
-            "addresses": AnyCodable(addressList),
-            "messageBody": AnyCodable(text)
+        let addressList = addresses.map { ["address": $0] }
+        var body: [String: Any] = [
+            "version": 2,
+            "addresses": addressList,
+            "messageBody": text
         ]
         // Reply from the SIM the conversation uses, as desktop KDE Connect
         // does. Without it the phone sends from its default SMS SIM, and a
@@ -215,7 +215,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin, @unchecked Sendable {
         let conversationSubId = threadId.flatMap { conversations[deviceId]?[$0]?.messages.last(where: { $0.subId != nil })?.subId }
         let chosenSubId = (subId ?? conversationSubId).flatMap { activeSIMs.count > 1 && activeSIMs.contains($0) ? $0 : nil }
         if let chosenSubId {
-            body["subID"] = AnyCodable(chosenSubId)
+            body["subID"] = chosenSubId
         }
         let packet = NetworkPacket(type: PacketType.smsRequest, body: body)
         connection.send(packet: packet)

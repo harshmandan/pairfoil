@@ -95,7 +95,7 @@ actor SFTPClient {
 
     private let connection: SSHConnection
     private var nextRequestID: UInt32 = 0
-    private var pending: [UInt32: CheckedContinuation<Data, Error>] = [:]
+    private var pending: [UInt32: Reply] = [:]
     private var closedError: Error?
     private var readerTask: Task<Void, Never>?
 
@@ -127,7 +127,7 @@ actor SFTPClient {
         try await connection.write(Self.frame(initialize.data))
 
         // The VERSION reply has no request ID, so read it before the dispatcher starts.
-        var buffer = Data()
+        var buffer = ByteQueue()
         var iterator = stream.makeAsyncIterator()
         var version: Data?
         while version == nil {
@@ -164,33 +164,51 @@ actor SFTPClient {
 
     // MARK: - Framing and dispatch
 
-    private static func frame(_ payload: Data) -> Data {
+    /// A request's reply, as far as it has got. The reply can arrive while the
+    /// request is still being written (the actor runs `deliver` whenever the
+    /// write suspends), so it is kept until the requester comes to wait for it.
+    private enum Reply {
+        case expected
+        case arrived(Data)
+        case awaited(CheckedContinuation<Data, Error>)
+    }
+
+    static func frame(_ payload: Data) -> Data {
         UInt32(payload.count).bigEndianData + payload
     }
 
-    private static func takeFrame(from buffer: inout Data) -> Data? {
-        guard buffer.count >= 4 else { return nil }
-        let length = Int(buffer.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
-        guard buffer.count >= 4 + length else { return nil }
-        let frame = Data(buffer.dropFirst(4).prefix(length))
-        buffer.removeFirst(4 + length)
-        return frame
+    /// The next whole length-prefixed packet at the front of `buffer`, if it has all arrived.
+    static func takeFrame(from buffer: inout ByteQueue) -> Data? {
+        guard let length = buffer.peekUInt32(), buffer.count - 4 >= Int(length) else { return nil }
+        _ = buffer.take(4)
+        return buffer.take(Int(length))
     }
 
     private func deliver(_ frame: Data) {
         guard frame.count >= 5 else { return }
         let id = frame.dropFirst().prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        pending.removeValue(forKey: id)?.resume(returning: frame)
+        switch pending[id] {
+        case .expected:
+            pending[id] = .arrived(frame)
+        case .awaited(let continuation):
+            pending[id] = nil
+            continuation.resume(returning: frame)
+        case .arrived, nil:
+            break // a duplicate or an ID we never sent
+        }
     }
 
     private func failAll(_ error: Error) {
         if closedError == nil { closedError = error }
         let waiting = pending
         pending.removeAll()
-        waiting.values.forEach { $0.resume(throwing: error) }
+        for case .awaited(let continuation) in waiting.values { continuation.resume(throwing: error) }
     }
 
     /// Sends one request and waits for its reply. `build` writes the fields after the ID.
+    /// The write is awaited here rather than in a Task of its own: the
+    /// connection already serializes writes, and concurrent callers (the
+    /// pipelined reads and writes) each wait in their own task anyway.
     private func request(_ type: UInt8, _ build: (inout SSHWriter) -> Void) async throws -> Data {
         if let closedError { throw closedError }
         let id = nextRequestID
@@ -199,16 +217,22 @@ actor SFTPClient {
         writer.byte(type)
         writer.uint32(id)
         build(&writer)
-        let packet = Self.frame(writer.data)
-        return try await withCheckedThrowingContinuation { continuation in
-            pending[id] = continuation
-            Task {
-                do {
-                    try await self.connection.write(packet)
-                } catch {
-                    self.pending.removeValue(forKey: id)?.resume(throwing: error)
-                }
-            }
+        pending[id] = .expected
+        do {
+            try await connection.write(Self.frame(writer.data))
+        } catch {
+            pending[id] = nil
+            throw error
+        }
+        switch pending[id] {
+        case .arrived(let frame):
+            pending[id] = nil
+            return frame
+        case .expected:
+            return try await withCheckedThrowingContinuation { pending[id] = .awaited($0) }
+        case .awaited, nil:
+            // failAll cleared it while the write was under way.
+            throw closedError ?? SSHError.disconnected("the file session ended")
         }
     }
 

@@ -303,11 +303,17 @@ actor SFTPClient {
 
     // MARK: - Operations
 
-    func list(_ path: String) async throws -> [RemoteFile] {
+    /// `progress` hears how many entries have come so far, after each
+    /// reply: a camera folder of 10,000 photos takes the phone seconds to
+    /// list, and someone waiting should see it moving.
+    func list(_ path: String, progress: (@Sendable (Int) -> Void)? = nil) async throws -> [RemoteFile] {
         let handle = try handle(from: try await request(Packet.openDirectory) { $0.string(path) })
         var files: [RemoteFile] = []
         do {
             while true {
+                // A long listing nobody waits for any more stops here, not
+                // after the phone has stat'ed every file.
+                try Task.checkCancellation()
                 let reply = try await request(Packet.readDirectory) { $0.string(handle) }
                 var reader = SSHReader(reply)
                 let type = try reader.byte()
@@ -327,6 +333,7 @@ actor SFTPClient {
                         size: attributes.size ?? 0, modified: attributes.modified
                     ))
                 }
+                progress?(files.count)
             }
         } catch {
             await closeHandle(handle)
@@ -374,6 +381,9 @@ actor SFTPClient {
                 }
                 while inFlight > 0, let (offset, requested, got) = try await group.next() {
                     inFlight -= 1
+                    // Cancelled (a Cancel on a multi-photo fetch): no more
+                    // requests; the group waits for those already sent.
+                    try Task.checkCancellation()
                     if got < 0 {
                         reachedEnd = true // EOF at `offset`
                         continue

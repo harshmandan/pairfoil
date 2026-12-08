@@ -236,6 +236,15 @@ import ScreenCaptureKit
             return model
         }
         let two = { [DeviceViewModel.mockAvailablePhone(), pixel] }
+        // No phone paired yet, and the phone asking is also in the nearby
+        // list, as it is when someone pairs from the phone first.
+        func firstRequest() -> PairfoilAppModel {
+            let model = model(nearby: [pixel], searching: true)
+            model.incomingPairRequest = PairRequestViewModel(
+                id: "mock_pixel", deviceName: "Pixel 9", deviceType: .phone,
+                fingerprint: "a4:1f:9c:22", verificationKey: "54DC916E")
+            return model
+        }
 
         // (state, model, height, row drawn as hovered)
         let popovers: [(String, () -> PairfoilAppModel, CGFloat, String?)] = [
@@ -248,11 +257,12 @@ import ScreenCaptureKit
             ("7-hover-footer", { model(nearby: two()) }, 460, "Open Pairfoil"),
             ("8-pairing", { model(nearby: [pairing()]) }, 440, nil),
             ("9-away", { model(away: [.mockOfflinePhone()]) }, 420, nil),
-            ("10-pair-request", { let m = PairfoilAppModel.mockPairRequest(); m.lookingDuration = .zero; return m }, 560, nil),
-            ("11-connected", connected, 900, nil),
-            ("12-connected-hover-header", connected, 900, "header"),
-            ("13-several", { PairfoilAppModel.mock() }, 980, nil),
-            ("14-keychain-problem", identityProblem, 380, nil),
+            ("10-pair-request-first-phone", firstRequest, 560, nil),
+            ("11-pair-request-another-phone", { let m = PairfoilAppModel.mockPairRequest(); m.lookingDuration = .zero; return m }, 560, nil),
+            ("12-connected", connected, 900, nil),
+            ("13-connected-hover-header", connected, 900, "header"),
+            ("14-several", { PairfoilAppModel.mock() }, 980, nil),
+            ("15-keychain-problem", identityProblem, 380, nil),
         ]
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
@@ -273,8 +283,8 @@ import ScreenCaptureKit
                 try await render(MainWindowView(appModel: make()).environment(\.forcedHighlight, hovered),
                                  size: CGSize(width: 1100, height: 1000), dark: dark,
                                  to: dir.appendingPathComponent("catalogue-window-\(name)-\(look).png"))
-                try await render(PairPhoneSheet(appModel: make()).environment(\.forcedHighlight, hovered),
-                                 size: CGSize(width: 460, height: 420), dark: dark, titled: false,
+                let sheet = PairPhoneSheet(appModel: make()).environment(\.forcedHighlight, hovered)
+                try await render(sheet, size: fittingSize(of: sheet), dark: dark, titled: false,
                                  to: dir.appendingPathComponent("catalogue-pairsheet-\(name)-\(look).png"))
             }
             try await render(MainWindowView(appModel: .mock(), initialSection: .overview),
@@ -336,15 +346,27 @@ import ScreenCaptureKit
                              size: CGSize(width: 600, height: 540), dark: dark, to: file("settings-9-window", look))
 
             let request = PairfoilAppModel.mockPairRequest().incomingPairRequest!
-            try await render(PairRequestSheet(request: request, onAccept: {}, onDecline: {}), size: CGSize(width: 420, height: 440),
-                             dark: dark, titled: false, to: file("sheet-1-pair-request", look))
-            try await render(ConnectByIPSheet { _ in true }, size: CGSize(width: 400, height: 200),
-                             dark: dark, titled: false, to: file("sheet-2-connect-by-address", look))
-            try await render(DiagnosticsView {}, size: CGSize(width: 520, height: 560),
-                             dark: dark, titled: false, to: file("sheet-3-cant-find-phone", look))
-            try await render(RingingView(deviceName: "Pixel 9 Pro") {}, size: CGSize(width: 340, height: 230), dark: dark,
-                             titled: false, to: file("sheet-4-ringing", look))
+            // Each at the size it takes on screen, so nothing is cut off.
+            let pairRequest = PairRequestSheet(request: request, onAccept: {}, onDecline: {})
+            try await render(pairRequest, size: fittingSize(of: pairRequest), dark: dark, titled: false,
+                             to: file("sheet-1-pair-request", look))
+            let connect = ConnectByIPSheet { _ in true }
+            try await render(connect, size: fittingSize(of: connect), dark: dark, titled: false,
+                             to: file("sheet-2-connect-by-address", look))
+            let diagnostics = DiagnosticsView {}
+            try await render(diagnostics, size: fittingSize(of: diagnostics), dark: dark, titled: false,
+                             to: file("sheet-3-cant-find-phone", look))
+            let ringing = RingingView(deviceName: "Pixel 9 Pro") {}
+            try await render(ringing, size: fittingSize(of: ringing), dark: dark, titled: false,
+                             to: file("sheet-4-ringing", look))
         }
+    }
+
+    /// The size `view` takes when nothing constrains it, as a sheet sizes
+    /// itself, so a capture neither cuts it off nor pads it.
+    private func fittingSize<V: View>(of view: V) -> CGSize {
+        let size = NSHostingView(rootView: view).fittingSize
+        return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
 
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars

@@ -35,6 +35,7 @@ nonisolated enum PluginID: String, CaseIterable, Codable, Sendable, Identifiable
     case presenter
     case runcommand
     case lockdevice
+    case dnd
 
     var id: Self { self }
 
@@ -77,6 +78,9 @@ nonisolated enum PluginCatalog {
                    summary: "Show the phone's notifications on this Mac, and reply to them.",
                    incoming: [PacketType.notification],
                    outgoing: [PacketType.notificationRequest, PacketType.notificationReply, PacketType.notificationAction]),
+        PluginInfo(id: .dnd, name: "Do Not Disturb",
+                   summary: "Show the phone's Do Not Disturb and switch it from this Mac. Needs a KDE Connect for Android with Do Not Disturb, which isn't released yet.",
+                   incoming: [PacketType.dnd], outgoing: [PacketType.dndRequest]),
         PluginInfo(id: .connectivityReport, name: "Cellular Signal",
                    summary: "Show the phone's network type and signal.",
                    incoming: [PacketType.connectivityReport]),

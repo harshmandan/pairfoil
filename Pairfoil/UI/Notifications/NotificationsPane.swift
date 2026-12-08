@@ -11,6 +11,8 @@ struct NotificationsPane: View {
     /// The notification whose reply field is open. One at a time, so
     /// there's never a question of which field Return and Escape are for.
     @State private var replyingTo: PhoneNotification.ID?
+    /// The notification a new filter is being made from.
+    @State private var filteringLike: PhoneNotification?
     /// Rows have no insets of their own: the inset list style already keeps
     /// each row in from the sides, so a row is exactly its card, and a swipe
     /// uncovers Dismiss right at the card's edge. (`contentMargins` would
@@ -71,7 +73,8 @@ struct NotificationsPane: View {
 
                     ForEach(Array(group.items.enumerated()), id: \.element.id) { index, notification in
                         NotificationRow(notification: notification, device: device,
-                                        isReplying: Binding($replyingTo, is: notification.id))
+                                        isReplying: Binding($replyingTo, is: notification.id),
+                                        onFilter: { filteringLike = notification })
                             .listRowInsets(Self.rowInsets)
                             .listRowSeparator(.hidden)
                             // The card is part of the row, not the row's
@@ -103,6 +106,12 @@ struct NotificationsPane: View {
             // every notification's text and picture on each redraw.
             .animation(.default, value: device.notifications.map(\.id))
             // It clears the phone's notification shade too, so it asks first.
+            .sheet(item: $filteringLike) { notification in
+                NotificationFilterEditor(like: notification, deviceName: device.name,
+                                         notifications: device.notifications) { rule in
+                    device.addNotificationFilter(rule)
+                }
+            }
             .confirmationDialog("Dismiss all notifications on \(device.name)?", isPresented: $isConfirmingDismissAll) {
                 Button("Dismiss All", role: .destructive) {
                     for notification in device.notifications where notification.isDismissable {
@@ -136,6 +145,8 @@ private struct NotificationRow: View {
     /// Whether this row's reply field is the open one. The pane keeps which
     /// one that is, so only one is ever open.
     @Binding var isReplying: Bool
+    /// Opens the sheet that makes a filter from this notification.
+    let onFilter: () -> Void
 
     @State private var reply = ""
 
@@ -143,6 +154,11 @@ private struct NotificationRow: View {
         VStack(alignment: .leading, spacing: 4) {
             // The app's own glyph and name are on the group, not here.
             NotificationHeaderLine(notification: notification, leading: .sender)
+            // Said, not hidden: a filter that catches more than meant
+            // should be easy to notice.
+            if device.isFiltered(notification) {
+                FilteredBadge()
+            }
             NotificationContent(notification: notification, lineLimit: 4, isExpandable: true)
 
             if isReplying {
@@ -181,6 +197,7 @@ private struct NotificationRow: View {
             }
             Divider()
             MuteAppButton(notification: notification, device: device)
+            Button("Filter Notifications Like This…", systemImage: "line.3.horizontal.decrease.circle", action: onFilter)
         }
     }
 }

@@ -3,10 +3,11 @@
 //  Pairfoil
 //
 //  Settings › Notifications: the sound phone notifications make on this
-//  Mac, and the phone apps muted here. Muting is this Mac's alone: the
-//  phone keeps sending, the notifications stay in the list, and only the
-//  banners and sounds stop. Turning an app off for every computer is KDE
-//  Connect's own setting on the phone.
+//  Mac, the phone apps muted here, and the word filters. Muting and
+//  filtering are this Mac's alone: the phone keeps sending, the
+//  notifications stay in the list, and only the banners and sounds stop.
+//  Turning an app off for every computer is KDE Connect's own setting on
+//  the phone.
 //
 
 import AppKit
@@ -19,6 +20,7 @@ final class NotificationPreferences {
 
     static let soundKey = "pairfoil_notification_sound"
     static let mutedKey = "pairfoil_muted_notification_apps"
+    static let filtersKey = "pairfoil_notification_filters"
     /// Where macOS keeps the sounds offered in System Settings › Sound.
     nonisolated static let systemSoundsDirectory = URL(fileURLWithPath: "/System/Library/Sounds")
 
@@ -49,12 +51,19 @@ final class NotificationPreferences {
         didSet { defaults.set(try? JSONEncoder().encode(muted), forKey: Self.mutedKey) }
     }
 
+    /// Word filters by device ID, in the order they were added.
+    private(set) var filters: [String: [NotificationFilterRule]] {
+        didSet { defaults.set(try? JSONEncoder().encode(filters), forKey: Self.filtersKey) }
+    }
+
     /// Tests pass their own defaults so they never touch the real settings.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         sound = Self.sound(from: defaults.string(forKey: Self.soundKey))
         muted = defaults.data(forKey: Self.mutedKey)
             .flatMap { try? JSONDecoder().decode([String: [MutedApp]].self, from: $0) } ?? [:]
+        filters = defaults.data(forKey: Self.filtersKey)
+            .flatMap { try? JSONDecoder().decode([String: [NotificationFilterRule]].self, from: $0) } ?? [:]
     }
 
     // MARK: - Sound
@@ -127,8 +136,38 @@ final class NotificationPreferences {
         if muted[deviceId]?.isEmpty == true { muted[deviceId] = nil }
     }
 
-    /// The device was unpaired; what was muted for it goes too.
+    // MARK: - Filters
+
+    /// Whether a filter keeps this notification from alerting.
+    func isFiltered(_ item: PhoneNotification) -> Bool {
+        filters[item.deviceId]?.firstMatch(for: item) != nil
+    }
+
+    /// Adds a rule, unless it's empty or the same words for the same app are
+    /// already there. Returns whether it was added.
+    @discardableResult
+    func addFilter(_ rule: NotificationFilterRule, deviceId: String) -> Bool {
+        guard rule.isUsable else { return false }
+        var rule = rule
+        rule.phrase = rule.phrase.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folded = NotificationFilterRule.folded(rule.phrase)
+        let existing = filters[deviceId] ?? []
+        guard !existing.contains(where: { NotificationFilterRule.folded($0.phrase) == folded && $0.appKey == rule.appKey }) else {
+            return false
+        }
+        filters[deviceId] = existing + [rule]
+        return true
+    }
+
+    func removeFilter(id: NotificationFilterRule.ID, deviceId: String) {
+        guard filters[deviceId]?.contains(where: { $0.id == id }) == true else { return }
+        filters[deviceId]?.removeAll { $0.id == id }
+        if filters[deviceId]?.isEmpty == true { filters[deviceId] = nil }
+    }
+
+    /// The device was unpaired; what was muted and filtered for it goes too.
     func forget(deviceId: String) {
         if muted[deviceId] != nil { muted[deviceId] = nil }
+        if filters[deviceId] != nil { filters[deviceId] = nil }
     }
 }

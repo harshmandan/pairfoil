@@ -21,6 +21,7 @@ extension PairfoilService {
             (.battery, batteryPlugin),
             (.clipboard, clipboardPlugin),
             (.notifications, notificationPlugin),
+            (.dnd, doNotDisturbPlugin),
             (.connectivityReport, connectivityReportPlugin),
             (.telephony, telephonyPlugin),
             (.sms, smsPlugin),

@@ -423,6 +423,7 @@ struct PairfoilTests {
             PacketType.runcommandOutput,
             PacketType.sftpRequest,                        // SftpPlugin
             PacketType.lock,                               // LockDevicePlugin
+            PacketType.dndRequest,                         // DoNotDisturbPlugin
         ]
         #expect(DeviceInfo.defaultOutgoingCapabilities == sent,
                 "advertised but not sent: \(DeviceInfo.defaultOutgoingCapabilities.subtracting(sent).sorted()); sent but not advertised: \(sent.subtracting(DeviceInfo.defaultOutgoingCapabilities).sorted())")

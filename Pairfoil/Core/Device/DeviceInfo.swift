@@ -131,6 +131,8 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         PacketType.findmyphoneRequest,
         // The phone locking this Mac, or asking whether it's locked
         PacketType.lockRequest,
+        // The phone's Do Not Disturb state (proposed, kdeconnect-android!786)
+        PacketType.dnd,
     ]
 
     /// Packet types we emit. A peer only accepts a type that appears here.
@@ -174,6 +176,9 @@ nonisolated struct DeviceInfo: Codable, Sendable, Identifiable {
         // Whether this Mac is locked, answering the phone's lock request.
         // Not lock.request: the Mac doesn't lock the phone.
         PacketType.lock,
+        // Turning the phone's Do Not Disturb on and off (proposed,
+        // kdeconnect-kde!1062)
+        PacketType.dndRequest,
     ]
 
     /// The keys every identity packet carries.

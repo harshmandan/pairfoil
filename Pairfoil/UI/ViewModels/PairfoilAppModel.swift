@@ -167,6 +167,7 @@ final class PairfoilAppModel {
         let pluginChanges: [AnyPublisher<Void, Never>] = [
             service.batteryPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.connectivityReportPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+            service.doNotDisturbPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.sharePlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.smsPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
             service.runCommandPlugin.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
@@ -360,6 +361,7 @@ final class PairfoilAppModel {
                 .enumerated()
                 .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
             update(dev, \.sims, sims)
+            update(dev, \.phoneDoNotDisturb, on(.dnd) ? service.doNotDisturbPlugin.states[id] : nil)
             update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
             update(dev, \.incomingBatch, on(.share) ? service.sharePlugin.incomingBatches[id] : nil)
             // Sorted only when texts changed: this runs on every plugin change.

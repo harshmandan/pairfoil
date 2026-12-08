@@ -345,7 +345,9 @@ private struct PhotoGalleryView: View {
     }
 
     private var summary: String {
-        let total = String(localized: "^[\(gallery.photos.count) item](inflect: true)")
+        // Inflection runs only through AttributedString: String(localized:)
+        // showed the markup itself.
+        let total = String(AttributedString(localized: "^[\(gallery.photos.count) item](inflect: true)").characters)
         guard !gallery.selection.isEmpty else { return total }
         return String(localized: "\(gallery.selection.count.formatted()) of \(total) selected")
     }

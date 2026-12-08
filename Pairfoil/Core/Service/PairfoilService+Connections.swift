@@ -93,7 +93,7 @@ extension PairfoilService {
         }
     }
 
-    nonisolated func deviceConnectionDidDisconnect(_ connection: DeviceConnection, error: Error?) {
+    nonisolated func deviceConnectionDidDisconnect(_ connection: DeviceConnection) {
         Task { @MainActor in
             let id = connection.peerDeviceInfo?.deviceId ?? connection.targetDeviceId
             if let id = id {

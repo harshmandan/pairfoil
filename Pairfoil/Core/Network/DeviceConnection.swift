@@ -96,7 +96,7 @@ nonisolated private func kdeSSLWrite(connection: SSLConnectionRef, data: UnsafeR
 
 protocol DeviceConnectionDelegate: AnyObject, Sendable {
     func deviceConnectionDidConnect(_ connection: DeviceConnection)
-    func deviceConnectionDidDisconnect(_ connection: DeviceConnection, error: Error?)
+    func deviceConnectionDidDisconnect(_ connection: DeviceConnection)
     func deviceConnection(_ connection: DeviceConnection, didReceivePacket packet: NetworkPacket)
     func deviceConnection(_ connection: DeviceConnection, didUpdatePairState state: PairState)
 }
@@ -209,18 +209,18 @@ final class DeviceConnection: @unchecked Sendable {
         PairfoilLog("[DeviceConnection] Initiating outgoing TCP connection to \(host):\(port)")
         guard let tcpPort = in_port_t(exactly: port), tcpPort != 0 else {
             PairfoilLog("[DeviceConnection] Invalid port: \(port)")
-            self.notifyDisconnect(error: nil)
+            self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
         guard var address = SocketAddress.make(host: host, port: tcpPort) else {
             PairfoilLog("[DeviceConnection] Invalid IP address: \(host)")
-            self.notifyDisconnect(error: nil)
+            self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
         let fd = socket(Int32(address.storage.ss_family), SOCK_STREAM, 0)
         guard fd >= 0 else {
             PairfoilLog("[DeviceConnection] Failed to create socket: \(errno)")
-            self.notifyDisconnect(error: nil)
+            self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
 
@@ -241,7 +241,7 @@ final class DeviceConnection: @unchecked Sendable {
         guard connectResult == 0 else {
             PairfoilLog("[DeviceConnection] Failed to connect to \(host):\(port) (errno: \(errno))")
             close(fd)
-            self.notifyDisconnect(error: nil)
+            self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
 
@@ -740,7 +740,7 @@ final class DeviceConnection: @unchecked Sendable {
                 self.cleanupSocket()
             }
 
-            self.notifyDisconnect(error: nil)
+            self.delegate?.deviceConnectionDidDisconnect(self)
         }
     }
 
@@ -753,9 +753,5 @@ final class DeviceConnection: @unchecked Sendable {
             close(socketFD)
             self.socketFD = -1
         }
-    }
-
-    private func notifyDisconnect(error: Error?) {
-        delegate?.deviceConnectionDidDisconnect(self, error: error)
     }
 }

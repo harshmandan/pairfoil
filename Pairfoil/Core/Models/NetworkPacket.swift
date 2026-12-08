@@ -135,12 +135,7 @@ nonisolated struct NetworkPacket: Codable, Sendable {
 
     func int(for key: String, default defaultValue: Int = 0) -> Int {
         let raw = unwrappedValue(for: key)
-        if let intVal = raw as? Int {
-            return intVal
-        }
-        if let int64Val = raw as? Int64 {
-            return Int(int64Val)
-        }
+        // Any number boxed in Any casts to NSNumber, whatever its Swift type.
         if let num = raw as? NSNumber {
             return num.intValue
         }
@@ -153,12 +148,6 @@ nonisolated struct NetworkPacket: Codable, Sendable {
 
     func int64(for key: String, default defaultValue: Int64 = 0) -> Int64 {
         let raw = unwrappedValue(for: key)
-        if let int64Val = raw as? Int64 {
-            return int64Val
-        }
-        if let intVal = raw as? Int {
-            return Int64(intVal)
-        }
         if let num = raw as? NSNumber {
             return num.int64Value
         }
@@ -170,23 +159,7 @@ nonisolated struct NetworkPacket: Codable, Sendable {
     }
 
     func double(for key: String, default defaultValue: Double = 0.0) -> Double {
-        let raw = unwrappedValue(for: key)
-        if let val = raw as? Double {
-            return val
-        }
-        if let val = raw as? Float {
-            return Double(val)
-        }
-        if let num = raw as? NSNumber {
-            return num.doubleValue
-        }
-        if let val = raw as? Int {
-            return Double(val)
-        }
-        if let val = raw as? Int64 {
-            return Double(val)
-        }
-        return defaultValue
+        (unwrappedValue(for: key) as? NSNumber)?.doubleValue ?? defaultValue
     }
 
     /// The port a payload is offered on, or nil when there's no usable one.

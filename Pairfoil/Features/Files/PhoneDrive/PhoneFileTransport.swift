@@ -29,11 +29,14 @@ protocol PhoneFileTransport: Actor {
 nonisolated enum PhoneFileError: LocalizedError {
     case notConnected(String)
     case rootIsVirtual
+    case uploadIncomplete(expected: Int64, actual: Int64)
 
     var errorDescription: String? {
         switch self {
         case .notConnected(let reason): reason
         case .rootIsVirtual: "Choose a storage location on the phone first."
+        case .uploadIncomplete(let expected, let actual):
+            "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete."
         }
     }
 }
@@ -243,7 +246,16 @@ actor SFTPTransport: PhoneFileTransport {
         let path = joinPath(try await resolve(folder), name)
         await invalidate(path)
         try await perform(repeatable: false) { try await $0.upload(from: fileDescriptor, size: size, to: path, modified: modified) }
-        return try await info(path)
+        // Every WRITE was acknowledged, but check the result anyway: KDE's own
+        // desktop client mounts with `sshfs -s` because of reports of chunks
+        // arriving out of order and corrupting files, and we keep 64 writes in
+        // flight. A wrong size at least catches a lost or misplaced chunk.
+        let file = try await info(path)
+        guard file.size == size else {
+            PairfoilLog("[Files] SFTP upload of \(path) left \(file.size) of \(size) bytes on the phone")
+            throw PhoneFileError.uploadIncomplete(expected: size, actual: file.size)
+        }
+        return file
     }
 
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {

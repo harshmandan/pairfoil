@@ -107,6 +107,9 @@ struct InitialsAvatar: View {
     /// A business's sender ID ("AD-HDFCBK-S"), not a person: initials made
     /// from it would suggest someone.
     var isSenderID = false
+    /// The name isn't a person's, such as "Unknown number" for a caller
+    /// with none: the silhouette, as for a number, rather than its initials.
+    var isUnnamed = false
 
     private var image: NSImage? {
         photo.flatMap { ImageCache.image($0, maxPixels: Int(size * 2)) }
@@ -124,7 +127,7 @@ struct InitialsAvatar: View {
     }
 
     private var isPhoneNumber: Bool {
-        name.first?.isNumber == true || name.hasPrefix("+")
+        isUnnamed || name.first?.isNumber == true || name.hasPrefix("+")
     }
 
     var body: some View {

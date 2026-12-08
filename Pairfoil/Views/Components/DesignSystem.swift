@@ -9,7 +9,6 @@
 
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 // MARK: - Devices
 
@@ -42,8 +41,6 @@ struct DeviceHero: View {
             .accessibilityHidden(true)
     }
 }
-
-// MARK: - Status
 
 // MARK: - Avatars
 
@@ -135,12 +132,6 @@ struct SearchPill: View {
         .glassCapsule()
     }
 }
-
-// MARK: - Files
-
-// MARK: - Fingerprint
-
-// MARK: - Motion
 
 enum DeviceSymbols {
     /// A battery symbol for a level, with a bolt while charging.

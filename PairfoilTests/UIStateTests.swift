@@ -43,6 +43,25 @@ struct UIStateTests {
         #expect(nearby.isAwaitingPairing)
     }
 
+    @Test func settingsFollowsPairingsMadeWhileOpen() async throws {
+        let suite = "UIStateTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = TrustStore(defaults: defaults)
+        let settings = SettingsViewModel(isMock: true)
+        settings.follow(store)
+        #expect(settings.pairedDevices.isEmpty)
+
+        let id = "settings_follow_device_0123456789ab"
+        store.add(device: PairedDevice(deviceId: id, deviceName: "Pixel", deviceType: .phone, certificateFingerprint: "AA"))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(settings.pairedDevices.map(\.deviceId) == [id])
+
+        store.remove(deviceId: id, reason: "test")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(settings.pairedDevices.isEmpty)
+    }
+
     @Test func keepsTheRunningTransferApartFromTheList() {
         let phone = DeviceViewModel(id: "p", name: "Phone")
         #expect(phone.activeTransferCount == 0)

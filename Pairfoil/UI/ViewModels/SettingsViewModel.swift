@@ -29,6 +29,8 @@ final class SettingsViewModel {
         }
     }
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
+    /// Where the paired devices are read from; tests give their own.
+    @ObservationIgnored private var trustStore = TrustStore.shared
 
     private var isMockMode: Bool = false
 
@@ -36,6 +38,7 @@ final class SettingsViewModel {
         self.isMockMode = isMock
         if !isMock {
             refresh()
+            follow(TrustStore.shared)
             PairfoilService.shared.$tailscaleStatus
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] in self?.tailscaleStatus = $0 }
@@ -73,7 +76,9 @@ final class SettingsViewModel {
             get: { device[keyPath: setting] },
             set: { value in
                 guard !self.isMockMode else { return }
-                TrustStore.shared.updateSetting(deviceId: device.deviceId, setting, to: value)
+                self.trustStore.updateSetting(deviceId: device.deviceId, setting, to: value)
+                // At once, so the switch moves with the click; the store's
+                // own announcement comes a turn later.
                 self.reloadPairedDevices()
             }
         )
@@ -82,8 +87,22 @@ final class SettingsViewModel {
     /// Port the TCP listener actually bound, which peers dial back on.
     var listeningPort: Int { DeviceIdentity.current?.advertisedTCPPort ?? 0 }
 
+    /// Keeps the list in step with the trust store. It was read only when
+    /// Settings opened, so a phone paired, or unpaired from the phone, while
+    /// Settings was open didn't appear or go, and its switches wrote to a
+    /// pairing that was gone.
+    func follow(_ store: TrustStore) {
+        trustStore = store
+        reloadPairedDevices()
+        // The store announces on the main thread once a change has landed.
+        store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.reloadPairedDevices() }
+            .store(in: &cancellables)
+    }
+
     private func reloadPairedDevices() {
-        self.pairedDevices = TrustStore.shared.pairedDevices.values
+        self.pairedDevices = trustStore.pairedDevices.values
             .sorted { $0.deviceName.localizedStandardCompare($1.deviceName) == .orderedAscending }
     }
 

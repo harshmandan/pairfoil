@@ -22,6 +22,14 @@ struct RelativeTimeText: View {
         label = { date, now in Self.formatter.localizedString(for: date, relativeTo: now) }
     }
 
+    /// A relative time inside a longer line, such as "Last seen 5 minutes
+    /// ago": `line` gets the relative words and returns the whole line.
+    init(_ date: Date, line: @escaping (_ relative: String) -> String) {
+        self.date = date
+        cadence = .relative
+        label = { date, now in line(Self.formatter.localizedString(for: date, relativeTo: now)) }
+    }
+
     /// Words as `.relative(presentation: .named)` has them, but measured
     /// from the time the timeline draws at rather than the moment of the call.
     private static let formatter: RelativeDateTimeFormatter = {

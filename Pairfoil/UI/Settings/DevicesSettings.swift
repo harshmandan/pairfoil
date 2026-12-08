@@ -29,7 +29,7 @@ struct DevicesSettings: View {
                     Toggle("Show phone notifications", isOn: viewModel.binding(\.isNotificationSyncEnabled, for: device))
                     LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
                     if let lastSeen = device.lastSeenDate {
-                        LabeledContent("Last connected", value: lastSeen.formatted(.relative(presentation: .named)))
+                        LabeledContent("Last connected") { RelativeTimeText(lastSeen) }
                     }
                 } header: {
                     HStack(spacing: 8) {

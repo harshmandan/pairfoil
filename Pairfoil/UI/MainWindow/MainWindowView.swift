@@ -340,10 +340,18 @@ private struct DeviceLabel: View {
                 // Pushed to the row's trailing edge, where a sidebar keeps
                 // its counts, so names line up and status reads as a column.
                 Spacer(minLength: 4)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                Group {
+                    if !device.isConnected, let lastSeen = device.lastSeen {
+                        // Nothing else on an away device's row changes to
+                        // redraw it, so the time keeps itself up to date.
+                        RelativeTimeText(lastSeen) { "Last seen \($0)" }
+                    } else {
+                        Text(detail)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
         } icon: {
             if device.isConnected {

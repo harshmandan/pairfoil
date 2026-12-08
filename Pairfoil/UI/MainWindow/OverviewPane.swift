@@ -359,7 +359,7 @@ private struct NotificationPreviewRow: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(item.date.formatted(.relative(presentation: .named)))
+                RelativeTimeText(item.date)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

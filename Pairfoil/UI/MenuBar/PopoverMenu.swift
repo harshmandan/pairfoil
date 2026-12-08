@@ -152,8 +152,10 @@ struct MenuRow<Trailing: View>: View {
         popoverFocus.map { $0.wrappedValue == .row(id) } ?? hasOwnFocus
     }
 
+    @Environment(\.forcedHighlight) private var forcedHighlight
+
     /// Focus is drawn as hover is, so keyboard users see where they are.
-    private var isHighlighted: Bool { isEnabled && (isHovering || isFocused) }
+    private var isHighlighted: Bool { isEnabled && (isHovering || isFocused || forcedHighlight == id) }
 
     private var hasIcon: Bool {
         if case .none = icon { return false }
@@ -209,9 +211,9 @@ struct MenuRow<Trailing: View>: View {
         .frame(minHeight: hasIcon ? PopoverMetrics.iconRowHeight : PopoverMetrics.textRowHeight)
         .background {
             RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
-                // The system's menu selection colour (the user's accent, or
-                // graphite), with white text, as menu items highlight.
-                .fill(isHighlighted ? AnyShapeStyle(Color(nsColor: .selectedContentBackgroundColor)) : AnyShapeStyle(.clear))
+                // The accent colour, as NSMenu highlights its items (the user's
+                // choice, or graphite), with white text.
+                .fill(isHighlighted ? AnyShapeStyle(Color(nsColor: .controlAccentColor)) : AnyShapeStyle(.clear))
         }
         .padding(.horizontal, PopoverMetrics.highlightInset)
         .contentShape(.rect)
@@ -275,6 +277,10 @@ enum PopoverFocus: Hashable {
 }
 
 extension EnvironmentValues {
+    /// The row or item drawn as if the pointer were on it, by its title or
+    /// focus ID, so design captures can show hover without a mouse.
+    @Entry var forcedHighlight: String? = nil
+
     /// Set by the popover, so its menu rows share one focus that the arrow
     /// keys can move.
     @Entry var popoverFocus: FocusState<PopoverFocus?>.Binding? = nil

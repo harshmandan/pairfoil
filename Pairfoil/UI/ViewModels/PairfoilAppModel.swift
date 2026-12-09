@@ -592,7 +592,9 @@ final class PairfoilAppModel {
     }
 
     func refreshDiscovery(thorough: Bool = true) {
-        guard !isMockMode else { return }
+        // The services never started without an identity; searching then
+        // would use one that isn't there.
+        guard !isMockMode, identityProblem == nil, DeviceIdentity.current != nil else { return }
         PairfoilService.shared.refreshDiscovery(thorough: thorough)
         Permissions.shared.refresh()
     }

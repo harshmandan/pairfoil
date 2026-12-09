@@ -288,7 +288,11 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// Android answers every announcement by opening a fresh connection, which
     /// would otherwise churn a healthy one every cycle.
     func broadcastPresence(routine: Bool = false) {
-        let packet = DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket()
+        // Without an identity (the keychain refused it) there's nothing to
+        // announce. The UI asks to look for phones whenever the menu opens,
+        // and `shared` stops the app when there's no identity.
+        guard let identity = DeviceIdentity.current else { return }
+        let packet = identity.toDeviceInfo().toUdpDiscoveryPacket()
         guard let data = try? packet.serialize() else { return }
 
         if !hasLoggedOutboundPacket {
@@ -305,7 +309,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private var lastDirectPresenceSent: [String: Date] = [:]
 
     func sendDirectPresence(to host: String, throttled: Bool = true) {
-        let packet = DeviceIdentity.shared.toDeviceInfo().toUdpDiscoveryPacket()
+        // As broadcastPresence: Connect by Address can be used with no identity.
+        guard let identity = DeviceIdentity.current else { return }
+        let packet = identity.toDeviceInfo().toUdpDiscoveryPacket()
         guard let data = try? packet.serialize() else { return }
 
         queue.async {

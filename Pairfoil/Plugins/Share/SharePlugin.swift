@@ -230,36 +230,52 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             deviceId: connection.peerDeviceInfo?.deviceId ?? "", deviceName: deviceName)
         let itemId = matchingItem?.id
 
-        do {
+        // The move, quarantine and dates are file IO: off the main thread,
+        // so a batch of photos doesn't stall the UI between files.
+        Task {
+            let saved = await Self.save(payloadURL, as: filename, in: downloadsDir, deviceName: deviceName, packet: packet)
+            switch saved {
+            case .success(let (destinationURL, size)):
+                PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
+                updateTransfer(itemId) {
+                    $0.status = .completed
+                    $0.progress = 1.0
+                    $0.transferredBytes = size
+                    $0.localURL = destinationURL
+                }
+
+                // A file of a batch is told about in the batch's notification.
+                if let matchingItem, incomingBatches[matchingItem.deviceId]?.contains(matchingItem.id) == true {
+                    endBatch(after: matchingItem, savedTo: destinationURL, bytes: size, deviceName: deviceName, failed: false)
+                } else {
+                    notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
+                           userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""],
+                           category: Self.receivedCategory)
+                }
+            case .failure(let error):
+                PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
+                if let matchingItem { endBatch(after: matchingItem, savedTo: nil, bytes: 0, deviceName: deviceName, failed: true) }
+                updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
+            }
+        }
+    }
+
+    /// Moves a downloaded payload into place under a name of its own, marks
+    /// it as downloaded and gives it the phone's dates. Returns where it went
+    /// and its size.
+    @concurrent
+    nonisolated private static func save(_ payloadURL: URL, as filename: String, in folder: URL, deviceName: String,
+                                         packet: NetworkPacket) async -> Result<(URL, Int64), Error> {
+        Result {
             // Picks the name and moves in one step, so two files of the same
             // name finishing together don't both pick "name" and lose one.
-            let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: downloadsDir, for: filename)
+            let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: folder, for: filename)
             Quarantine.mark(destinationURL, from: deviceName)
             // After the move: moving keeps the temporary file's dates, which
             // are the download's.
             ReceivedFileDates.apply(from: packet, to: destinationURL)
             let size = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
-            PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
-
-            updateTransfer(itemId) {
-                $0.status = .completed
-                $0.progress = 1.0
-                $0.transferredBytes = size
-                $0.localURL = destinationURL
-            }
-
-            // A file of a batch is told about in the batch's notification.
-            if let matchingItem, incomingBatches[matchingItem.deviceId]?.contains(matchingItem.id) == true {
-                endBatch(after: matchingItem, savedTo: destinationURL, bytes: size, deviceName: deviceName, failed: false)
-            } else {
-                notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
-                       userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""],
-                       category: Self.receivedCategory)
-            }
-        } catch {
-            PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
-            if let matchingItem { endBatch(after: matchingItem, savedTo: nil, bytes: 0, deviceName: deviceName, failed: true) }
-            updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
+            return (destinationURL, size)
         }
     }
 

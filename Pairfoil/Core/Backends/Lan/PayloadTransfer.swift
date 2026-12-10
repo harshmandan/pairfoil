@@ -34,7 +34,7 @@ nonisolated enum PayloadPort {
     static let ioStallTimeout: TimeInterval = 60
 
     /// Chunk size used when streaming to keep memory flat for large files.
-    static let chunkSize = 64 * 1024
+    static let chunkSize = 256 * 1024
 }
 
 // MARK: - Errors

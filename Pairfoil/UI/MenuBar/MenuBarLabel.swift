@@ -14,11 +14,30 @@ struct MenuBarLabel: View {
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBattery = false
     var pause = PairfoilPause.shared
 
+    var drop = MenuBarDropState.shared
+
     var body: some View {
-        Image(nsImage: MenuBarIcon.cachedImage(count: appModel.waitingCount,
-                                               isConnected: !appModel.connectedDevices.isEmpty,
-                                               battery: battery,
-                                               isPaused: pause.isPaused))
+        HStack(spacing: 4) {
+            Image(nsImage: MenuBarIcon.cachedImage(count: appModel.waitingCount,
+                                                   isConnected: !appModel.connectedDevices.isEmpty,
+                                                   battery: battery,
+                                                   isPaused: pause.isPaused))
+            // Says where a drop on the icon will go, as the popover does.
+            if let name = drop.targetName {
+                Text("Send to \(name)")
+            }
+        }
+        .task { await installDropTarget() }
+    }
+
+    /// The status item's button appears a moment after launch, so look for
+    /// it a few times before giving up.
+    private func installDropTarget() async {
+        for _ in 0..<20 {
+            if MenuBarDropView.install(appModel: appModel) { return }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        PairfoilLog("[MenuBar] No status item button found for drops")
     }
 
     /// The charge of the phone the menu bar acts on, when the user wants it

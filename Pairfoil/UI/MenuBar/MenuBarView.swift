@@ -169,6 +169,8 @@ struct MenuBarView: View {
         .onAppear {
             readClipboard()
             showSearchIfEmpty()
+            // A second chance, in case the label's search came too early.
+            _ = MenuBarDropView.install(appModel: appModel)
         }
         .readingWindow(into: popoverWindow)
         // The popover is kept between openings, so onAppear runs only once;

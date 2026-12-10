@@ -22,17 +22,19 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     private let pauser: CallMediaPauser
     private let card: any CallCardShowing
+    private let ringer: CallRinger
     private let removeBanners: ([String]) -> Void
     private let isPaused: () -> Bool
 
-    /// Tests pass their own pauser, card, banner remover and pause. The
+    /// Tests pass their own pauser, card, ringer, banner remover and pause. The
     /// defaults are resolved in the body because default arguments are
     /// evaluated outside the main actor, where the shared instances live.
-    init(pauser: CallMediaPauser? = nil, card: (any CallCardShowing)? = nil,
+    init(pauser: CallMediaPauser? = nil, card: (any CallCardShowing)? = nil, ringer: CallRinger? = nil,
          removeBanners: (([String]) -> Void)? = nil, isPaused: (() -> Bool)? = nil) {
         self.isPaused = isPaused ?? { PauseState.isPaused() }
         self.pauser = pauser ?? .shared
         self.card = card ?? CallCard.shared
+        self.ringer = ringer ?? .shared
         self.removeBanners = removeBanners ?? {
             UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0)
         }
@@ -62,6 +64,7 @@ final class TelephonyPlugin: PairfoilPlugin {
     /// resume, and take down the ringing and in-call banners.
     func endCalls(on deviceId: String) {
         removeBanners(Self.callBannerIdentifiers(deviceId: deviceId))
+        ringer.stop(deviceId: deviceId)
         pauser.callEnded(deviceId)
         card.ended(deviceId: deviceId)
     }
@@ -93,10 +96,16 @@ final class TelephonyPlugin: PairfoilPlugin {
         if packet.bool(for: "isCancel") {
             removeBanners([identifier])
             if isCall {
+                ringer.stop(deviceId: deviceId)
                 pauser.callEnded(deviceId)
                 card.ended(deviceId: deviceId)
             }
             return
+        }
+        // Answered or missed: the phone has stopped ringing, so this Mac
+        // stops too, paused or not.
+        if event == "talking" || event == "missedCall" {
+            ringer.stop(deviceId: deviceId)
         }
         // Paused from the menu bar: nothing on this Mac rings, pops up or
         // stops the music. The phone still rings, and texts still reach
@@ -104,6 +113,9 @@ final class TelephonyPlugin: PairfoilPlugin {
         if isPaused() { return }
         if isCall {
             pauser.callStarted(deviceId, answered: event == "talking")
+        }
+        if event == "ringing" {
+            ringer.start(deviceId: deviceId)
         }
 
         // The phone's own contact name wins; otherwise Pairfoil's copy of the
@@ -137,6 +149,11 @@ final class TelephonyPlugin: PairfoilPlugin {
                                         messageBody: packet.string(for: "messageBody")) else {
             PairfoilLog("[TelephonyPlugin] Ignoring unknown telephony event '\(event)'")
             return
+        }
+        // The ringtone is already playing; the banner's sound would only
+        // play over it.
+        if event == "ringing", ringer.isRinging {
+            content.sound = nil
         }
         if let photo, let attachment = Self.attachment(photo) {
             content.attachments = [attachment]
@@ -216,6 +233,8 @@ final class TelephonyPlugin: PairfoilPlugin {
 
     /// Asks the phone to silence its ringer, from the incoming-call notification.
     static func muteRinger(deviceId: String) {
+        // Silencing the phone silences this Mac too, connected or not.
+        CallRinger.shared.stop(deviceId: deviceId)
         guard let connection = PairfoilService.shared.connection(for: deviceId, plugin: .telephony) else { return }
         connection.send(packet: NetworkPacket(type: PacketType.telephonyRequestMute))
         PairfoilLog("[TelephonyPlugin] Asked the phone to mute its ringer")

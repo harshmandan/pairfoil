@@ -26,7 +26,7 @@ enum SettingsReset {
              MenuBarIcon.batterySettingKey, MenuBarMessages.settingKey, MenuBarMessages.hidePreviewsKey,
              RecentPhotos.settingKey,
              BatteryPlugin.lowBatteryAlertsKey, BatteryPlugin.chargeAlertKey, BatteryPlugin.chargeAlertLevelKey,
-             PhoneNowPlaying.settingKey, CallCard.settingKey,
+             PhoneNowPlaying.settingKey, CallCard.settingKey, CallRinger.settingKey,
              CallMediaPauser.settingKey, CallMediaPauser.whenRingingKey, CallMediaPauser.mutesKey, CallMediaPauser.resumesKey,
              MacRinger.soundKey,
              AwayLock.settingKey, AwayMedia.settingKey, AwayMedia.resumeWithinKey]

@@ -22,6 +22,7 @@ struct GeneralSettings: View {
     @AppStorage(BatteryPlugin.chargeAlertLevelKey) private var chargeAlertLevel = BatteryPlugin.defaultChargeAlertLevel
     @AppStorage(PhoneNowPlaying.settingKey) private var showPhoneNowPlaying = true
     @AppStorage(CallCard.settingKey) private var showCallCard = true
+    @AppStorage(CallRinger.settingKey) private var ringsForCalls = false
     @AppStorage(CallMediaPauser.settingKey) private var pauseMediaDuringCalls = true
     @AppStorage(CallMediaPauser.whenRingingKey) private var pausesWhenRinging = true
     @AppStorage(CallMediaPauser.mutesKey) private var mutesForCalls = false
@@ -121,6 +122,9 @@ struct GeneralSettings: View {
             SettingToggle("Show calls in a floating card",
                           detail: "Incoming calls appear in a card at the top right that stays until your phone stops ringing, then becomes a small pill while you're on the call. Off, calls show as notifications.",
                           isOn: $showCallCard, disabledReason: callsReason)
+            SettingToggle("Ring this Mac for calls",
+                          detail: "Plays the ringtone below, at this Mac's volume, until you answer, the caller hangs up or you silence it.",
+                          isOn: $ringsForCalls, disabledReason: callsReason)
             SettingToggle("Pause media during calls",
                           detail: "Pauses what's playing on this Mac for your phone's calls.",
                           isOn: $pauseMediaDuringCalls, disabledReason: callsReason)
@@ -141,7 +145,8 @@ struct GeneralSettings: View {
             SettingToggle("Show your phone's media in Now Playing",
                           detail: "What's playing on your phone appears in Control Center and the menu bar's Now Playing, and this Mac's media keys control it.",
                           isOn: $showPhoneNowPlaying, disabledReason: viewModel.offEverywhereReason(.mprisremote))
-            RingtoneRow(disabledReason: viewModel.offEverywhereReason(.findthisdevice))
+            // Calls use the ringtone too, so it stays choosable for them.
+            RingtoneRow(disabledReason: ringsForCalls ? nil : viewModel.offEverywhereReason(.findthisdevice))
         } header: {
             Text("Calls & Media")
         }
@@ -176,7 +181,8 @@ struct GeneralSettings: View {
 
 // MARK: - Ringtone
 
-/// Ring This Mac's sound, KDE's findthisdevice ringtone, with Play to hear it.
+/// Ring This Mac's sound, KDE's findthisdevice ringtone, with Play to hear
+/// it. Calls ring with it too when that's on.
 private struct RingtoneRow: View {
     let disabledReason: String?
     @AppStorage(MacRinger.soundKey) private var path = ""
@@ -212,8 +218,8 @@ private struct RingtoneRow: View {
                 .accessibilityLabel(isPlaying ? "Stop the ringtone" : "Play the ringtone")
             }
         } label: {
-            Text("Ringtone for Ring This Mac")
-            Text(verbatim: disabledReason ?? String(localized: "Plays at full volume when your phone rings this Mac."))
+            Text("Ringtone")
+            Text(verbatim: disabledReason ?? String(localized: "For Ring This Mac, at full volume, and for calls when they ring this Mac."))
         }
         .disabled(disabledReason != nil)
         .onChange(of: path) {

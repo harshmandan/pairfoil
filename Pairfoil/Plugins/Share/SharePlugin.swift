@@ -120,8 +120,9 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     // MARK: - Received notifications
 
-    /// The "File Received" notifications, which offer Show in Finder.
+    /// The "File Received" notifications, which offer Open and Show in Finder.
     nonisolated static let receivedCategory = "PAIRFOIL_FILE_RECEIVED_CATEGORY"
+    nonisolated static let openAction = "PAIRFOIL_OPEN_RECEIVED_ACTION"
     nonisolated static let showInFinderAction = "PAIRFOIL_SHOW_IN_FINDER_ACTION"
 
     /// The saved files a received notification names, those still there.
@@ -139,6 +140,15 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         let files = receivedFiles(in: userInfo)
         guard !files.isEmpty else { return false }
         NSWorkspace.shared.activateFileViewerSelecting(files)
+        return true
+    }
+
+    /// Opens a received notification's files in their apps.
+    @discardableResult
+    static func openReceivedFiles(from userInfo: [AnyHashable: Any]) -> Bool {
+        let files = receivedFiles(in: userInfo)
+        guard !files.isEmpty else { return false }
+        ReceivedFilePreview.open(files)
         return true
     }
 
@@ -208,7 +218,19 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         var userInfo: [String: Any] = ["deviceId": deviceId]
         if !saved.isEmpty { userInfo["filePaths"] = saved.map(\.path) }
         content.userInfo = userInfo
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: batch.notificationIdentifier, content: content, trigger: nil))
+        let request = { UNNotificationRequest(identifier: batch.notificationIdentifier, content: content, trigger: nil) }
+        // The finished batch shows its first file's picture; the updates
+        // while it arrives don't wait for one.
+        guard isOver, let first = saved.first else {
+            UNUserNotificationCenter.current().add(request())
+            return
+        }
+        Task {
+            if let attachment = await ReceivedFilePreview.attachment(for: first) {
+                content.attachments = [attachment]
+            }
+            try? await UNUserNotificationCenter.current().add(request())
+        }
     }
 
     /// Remembers a download so it can be cancelled.
@@ -254,7 +276,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             } else {
                 notify(title: String(localized: "File Received"), body: String(localized: "\(destinationURL.lastPathComponent) from \(deviceName)"),
                        userInfo: ["filePath": destinationURL.path, "deviceId": connection.peerDeviceInfo?.deviceId ?? ""],
-                       category: Self.receivedCategory)
+                       category: Self.receivedCategory, preview: destinationURL)
             }
         } catch {
             PairfoilLog("[SharePlugin] Failed to move incoming file \(filename) to \(downloadsDir.path): \(error)")
@@ -603,13 +625,24 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
 
     /// A banner about something from a device names it in `userInfo`
     /// ("deviceId"), so unpairing the device can take the banner down.
-    func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil) {
+    /// `preview` is a received file whose picture the banner shows.
+    func notify(title: String, body: String, userInfo: [AnyHashable: Any] = [:], category: String? = nil, preview: URL? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = userInfo
         if let category { content.categoryIdentifier = category }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        let request = { UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil) }
+        guard let preview else {
+            UNUserNotificationCenter.current().add(request())
+            return
+        }
+        Task {
+            if let attachment = await ReceivedFilePreview.attachment(for: preview) {
+                content.attachments = [attachment]
+            }
+            try? await UNUserNotificationCenter.current().add(request())
+        }
     }
 }

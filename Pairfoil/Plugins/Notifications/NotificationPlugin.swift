@@ -86,6 +86,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 UNNotificationAction(identifier: TelephonyPlugin.muteAction, title: String(localized: "Mute Ringer"), options: [])
             ]),
             category(SharePlugin.receivedCategory, [
+                UNNotificationAction(identifier: SharePlugin.openAction, title: String(localized: "Open"), options: []),
                 UNNotificationAction(identifier: SharePlugin.showInFinderAction, title: String(localized: "Show in Finder"), options: [])
             ])
         ])
@@ -723,13 +724,18 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             return
         }
 
-        // A received file: the button, or a click on the banner, shows it
-        // in Finder. Local, so it works once the phone has gone.
-        if response.notification.request.content.categoryIdentifier == SharePlugin.receivedCategory,
-           response.actionIdentifier == SharePlugin.showInFinderAction
-            || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            SharePlugin.showReceivedFiles(from: userInfo)
-            return
+        // A received file: Open opens it; Show in Finder, or a click on the
+        // banner, shows it in Finder. Local, so it works once the phone has gone.
+        if response.notification.request.content.categoryIdentifier == SharePlugin.receivedCategory {
+            if response.actionIdentifier == SharePlugin.openAction {
+                SharePlugin.openReceivedFiles(from: userInfo)
+                return
+            }
+            if response.actionIdentifier == SharePlugin.showInFinderAction
+                || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                SharePlugin.showReceivedFiles(from: userInfo)
+                return
+            }
         }
 
         // Muting is this Mac's own setting, so it needs no connection either.

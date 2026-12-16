@@ -64,7 +64,7 @@ nonisolated struct PhonePhoto: Identifiable, Hashable, Sendable {
 
 nonisolated enum PhotoScan {
     /// How many photos the popover shows.
-    static let limit = 12
+    static let limit = 15
 
     static let imageExtensions: Set<String> = ["jpg", "jpeg", "heic", "heif", "png", "webp", "gif", "avif", "dng"]
     static let videoExtensions: Set<String> = ["mp4", "mov", "3gp", "webm", "mkv", "m4v"]

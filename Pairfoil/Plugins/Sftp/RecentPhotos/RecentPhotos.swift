@@ -86,7 +86,7 @@ final class RecentPhotos {
             photos.append(photo)
             thumbnails[photo] = url
         }
-        feeds[deviceId] = Feed(photos: Array(photos.prefix(12)), thumbnails: thumbnails, lastRefresh: now)
+        feeds[deviceId] = Feed(photos: Array(photos.prefix(PhotoScan.limit)), thumbnails: thumbnails, lastRefresh: now)
         gallery(for: deviceId).showDemo(photos)
     }
     #endif

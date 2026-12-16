@@ -30,7 +30,7 @@ enum Metrics {
     }
 
     /// The popover's width: fixed, as a menu's is.
-    static let popoverWidth: CGFloat = 340
+    static let popoverWidth: CGFloat = 360
 }
 
 // MARK: - Devices

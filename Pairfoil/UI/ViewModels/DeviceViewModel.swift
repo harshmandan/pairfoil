@@ -24,6 +24,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     var deviceType: DeviceType
     var status: DeviceStatus
     var lastSeen: Date?
+    /// When it was paired; orders the phones' colours, so each keeps its own.
+    var pairedDate: Date?
 
     var batteryPercent: Int?
     var isCharging = false

@@ -260,6 +260,7 @@ final class PairfoilAppModel {
             if vm.isViaTailscale != viaTailscale { vm.isViaTailscale = viaTailscale }
             let disabled = paired?.disabledPlugins ?? []
             if vm.disabledPlugins != disabled { vm.disabledPlugins = disabled }
+            if vm.pairedDate != paired?.pairedDate { vm.pairedDate = paired?.pairedDate }
             connected.append(vm)
         }
 
@@ -274,6 +275,7 @@ final class PairfoilAppModel {
             let vm = device(id: pairedId, name: paired.deviceName, type: paired.deviceType, status: .offline)
             if vm.lastSeen != paired.lastSeenDate { vm.lastSeen = paired.lastSeenDate }
             if vm.disabledPlugins != paired.disabledPlugins { vm.disabledPlugins = paired.disabledPlugins }
+            if vm.pairedDate != paired.pairedDate { vm.pairedDate = paired.pairedDate }
             offline.append(vm)
         }
 

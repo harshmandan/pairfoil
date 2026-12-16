@@ -86,6 +86,11 @@ final class GlassMenuController: NSObject {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.autosaveName = "PairfoilGlassMenu"
+        // Shown outright: a new item first takes a generic name ("Item-0"),
+        // and the switched-off MenuBarExtra had saved those as hidden, so
+        // the icon never appeared. The person can still hide it from the
+        // menu bar with ⌘-drag or in System Settings.
+        statusItem.isVisible = true
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(toggle)

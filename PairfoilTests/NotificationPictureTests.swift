@@ -3,8 +3,9 @@ import Testing
 @testable import Pairfoil
 
 struct NotificationPictureTests {
-    /// A 32×32 picture: a filled circle, on a clear or a solid background.
-    private func picture(clearBackground: Bool) throws -> Data {
+    /// A 32×32 picture: a filled circle `diameter` wide, on a clear or a
+    /// solid background.
+    private func picture(clearBackground: Bool, diameter: CGFloat = 20) throws -> Data {
         let side = 32
         let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(),
@@ -14,16 +15,17 @@ struct NotificationPictureTests {
             context.fill(CGRect(x: 0, y: 0, width: side, height: side))
         }
         context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        context.fillEllipse(in: CGRect(x: 4, y: 4, width: 24, height: 24))
+        context.fillEllipse(in: CGRect(x: (32 - diameter) / 2, y: (32 - diameter) / 2, width: diameter, height: diameter))
         let image = try #require(context.makeImage())
         return try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
     /// An app icon on a clear background is inset like a glyph; a photo,
-    /// such as a contact's, fills its square.
+    /// square or round (a contact's or a group's), fills its square.
     @Test func tellsAnIconOnAClearBackgroundFromAPhoto() throws {
-        #expect(NotificationImages.hasTransparency(try picture(clearBackground: true)))
-        #expect(!NotificationImages.hasTransparency(try picture(clearBackground: false)))
-        #expect(!NotificationImages.hasTransparency(Data("not a picture".utf8)))
+        #expect(NotificationImages.isIconOnClearBackground(try picture(clearBackground: true)))
+        #expect(!NotificationImages.isIconOnClearBackground(try picture(clearBackground: false)))
+        #expect(!NotificationImages.isIconOnClearBackground(try picture(clearBackground: true, diameter: 32)))
+        #expect(!NotificationImages.isIconOnClearBackground(Data("not a picture".utf8)))
     }
 }

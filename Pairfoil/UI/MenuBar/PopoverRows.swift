@@ -185,7 +185,7 @@ struct AppGlyphIcon: View {
                     .scaledToFit()
                     .padding(PopoverMetrics.iconSize * 0.22)
             } else if let picture, let image = NSImage(data: picture) {
-                if NotificationImages.hasTransparency(picture) {
+                if NotificationImages.isIconOnClearBackground(picture) {
                     // An app's icon on a clear background: inset like a glyph,
                     // in its own colours.
                     Image(nsImage: image)
@@ -193,7 +193,8 @@ struct AppGlyphIcon: View {
                         .scaledToFit()
                         .padding(PopoverMetrics.iconSize * 0.18)
                 } else {
-                    // A photo, such as a contact's: it fills the square.
+                    // A photo, square or round, such as a contact's or a
+                    // group's: it fills the square.
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()

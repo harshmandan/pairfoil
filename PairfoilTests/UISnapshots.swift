@@ -561,7 +561,14 @@ private struct GlassMenuCapture<Menu: View>: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            BusyDesktop(dark: dark)
+            // PAIRFOIL_WALLPAPER: a real wallpaper, to compare against a
+            // screenshot of Notification Center over the same one.
+            if let path = ProcessInfo.processInfo.environment["PAIRFOIL_WALLPAPER"],
+               let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                BusyDesktop(dark: dark)
+            }
             VStack(spacing: 0) {
                 Rectangle()
                     .fill(.bar)

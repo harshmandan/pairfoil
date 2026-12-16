@@ -38,6 +38,13 @@ extension EnvironmentValues {
 }
 
 extension View {
+    /// Text that sits on the backdrop, not on a card: the blur behind it is
+    /// light whatever the appearance, so a soft shadow keeps light text
+    /// readable there, as Notification Center's heading is.
+    func onBackdrop() -> some View {
+        shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+    }
+
     /// One card of the stack: Liquid Glass, or the regular material with a
     /// hairline edge before macOS 26.
     @ViewBuilder
@@ -104,6 +111,7 @@ struct GlassSectionHeader<Accessory: View>: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(GlassMetrics.sectionFont)
+                .onBackdrop()
                 .accessibilityAddTraits(.isHeader)
             if let count, count > 0 {
                 GlassCountBadge(count: count, label: countLabel)
@@ -199,6 +207,7 @@ struct GlassTitleRow<Trailing: View>: View {
         Text(title)
             .font(.system(size: 20, weight: .bold))
             .lineLimit(1)
+            .onBackdrop()
             .accessibilityAddTraits(.isHeader)
     }
 }

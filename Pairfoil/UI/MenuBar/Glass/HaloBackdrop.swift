@@ -4,14 +4,18 @@
 //
 //  The blur behind the glass stack: the desktop blurred only around the
 //  cards, fading out on every side, so the stack reads as something that
-//  dropped from the menu bar rather than a pane. In light mode a faint
-//  grey goes over it, or white cards vanish over white windows.
+//  dropped from the menu bar rather than a pane. Light and wide, with
+//  no tint, as Notification Center's.
 //
 
 import AppKit
 import SwiftUI
 
 struct HaloBackdrop: View {
+    /// How much of the blur shows: enough to soften what's behind, not to
+    /// cover it.
+    static let strength: CGFloat = 0.55
+
     /// How far the blur fades out at the sides and the bottom.
     var feather: CGFloat
     /// The fade under the menu bar: short, so the top of the stack isn't
@@ -21,33 +25,13 @@ struct HaloBackdrop: View {
     /// over a picture drawn in the same window, since a capture of one
     /// window has no desktop behind it.
     var blending: NSVisualEffectView.BlendingMode = .behindWindow
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack {
-            HaloBlur(feather: feather, topFeather: topFeather, blending: blending)
-            // The tint is a SwiftUI fill, faded by the same shape as the blur.
-            Rectangle()
-                .fill(.black.opacity(colorScheme == .dark ? 0.16 : 0.07))
-                .mask(FeatherMask(feather: feather, topFeather: topFeather))
-        }
+        // The blur alone, as Notification Center: no tint over it, which
+        // read as a grey pane.
+        HaloBlur(feather: feather, topFeather: topFeather, blending: blending)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// White inside, fading to clear over `feather` at the sides and bottom and
-/// `topFeather` at the top.
-private struct FeatherMask: View {
-    let feather: CGFloat
-    let topFeather: CGFloat
-
-    var body: some View {
-        Canvas { context, size in
-            if let image = HaloMaskImage.cgImage(size: size, feather: feather, topFeather: topFeather) {
-                context.draw(Image(decorative: image, scale: 1), in: CGRect(origin: .zero, size: size))
-            }
-        }
     }
 }
 
@@ -58,8 +42,12 @@ private struct HaloBlur: NSViewRepresentable {
 
     func makeNSView(context: Context) -> FeatheredEffectView {
         let view = FeatheredEffectView()
-        // The lightest blur: the tint over it does the rest.
+        // The lightest blur the system has, in its light variant and at
+        // part strength: Notification Center's backdrop softens and pales
+        // the desktop, it doesn't grey it out or hide it.
         view.material = .fullScreenUI
+        view.appearance = NSAppearance(named: .aqua)
+        view.alphaValue = HaloBackdrop.strength
         view.state = .active
         view.blendingMode = blending
         view.feather = feather
@@ -100,7 +88,7 @@ final class FeatheredEffectView: NSVisualEffectView {
     }
 }
 
-/// The soft-edged shape both layers use: opaque in the middle, clear at
+/// The blur's soft-edged shape: opaque in the middle, clear at
 /// the edges, drawn once per size.
 enum HaloMaskImage {
     static func cgImage(size: CGSize, feather: CGFloat, topFeather: CGFloat) -> CGImage? {

@@ -2,8 +2,8 @@
 //  GlassMenuView.swift
 //  Pairfoil
 //
-//  The menu bar menu as a stack of Liquid Glass cards, as Notification
-//  Center draws them, with nothing behind them: the phone's name and ⋯ More on the backdrop,
+//  The menu bar menu as a stack of Liquid Glass cards over a light,
+//  widely spread blur, as Notification Center: the phone's name and ⋯ More on the backdrop,
 //  its status card, then Messages, Notifications, Transfers, Now Playing
 //  and Recent Photos, each a title on the backdrop over its own cards,
 //  and Open Pairfoil and Settings as pills at the bottom. The same data
@@ -44,8 +44,9 @@ struct GlassMenuRoot: View {
     var scrolls = true
 
     /// Room around the stack for the halo to fade out in, and for a
-    /// card's × to stick out past its corner.
-    static let haloMargin: CGFloat = 44
+    /// card's × to stick out past its corner. Wide, as Notification
+    /// Center's blur spreads well past its cards and fades out slowly.
+    static let haloMargin: CGFloat = 110
     /// From the menu bar to the stack's top, as Notification Center.
     static let topInset: CGFloat = 8
     static var width: CGFloat { GlassMetrics.width + haloMargin * 2 }
@@ -98,11 +99,8 @@ struct GlassMenuRoot: View {
         // (the title, then ⋯): Notification Center draws none either.
         .focusEffectDisabled()
         .background {
-            // No backdrop: as in Notification Center, only the cards' glass
-            // blurs what's behind them. A grey halo under the stack read as
-            // a pane, not as cards. A click between or around the cards
-            // still closes the menu.
-            Color.clear
+            HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
+                // A click on the halo, outside every card, closes the menu.
                 .contentShape(.rect)
                 .onTapGesture(perform: actions.close)
         }

@@ -263,6 +263,8 @@ import ScreenCaptureKit
                 PairfoilPause.shared.resume()
             }
 
+            try await renderGlassMenu(dark: dark, to: dir)
+
             // Add Phone: each step.
             let nearby = PairfoilAppModel.mock()
             let awaiting = PairfoilAppModel.mock()
@@ -280,6 +282,76 @@ import ScreenCaptureKit
             }
             try await render(MainWindowView(appModel: .mockEmpty()), size: CGSize(width: 1100, height: 760), dark: dark,
                              to: dir.appendingPathComponent("catalogue-addphone-5-first-run-\(look).png"))
+        }
+    }
+
+    /// The glass menu (Notification Center's look) in each state, over a
+    /// busy desktop, with hover and an expanded card drawn where it
+    /// matters. Files are named catalogue-glass-<state>-<appearance>.png.
+    private func renderGlassMenu(dark: Bool, to dir: URL) async throws {
+        let look = dark ? "dark" : "light"
+        let defaults = UserDefaults.standard
+        let photosWereOn = defaults.bool(forKey: RecentPhotos.settingKey)
+        defer { defaults.set(photosWereOn, forKey: RecentPhotos.settingKey) }
+
+        func connected(_ devices: [DeviceViewModel]) -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.connectedDevices = devices
+            model.devicesChanged()
+            model.recountWaiting()
+            return model
+        }
+        func onePhone() -> PairfoilAppModel { connected([.mockConnectedPhone()]) }
+        /// A chat with two actions on the phone: Reply and Mark as read.
+        func twoActions() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            if let index = phone.notifications.firstIndex(where: { $0.id == "n1" }) {
+                phone.notifications[index].actions = ["Mark as read"]
+            }
+            return connected([phone])
+        }
+        func paused() -> PairfoilAppModel {
+            PairfoilPause.shared.pause(for: 48 * 60)
+            return onePhone()
+        }
+        func away() -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.offlineDevices = [.mockOfflinePhone()]
+            return model
+        }
+        func identityProblem() -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.identityProblem = "Pairfoil couldn't read its identity from the keychain."
+            return model
+        }
+        let code = "message-mock_phone|thread|104"
+        // (state, model, tab, card drawn hovered, card drawn expanded, photos)
+        let states: [(String, () -> PairfoilAppModel, PopoverTab, String?, String?, Bool)] = [
+            ("1-one-phone", onePhone, .all, nil, nil, false),
+            ("2-hover-notification", twoActions, .all, "notification-n1", nil, false),
+            ("3-hover-code", onePhone, .all, code, nil, false),
+            ("4-expanded-reply", onePhone, .all, code, code, false),
+            ("4b-expanded-notification", twoActions, .all, "notification-n1", "notification-n1", false),
+            ("5-hover-three-actions", onePhone, .all, "notification-n1", nil, false),
+            ("6-paused", paused, .all, nil, nil, false),
+            ("7-all-phones", { .mock() }, .all, nil, nil, false),
+            ("8-phone-tab", { .mock() }, .phone("mock_phone"), nil, nil, false),
+            ("9-no-phone", { .mockEmpty() }, .all, nil, nil, false),
+            ("10-away", away, .all, nil, nil, false),
+            ("11-recent-photos", onePhone, .all, nil, nil, true),
+            ("12-keychain-problem", identityProblem, .all, nil, nil, false),
+        ]
+        for (name, make, tab, hovered, expanded, photos) in states {
+            defaults.set(photos, forKey: RecentPhotos.settingKey)
+            if photos { RecentPhotos.shared.showDemo(for: "mock_phone") }
+            let menu = GlassMenuRoot(appModel: make(), state: GlassMenuState(), initialTab: tab,
+                                     blending: .withinWindow, scrolls: false)
+                .environment(\.forcedHighlight, hovered)
+                .environment(\.forcedExpansion, expanded)
+            let size = GlassMenuCapture.size(of: menu, dark: dark)
+            try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+            PairfoilPause.shared.resume()
         }
     }
 
@@ -470,4 +542,72 @@ private struct MenuMaterial: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// The glass menu as it shows on screen: under a strip of menu bar, over a
+/// busy desktop with a white window on it, which the halo blurs and tints.
+private struct GlassMenuCapture<Menu: View>: View {
+    let menu: Menu
+    let dark: Bool
+    static var margin: CGFloat { 60 }
+    static var menuBar: CGFloat { 24 }
+
+    @MainActor static func size(of menu: Menu, dark: Bool) -> CGSize {
+        let host = NSHostingView(rootView: menu)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let fitting = host.fittingSize
+        return CGSize(width: ceil(fitting.width) + margin * 2, height: ceil(fitting.height) + menuBar)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            BusyDesktop(dark: dark)
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(.bar)
+                    .frame(height: Self.menuBar)
+                menu
+            }
+        }
+    }
+}
+
+/// Stands in for a desktop: a vivid wallpaper and, over half of it, a
+/// white (or dark) window full of photos, the hardest thing for glass.
+private struct BusyDesktop: View {
+    let dark: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                LinearGradient(colors: dark
+                               ? [Color(red: 0.08, green: 0.12, blue: 0.28), Color(red: 0.30, green: 0.10, blue: 0.30)]
+                               : [Color(red: 0.55, green: 0.75, blue: 0.97), Color(red: 0.97, green: 0.72, blue: 0.80)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(Color.orange.opacity(0.8)).frame(width: 260).blur(radius: 50)
+                    .offset(x: -60, y: proxy.size.height * 0.55)
+                Circle().fill(Color.teal.opacity(0.8)).frame(width: 300).blur(radius: 60)
+                    .offset(x: proxy.size.width * 0.6, y: proxy.size.height * 0.2)
+                // A window across the middle, with a grid of photos.
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(dark ? Color(white: 0.12) : .white)
+                    .overlay(alignment: .topLeading) {
+                        let colors: [Color] = [.red, .yellow, .green, .blue, .purple, .orange, .pink, .mint, .indigo, .brown]
+                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(78), spacing: 4), count: 6), spacing: 4) {
+                            ForEach(0..<60, id: \.self) { index in
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(colors[(index * 7) % colors.count].gradient)
+                                    .frame(height: 78)
+                                    .opacity(index % 3 == 0 ? 1 : 0.75)
+                            }
+                        }
+                        .padding(.top, 50)
+                        .padding(.leading, 12)
+                    }
+                    .clipShape(.rect(cornerRadius: 14, style: .continuous))
+                    .frame(width: proxy.size.width * 0.62, height: proxy.size.height * 0.7)
+                    .offset(x: proxy.size.width * 0.42, y: proxy.size.height * 0.08)
+            }
+        }
+    }
 }

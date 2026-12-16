@@ -43,7 +43,7 @@ struct AddPhoneSheet: View {
     @State private var isConnectingByAddress = false
     @State private var connectAfterDiagnostics = false
 
-    static let size = CGSize(width: 500, height: 400)
+    static let width: CGFloat = 500
 
     private var step: AddPhoneStep {
         guard let flow else { return .getApp }
@@ -59,18 +59,18 @@ struct AddPhoneSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                page
-                    .padding(.horizontal, 32)
-                    .padding(.top, 14)
-                    .padding(.bottom, 16)
-                    .frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
+            // No scroll view: each step fits, and the window takes its
+            // height, so a short step leaves no empty space.
+            page
+                .padding(.horizontal, 32)
+                .padding(.top, 14)
+                .padding(.bottom, 16)
+                .frame(maxWidth: .infinity)
             footer
                 .padding(20)
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.width)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
             if flow == nil {
                 flow = initialFlow ?? AddPhoneFlow(

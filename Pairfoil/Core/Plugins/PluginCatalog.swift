@@ -47,7 +47,10 @@ nonisolated enum PluginID: String, CaseIterable, Codable, Sendable, Identifiable
 nonisolated struct PluginInfo: Sendable, Identifiable {
     let id: PluginID
     let name: LocalizedStringResource
-    let summary: LocalizedStringResource
+    /// One line under the switch in Settings, nil when the name says it all.
+    let summary: LocalizedStringResource?
+    /// The longer story, behind the row's ⓘ, when one line isn't enough.
+    var detail: LocalizedStringResource?
     /// Can't be turned off. Ping is what tells the user the link works;
     /// identity and pairing aren't plugins at all and are never gated.
     var isCore = false
@@ -65,78 +68,85 @@ nonisolated enum PluginCatalog {
     /// then what the phone may do to this Mac.
     static let all: [PluginInfo] = [
         PluginInfo(id: .ping, name: "Ping",
-                   summary: "Send and receive pings, to check the connection.",
+                   summary: "Always on, checks the connection",
                    isCore: true, incoming: [PacketType.ping], outgoing: [PacketType.ping]),
         PluginInfo(id: .battery, name: "Battery",
-                   summary: "Show the phone's battery, and tell the phone about this Mac's.",
+                   summary: "Also tells the phone this Mac's battery",
                    incoming: [PacketType.battery], outgoing: [PacketType.battery]),
         PluginInfo(id: .clipboard, name: "Clipboard",
-                   summary: "Share copied text both ways.",
+                   summary: "Share copied text both ways",
                    incoming: [PacketType.clipboard, PacketType.clipboardConnect],
                    outgoing: [PacketType.clipboard, PacketType.clipboardConnect]),
         PluginInfo(id: .notifications, name: "Notifications",
-                   summary: "Show the phone's notifications on this Mac, and reply to them.",
+                   summary: "Show and reply to the phone's notifications",
                    incoming: [PacketType.notification],
                    outgoing: [PacketType.notificationRequest, PacketType.notificationReply, PacketType.notificationAction]),
         PluginInfo(id: .dnd, name: "Do Not Disturb",
-                   summary: "Show the phone's Do Not Disturb and switch it from this Mac. Needs a KDE Connect for Android with Do Not Disturb, which isn't released yet.",
+                   summary: "Needs a newer KDE Connect",
+                   detail: "Shows the phone's Do Not Disturb and switches it from this Mac. Needs a KDE Connect for Android with Do Not Disturb, which isn't released yet.",
                    incoming: [PacketType.dnd], outgoing: [PacketType.dndRequest]),
         PluginInfo(id: .connectivityReport, name: "Cellular Signal",
-                   summary: "Show the phone's network type and signal.",
+                   summary: nil, detail: "Shows the phone's network type and signal.",
                    incoming: [PacketType.connectivityReport]),
         PluginInfo(id: .telephony, name: "Calls",
-                   summary: "Announce calls and silence the ringer from this Mac.",
+                   summary: "Announce calls and silence the ringer",
                    incoming: [PacketType.telephony], outgoing: [PacketType.telephonyRequestMute]),
         PluginInfo(id: .sms, name: "Messages",
-                   summary: "Read and send the phone's text messages.",
+                   summary: "Read and send texts",
                    incoming: [PacketType.smsMessages, PacketType.smsAttachmentFile],
                    outgoing: [PacketType.smsRequest, PacketType.smsRequestConversations,
                               PacketType.smsRequestConversation, PacketType.smsRequestAttachment]),
         PluginInfo(id: .contacts, name: "Contacts",
-                   summary: "Use the phone's contacts for names and photos.",
+                   summary: "Names and photos from the phone",
                    incoming: [PacketType.contactsResponseUidsTimestamps, PacketType.contactsResponseVcards],
                    outgoing: [PacketType.contactsRequestAllUidsTimestamps, PacketType.contactsRequestVcardsByUid]),
         PluginInfo(id: .share, name: "Share",
-                   summary: "Send files, text and links both ways.",
+                   summary: "Send files, text and links",
                    incoming: [PacketType.shareRequest, PacketType.shareRequestUpdate],
                    outgoing: [PacketType.shareRequest]),
         PluginInfo(id: .sftp, name: "Phone Files",
-                   summary: "Read the phone's storage, for its drive in Finder and its photos.",
+                   summary: "Browse storage in Finder",
+                   detail: "Reads the phone's storage, for its drive in Finder and its photos.",
                    incoming: [PacketType.sftp], outgoing: [PacketType.sftpRequest]),
         PluginInfo(id: .mprisremote, name: "Phone Media",
-                   summary: "Show and control what plays on the phone.",
+                   summary: "Show and control what plays on the phone",
                    incoming: [PacketType.mpris], outgoing: [PacketType.mprisRequest]),
         PluginInfo(id: .findmyphone, name: "Find My Phone",
-                   summary: "Ring the phone from this Mac.",
+                   summary: "Ring the phone from this Mac",
                    outgoing: [PacketType.findmyphoneRequest]),
         PluginInfo(id: .remotekeyboard, name: "Type on Phone",
-                   summary: "Type on the phone from this Mac's keyboard, with KDE Connect's keyboard on the phone.",
+                   summary: "Uses KDE Connect's keyboard",
+                   detail: "Type on the phone from this Mac's keyboard, with KDE Connect's keyboard chosen on the phone.",
                    incoming: [PacketType.mousepadKeyboardstate, PacketType.mousepadEcho],
                    outgoing: [PacketType.mousepadRequest]),
         PluginInfo(id: .remotecontrol, name: "Phone Pointer",
-                   summary: "Move the phone's pointer and tap from this Mac, with KDE Connect's mouse receiver on the phone.",
+                   summary: "Uses KDE Connect's mouse receiver",
+                   detail: "Move the phone's pointer and tap from this Mac, with KDE Connect's mouse receiver turned on on the phone.",
                    outgoing: [PacketType.mousepadRequest]),
         PluginInfo(id: .mpriscontrol, name: "Media on This Mac",
-                   summary: "Let the phone see and control what plays on this Mac.",
+                   summary: "See and control what plays here",
+                   detail: "Play/pause in Run Command follows this switch.",
                    incoming: [PacketType.mprisRequest], outgoing: [PacketType.mpris]),
         PluginInfo(id: .systemvolume, name: "Volume on This Mac",
-                   summary: "Let the phone set this Mac's volume.",
+                   summary: "Set this Mac's volume",
+                   detail: "The volume and mute commands in Run Command follow this switch.",
                    incoming: [PacketType.systemvolumeRequest], outgoing: [PacketType.systemvolume]),
         PluginInfo(id: .findthisdevice, name: "Ring This Mac",
-                   summary: "Let the phone ring this Mac.",
+                   summary: "Ring this Mac to find it",
                    incoming: [PacketType.findmyphoneRequest]),
         PluginInfo(id: .mousepad, name: "Remote Input",
-                   summary: "Let the phone move the pointer and type on this Mac.",
+                   summary: "Move the pointer and type here",
                    incoming: [PacketType.mousepadRequest], outgoing: [PacketType.mousepadKeyboardstate]),
         PluginInfo(id: .presenter, name: "Presenter",
-                   summary: "Let the phone point at slides on this Mac.",
+                   summary: "Point at slides on this Mac",
                    incoming: [PacketType.presenter]),
         PluginInfo(id: .runcommand, name: "Run Commands",
-                   summary: "Let the phone run the commands you set up on this Mac.",
+                   summary: "Run the commands you set up",
                    incoming: [PacketType.runcommandRequest],
                    outgoing: [PacketType.runcommand, PacketType.runcommandOutput]),
         PluginInfo(id: .lockdevice, name: "Lock This Mac",
-                   summary: "Let the phone lock this Mac's screen.",
+                   summary: "Lock this Mac's screen",
+                   detail: "Locks at once, as Control-Command-Q does. Unlocking still needs your password. Lock Mac in Run Command follows this switch.",
                    incoming: [PacketType.lockRequest], outgoing: [PacketType.lock]),
     ]
 
@@ -144,7 +154,7 @@ nonisolated enum PluginCatalog {
 
     static func info(_ id: PluginID) -> PluginInfo {
         // Every case has an entry; a test checks it.
-        byID[id] ?? PluginInfo(id: id, name: "", summary: "")
+        byID[id] ?? PluginInfo(id: id, name: "", summary: nil)
     }
 
     /// The plugins that receive a type, or send it.

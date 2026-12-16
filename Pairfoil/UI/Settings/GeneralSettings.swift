@@ -35,8 +35,10 @@ struct GeneralSettings: View {
         Form {
             Section("Startup") {
                 LaunchAtLoginRow(viewModel: viewModel)
-                SettingToggle("Reduce motion", detail: "Turns off Pairfoil's animations, such as the drop highlight and list changes.",
-                              isOn: $reduceMotion)
+                SettingSwitchRow("Reduce Motion", icon: "figure.walk.motion", color: .blue,
+                                 description: "Turns off Pairfoil's own animations",
+                                 info: "Turns off Pairfoil's animations, such as the drop highlight and list changes.",
+                                 isOn: $reduceMotion)
             }
 
             menuBarSection
@@ -62,19 +64,23 @@ struct GeneralSettings: View {
 
     private var menuBarSection: some View {
         Section("Menu Bar") {
-            SettingToggle("Show your phone's battery in the menu bar",
-                          detail: "Puts your phone's charge next to Pairfoil's icon while it's connected.",
-                          isOn: $showsBatteryInMenuBar, disabledReason: viewModel.offEverywhereReason(.battery))
-            SettingToggle("Show unread texts in the menu bar",
-                          detail: "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.",
-                          isOn: $showsUnreadMessages, disabledReason: viewModel.offEverywhereReason(.sms))
-            SettingToggle("Hide who texted and what they said",
-                          detail: "The menu bar shows only how many texts are waiting in each conversation.",
-                          isOn: $hidesMessagePreviews,
-                          disabledReason: showsUnreadMessages ? nil : String(localized: "Turn on unread texts in the menu bar first."))
-            SettingToggle("Show your phone's photos in the menu bar and window",
-                          detail: "Shows your phone's newest photos in the menu bar, and all of them on a Photos page for each phone. Pairfoil reads them with Phone Files and keeps small previews on this Mac until you turn this off. Choose each phone's folders in Settings › Devices.",
-                          isOn: $showsRecentPhotos, disabledReason: photosOffReason)
+            SettingSwitchRow("Show Phone Battery", icon: "battery.75percent", color: .green,
+                             description: "Next to Pairfoil's icon while connected",
+                             isOn: $showsBatteryInMenuBar, disabledReason: viewModel.offEverywhereReason(.battery))
+            SettingSwitchRow("Show Unread Texts", icon: "message.fill", color: .green,
+                             description: "Answer them without opening the window",
+                             info: "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.",
+                             isOn: $showsUnreadMessages, disabledReason: viewModel.offEverywhereReason(.sms))
+            // Sub-settings show only while their parent is on.
+            if showsUnreadMessages {
+                SettingSubSwitch("Hide Sender and Message",
+                                 info: "The menu bar shows only how many texts are waiting in each conversation.",
+                                 isOn: $hidesMessagePreviews)
+            }
+            SettingSwitchRow("Show Recent Photos", icon: "photo.on.rectangle", color: .orange,
+                             description: "Also adds a Photos page for each phone",
+                             info: "Shows your phone's newest photos in the menu bar, and all of them on a Photos page for each phone. Pairfoil reads them with Phone Files and keeps small previews on this Mac until you turn this off. Choose each phone's folders in Settings › Devices.",
+                             isOn: $showsRecentPhotos, disabledReason: photosOffReason)
                 .onChange(of: showsRecentPhotos) {
                     // Nothing from the camera roll stays on the Mac once it's off.
                     if !showsRecentPhotos { RecentPhotos.shared.turnOff() }
@@ -91,90 +97,98 @@ struct GeneralSettings: View {
     // MARK: Battery
 
     private var batterySection: some View {
-        Section {
+        Section("Battery Alerts") {
             let reason = viewModel.offEverywhereReason(.battery)
-            SettingToggle("Warn when your phone's battery is low",
-                          detail: "Shows a notification when your phone says its battery is running low.",
-                          isOn: $warnsLowBattery, disabledReason: reason)
-            SettingToggle("Alert when your phone reaches \(MenuBarIcon.batteryText(chargeAlertLevel)) while charging",
-                          detail: "Shows one notification each time your charging phone gets there, for example to unplug it at 80% and spare the battery. At 100%, it says your phone is fully charged.",
-                          isOn: $alertsWhenCharged, disabledReason: reason)
-            Stepper(value: $chargeAlertLevel, in: BatteryPlugin.chargeAlertLevels, step: BatteryPlugin.chargeAlertStep) {
-                HStack {
-                    Text("Charge level")
-                    Spacer()
-                    Text(MenuBarIcon.batteryText(chargeAlertLevel))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+            SettingSwitchRow("Low Battery Warning", icon: "battery.25percent", color: .red,
+                             info: "Shows a notification when your phone says its battery is running low.",
+                             isOn: $warnsLowBattery, disabledReason: reason)
+            SettingSwitchRow("Charge Limit Alert", icon: "battery.100percent.bolt", color: .green,
+                             description: "One alert when the phone reaches the level",
+                             info: "Shows one notification each time your charging phone gets there, for example to unplug it at 80% and spare the battery. At 100%, it says your phone is fully charged.",
+                             isOn: $alertsWhenCharged, disabledReason: reason)
+            if alertsWhenCharged {
+                Picker("Alert At", selection: $chargeAlertLevel) {
+                    ForEach(Self.chargeAlertChoices, id: \.self) { level in
+                        Text(verbatim: MenuBarIcon.batteryText(level)).tag(level)
+                    }
                 }
+                .settingSubRow()
+                .disabled(reason != nil)
             }
-            .disabled(!alertsWhenCharged || reason != nil)
-        } header: {
-            Text("Battery Alerts")
         }
     }
+
+    /// The levels Alert At offers: the stepper's old stops.
+    static let chargeAlertChoices = Array(stride(from: BatteryPlugin.chargeAlertLevels.lowerBound,
+                                                 through: BatteryPlugin.chargeAlertLevels.upperBound,
+                                                 by: BatteryPlugin.chargeAlertStep))
 
     // MARK: Calls and media
 
     private var callsAndMediaSection: some View {
-        Section {
+        Section("Calls and Media") {
             let callsReason = viewModel.offEverywhereReason(.telephony)
-            SettingToggle("Show calls in a floating card",
-                          detail: "Incoming calls appear in a card at the top right that stays until your phone stops ringing, then becomes a small pill while you're on the call. Off, calls show as notifications.",
-                          isOn: $showCallCard, disabledReason: callsReason)
-            SettingToggle("Ring this Mac for calls",
-                          detail: "Plays the ringtone below, at this Mac's volume, until you answer, the caller hangs up or you silence it.",
-                          isOn: $ringsForCalls, disabledReason: callsReason)
-            SettingToggle("Pause media during calls",
-                          detail: "Pauses what's playing on this Mac for your phone's calls.",
-                          isOn: $pauseMediaDuringCalls, disabledReason: callsReason)
-            Group {
-                Picker("Start", selection: $pausesWhenRinging) {
-                    Text("When your phone rings").tag(true)
-                    Text("Once a call is answered").tag(false)
+            SettingSwitchRow("Floating Call Card", icon: "phone.fill", color: .green,
+                             description: "Instead of a notification",
+                             info: "Incoming calls appear in a card at the top right that stays until your phone stops ringing, then becomes a small pill while you're on the call. Off, calls show as notifications.",
+                             isOn: $showCallCard, disabledReason: callsReason)
+            SettingSwitchRow("Ring This Mac for Calls", icon: "bell.and.waves.left.and.right.fill", color: .green,
+                             description: "Plays the Ring This Mac sound",
+                             info: "Plays the ringtone below, at this Mac's volume, until you answer, the caller hangs up or you silence it.",
+                             isOn: $ringsForCalls, disabledReason: callsReason)
+            SettingSwitchRow("Pause Media During Calls", icon: "pause.fill", color: .pink,
+                             info: "Pauses what's playing on this Mac for your phone's calls.",
+                             isOn: $pauseMediaDuringCalls, disabledReason: callsReason)
+            if pauseMediaDuringCalls {
+                Group {
+                    Picker("Start", selection: $pausesWhenRinging) {
+                        Text("When the Phone Rings").tag(true)
+                        Text("Once a Call Is Answered").tag(false)
+                    }
+                    Picker("Action", selection: $mutesForCalls) {
+                        Text("Pause What's Playing").tag(false)
+                        Text("Mute This Mac").tag(true)
+                    }
+                    Toggle("Resume After the Call", isOn: $resumesAfterCalls)
+                        .toggleStyle(.switch)
                 }
-                Picker("Action", selection: $mutesForCalls) {
-                    Text("Pause what's playing").tag(false)
-                    Text("Mute this Mac").tag(true)
-                }
-                Toggle("Resume after the call", isOn: $resumesAfterCalls)
+                .settingSubRow()
+                .disabled(callsReason != nil)
             }
-            .padding(.leading, 20)
-            .disabled(!pauseMediaDuringCalls || callsReason != nil)
 
-            SettingToggle("Show your phone's media in Now Playing",
-                          detail: "What's playing on your phone appears in Control Center and the menu bar's Now Playing, and this Mac's media keys control it.",
-                          isOn: $showPhoneNowPlaying, disabledReason: viewModel.offEverywhereReason(.mprisremote))
+            SettingSwitchRow("Phone Media in Now Playing", icon: "play.fill", color: .pink,
+                             description: "Media keys control the phone",
+                             info: "What's playing on your phone appears in Control Center and the menu bar's Now Playing, and this Mac's media keys control it.",
+                             isOn: $showPhoneNowPlaying, disabledReason: viewModel.offEverywhereReason(.mprisremote))
             // Calls use the ringtone too, so it stays choosable for them.
             RingtoneRow(disabledReason: ringsForCalls ? nil : viewModel.offEverywhereReason(.findthisdevice))
-        } header: {
-            Text("Calls & Media")
         }
     }
 
     // MARK: Away
 
     private var awaySection: some View {
-        Section {
-            SettingToggle("Lock this Mac when your phone leaves",
-                          detail: "Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.",
-                          isOn: $lockWhenPhoneLeaves)
-            SettingToggle("Pause media when your phone leaves",
-                          detail: "Pauses what's playing on this Mac when your phone has been disconnected for half a minute. Not when this Mac changed networks, or while another of your phones is still connected.",
-                          isOn: $pauseMediaWhenPhoneLeaves)
-            Picker("Play it again when your phone is back", selection: $resumeMediaWithin) {
-                ForEach(AwayMedia.resumeChoices, id: \.self) { minutes in
-                    if minutes == 0 {
-                        Text("Never")
-                    } else {
-                        Text("Within \(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))")
+        Section("When Your Phone Leaves") {
+            SettingSwitchRow("Lock This Mac", icon: "lock.fill", color: .gray,
+                             description: "After 30 seconds away",
+                             info: "Locks the screen when your phone has been disconnected for half a minute, such as when you walk away with it.",
+                             isOn: $lockWhenPhoneLeaves)
+            SettingSwitchRow("Pause Media", icon: "pause.fill", color: .pink,
+                             description: "After 30 seconds away",
+                             info: "Pauses what's playing on this Mac when your phone has been disconnected for half a minute. Not when this Mac changed networks, or while another of your phones is still connected.",
+                             isOn: $pauseMediaWhenPhoneLeaves)
+            if pauseMediaWhenPhoneLeaves {
+                Picker("Resume When It's Back", selection: $resumeMediaWithin) {
+                    ForEach(AwayMedia.resumeChoices, id: \.self) { minutes in
+                        if minutes == 0 {
+                            Text("Never")
+                        } else {
+                            Text("Within \(Duration.seconds(minutes * 60).formatted(.units(allowed: [.hours, .minutes], width: .wide)))")
+                        }
                     }
                 }
+                .settingSubRow()
             }
-            .padding(.leading, 20)
-            .disabled(!pauseMediaWhenPhoneLeaves)
-        } header: {
-            Text("When Your Phone Leaves")
         }
     }
 }
@@ -191,8 +205,12 @@ private struct RingtoneRow: View {
     @State private var choices = MacRinger.choices()
 
     var body: some View {
-        LabeledContent {
-            HStack(spacing: 8) {
+        SettingControlRow(icon: "speaker.wave.3.fill", color: .orange,
+                          text: SettingRowText(title: Text("Ring This Mac Sound"),
+                                               description: Text("Plays at full volume"),
+                                               info: Text("For Ring This Mac, at full volume, and for calls when they ring this Mac."),
+                                               disabledReason: disabledReason)) {
+            HStack(spacing: 12) {
                 Picker("Ringtone", selection: $path) {
                     Text("Default").tag("")
                     Divider()
@@ -202,7 +220,7 @@ private struct RingtoneRow: View {
                 }
                 .labelsHidden()
                 .fixedSize()
-                Button(isPlaying ? "Stop" : "Play") {
+                Button {
                     if isPlaying {
                         MacRinger.shared.stopPreview()
                         isPlaying = false
@@ -214,14 +232,13 @@ private struct RingtoneRow: View {
                             isPlaying = false
                         }
                     }
+                } label: {
+                    Label(isPlaying ? "Stop" : "Play", systemImage: isPlaying ? "stop.fill" : "play.fill")
                 }
                 .accessibilityLabel(isPlaying ? "Stop the ringtone" : "Play the ringtone")
             }
-        } label: {
-            Text("Ringtone")
-            Text(verbatim: disabledReason ?? String(localized: "For Ring This Mac, at full volume, and for calls when they ring this Mac."))
+            .disabled(disabledReason != nil)
         }
-        .disabled(disabledReason != nil)
         .onChange(of: path) {
             if isPlaying { MacRinger.shared.playPreview() }
         }
@@ -231,43 +248,59 @@ private struct RingtoneRow: View {
 
 // MARK: - Pause
 
-/// Pause Pairfoil, also in the menu bar: what it holds back, and the
-/// buttons to start or end it.
+/// Pause Notifications, also in the menu bar: one pop-up with the menu
+/// bar's choices, and Off to resume.
 private struct PauseSection: View {
-    /// With no phone paired there's nothing to pause, so the buttons are
-    /// off and say why. A pause already running can still be ended.
+    /// With no phone paired there's nothing to pause, so the pop-up is off
+    /// and says why. A pause already running can still be ended.
     let hasPairedPhone: Bool
     private let pause = PairfoilPause.shared
 
+    /// What the pop-up shows: off, the running pause, or a choice to start.
+    private enum Selection: Hashable {
+        case off
+        case running
+        case choice(PauseChoice)
+    }
+
+    private var selection: Binding<Selection> {
+        Binding {
+            guard let until = pause.until else { return .off }
+            return PauseChoice.isUntilResumed(until) ? .choice(.untilResumed) : .running
+        } set: { chosen in
+            switch chosen {
+            case .off: pause.resume()
+            case .running: break
+            case .choice(let choice):
+                if let end = choice.end(after: .now) { pause.pause(until: end) }
+            }
+        }
+    }
+
     var body: some View {
         Section {
-            if let until = pause.until {
-                LabeledContent("Paused until") {
-                    Text(until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened))
-                }
-                HStack {
-                    Spacer()
-                    Button("Resume Now") { pause.resume() }
-                }
-            } else {
-                HStack {
-                    if hasPairedPhone {
-                        Text("Not paused")
-                    } else {
-                        Text("Pair a phone first. There's nothing to pause yet.")
-                            .foregroundStyle(.secondary)
+            SettingControlRow(icon: "moon.fill", color: .indigo,
+                              text: SettingRowText(
+                                title: Text("Pause Notifications"),
+                                description: Text("Banners, sounds and the call card stop. Lists still fill."),
+                                info: Text("While paused, Pairfoil shows no banners and plays no sounds for your phones' notifications, calls, texts and battery, shows no call card, doesn't pause media for calls, and doesn't send your clipboard. Your phones stay connected, notifications and texts still fill their lists, and files still arrive. Also in the menu bar."),
+                                disabledReason: hasPairedPhone || pause.isPaused
+                                    ? nil : String(localized: "Pair a phone first. There's nothing to pause yet."))) {
+                Picker("Pause Notifications", selection: selection) {
+                    Text("Off").tag(Selection.off)
+                    if let until = pause.until, !PauseChoice.isUntilResumed(until) {
+                        Text("Until \(until.formatted(date: Calendar.current.isDateInToday(until) ? .omitted : .abbreviated, time: .shortened))")
+                            .tag(Selection.running)
                     }
-                    Spacer()
-                    Button("Pause for 1 Hour") { pause.pause(for: 3600) }
-                    Button("Pause Until Tomorrow") { pause.pauseUntilTomorrow() }
+                    Divider()
+                    ForEach(PauseChoice.available(at: .now)) { choice in
+                        Text(verbatim: choice.title).tag(Selection.choice(choice))
+                    }
                 }
-                .disabled(!hasPairedPhone)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!hasPairedPhone && !pause.isPaused)
             }
-        } header: {
-            Text("Pause Pairfoil")
-        } footer: {
-            Text("While paused, Pairfoil shows no banners and plays no sounds for your phones' notifications, calls, texts and battery, shows no call card, doesn't pause media for calls, and doesn't send your clipboard. Your phones stay connected, notifications and texts still fill their lists, and files still arrive. Also in the menu bar.")
-                .foregroundStyle(.secondary)
         }
     }
 }
@@ -281,16 +314,18 @@ private struct LaunchAtLoginRow: View {
     @Bindable var viewModel: SettingsViewModel
 
     var body: some View {
-        Toggle(isOn: Binding(
-            get: { viewModel.launchAtLogin.isOn },
-            set: { viewModel.setLaunchAtLogin($0) }
-        )) {
-            Text("Open at login")
-            if viewModel.launchAtLogin == .needsApproval {
-                Text("Turned off in System Settings › General › Login Items. Turn Pairfoil on there to open it at login.")
-            }
-        }
-        if viewModel.launchAtLogin == .needsApproval {
+        let needsApproval = viewModel.launchAtLogin == .needsApproval
+        SettingSwitchRow(icon: "power", color: .gray,
+                         text: SettingRowText(
+                            title: Text("Open at Login"),
+                            description: needsApproval ? Text("Turned off in System Settings › General › Login Items") : nil,
+                            info: needsApproval ? Text("Turn Pairfoil on in System Settings › General › Login Items to open it at login.") : nil,
+                            infoAction: needsApproval ? ("Open Login Items…", { viewModel.openLoginItemsSettings() }) : nil),
+                         isOn: Binding(
+                            get: { viewModel.launchAtLogin.isOn },
+                            set: { viewModel.setLaunchAtLogin($0) }
+                         ))
+        if needsApproval {
             HStack {
                 Spacer()
                 Button("Open Login Items…") { viewModel.openLoginItemsSettings() }

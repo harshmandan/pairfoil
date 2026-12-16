@@ -17,8 +17,9 @@ import AppKit
 /// used in one place stay there.
 enum Metrics {
     enum Radius {
-        /// Cards on a page, and a run of list rows drawn as one card.
-        static let card: CGFloat = 16
+        /// Cards on a page, and a run of list rows drawn as one card, as
+        /// System Settings rounds its groups.
+        static let card: CGFloat = 12
         /// Message bubbles: a touch rounder than cards, as in Messages.
         static let bubble: CGFloat = 17
         /// Small rounded boxes inside a page or popover: album art, the

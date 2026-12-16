@@ -2,9 +2,10 @@
 //  OverviewPane.swift
 //  Pairfoil
 //
-//  A connected device's home: who it is and how it's doing, the things you do
-//  to it, then what it's playing, what it has told you lately, and the files
-//  that went back and forth.
+//  A connected device's home. The toolbar says who it is and how it's
+//  doing, with the things you do to it. The page shows what it's playing,
+//  unread texts, its other notifications and its newest photos: texts and
+//  notifications apart, as in the menu bar.
 //
 
 import SwiftUI
@@ -12,173 +13,295 @@ import SwiftUI
 struct OverviewPane: View {
     @Bindable var device: DeviceViewModel
     let onSelectSection: (DeviceSection) -> Void
-    /// Set for a while after asking the phone to ring. The phone can't be
-    /// told to stop, and doesn't say when it has; someone taps it.
-    @State private var isRinging = false
     /// The notification whose reply field is open, one at a time.
     @State private var replyingTo: PhoneNotification.ID?
+    @AppStorage(RecentPhotos.settingKey) private var showsPhotos = false
+
+    /// How many texts and notifications the page lists; their pages have
+    /// the rest.
+    static let previewLimit = 3
+
+    private var showsMessages: Bool {
+        device.shows(.messages) && device.unreadMessageCount > 0
+    }
+
+    private var showsRecentPhotos: Bool {
+        showsPhotos && device.isPluginEnabled(.sftp)
+    }
 
     var body: some View {
-        // A list, so the notifications here swipe away as they do on their
-        // own page. Everything else is a plain row with no separator.
-        List {
-            header
-                .overviewRow(top: 20)
-
-            if device.hasNowPlaying {
-                NowPlayingPanel(device: device)
-                    .overviewRow()
-            }
-
-            if !device.notifications.isEmpty {
-                PanelHeader("Notifications") {
-                    Button("Show All") { onSelectSection(.notifications) }
-                        .buttonStyle(.link)
+        let notifications = device.windowNotifications
+        ScrollView {
+            VStack(alignment: .leading, spacing: OverviewMetrics.sectionSpacing) {
+                if device.hasNowPlaying {
+                    NowPlayingPanel(device: device)
                 }
-                .overviewRow(bottom: 2)
-
-                let latest = Array(device.notifications.prefix(3))
-                ForEach(Array(latest.enumerated()), id: \.element.id) { index, item in
-                    // No insets: the inset list style keeps the row in from the
-                    // sides, so the row is exactly the card and a swipe
-                    // uncovers Dismiss right at the card's edge.
-                    NotificationPreviewRow(item: item, device: device, isReplying: Binding($replyingTo, is: item.id))
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        // Part of the row, not its background, so a swipe
-                        // moves the whole card.
-                        .background(GroupCardBackground(isFirst: index == 0, isLast: index == latest.count - 1,
-                                                        maxWidth: .infinity, margin: 0))
-                        .listRowBackground(Color.clear)
-                        .overlay(alignment: .top) {
-                            if index > 0 {
-                                Divider()
-                                    .padding(.horizontal, 16)
-                            }
-                        }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            if item.isDismissable {
-                                Button("Dismiss", systemImage: "xmark", role: .destructive) { device.dismiss(item) }
-                            }
-                        }
+                if showsMessages {
+                    UnreadMessagesPanel(device: device, onSelectSection: onSelectSection)
+                }
+                if !notifications.isEmpty {
+                    notificationsPanel(notifications)
+                }
+                if showsRecentPhotos {
+                    RecentPhotosPanel(device: device) { onSelectSection(.photos) }
+                }
+                // Only asks for Accessibility when the phone may use it.
+                if device.isPluginEnabled(.mousepad) || device.isPluginEnabled(.presenter) {
+                    RemoteInputRow()
+                }
+                if !device.hasNowPlaying, !showsMessages, notifications.isEmpty, !showsRecentPhotos {
+                    ContentUnavailableView("Nothing New", systemImage: "checkmark.circle",
+                                           description: Text("New texts, notifications and what \(device.name) is playing show up here."))
+                        .padding(.top, 60)
                 }
             }
-
-            if device.isPluginEnabled(.share) {
-                FilesPanel(device: device) { onSelectSection(.files) }
-                    .overviewRow(top: 18)
-            }
-
-            // Only asks for Accessibility when the phone may use it.
-            if device.isPluginEnabled(.mousepad) || device.isPluginEnabled(.presenter) {
-                RemoteInputRow()
-                    .overviewRow()
-            }
+            // One column, so every card and the photo strip share a leading edge.
+            .frame(maxWidth: OverviewMetrics.columnWidth, alignment: .leading)
+            .padding(.horizontal, OverviewMetrics.pageMargin)
+            .padding(.top, 12)
+            .padding(.bottom, OverviewMetrics.pageMargin)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .noTopScrollEdge()
-        .readableCardList()
+        .toolbar { OverviewToolbar(device: device) }
     }
 
-    // MARK: Header and actions
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 16) {
-                Image(systemName: device.deviceType.systemImageName)
-                    .resizable()
-                    .scaledToFit()
-                    .fontWeight(.light)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tint)
-                    .frame(width: 40, height: 56)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(device.name)
-                        .font(.largeTitle.weight(.bold))
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                    DeviceStatusLine(device: device, style: .pills)
-                }
+    private func notificationsPanel(_ notifications: [PhoneNotification]) -> some View {
+        let latest = Array(notifications.prefix(Self.previewLimit))
+        return VStack(alignment: .leading, spacing: OverviewMetrics.headerSpacing) {
+            OverviewSectionHeader("Notifications", detail: String(localized: "\(notifications.count) new")) {
+                onSelectSection(.notifications)
             }
-
-            GlassGroup(spacing: 10) {
-                HStack(spacing: 10) {
-                    if device.isPluginEnabled(.findmyphone) {
-                        Button(isRinging ? String(localized: "Ringing…") : DeviceAction.findPhone.title, systemImage: DeviceAction.findPhone.systemImage) {
-                            device.findMyPhone()
-                            isRinging = true
-                        }
-                        .symbolEffect(.variableColor.iterative, isActive: isRinging)
-                        .disabled(isRinging)
-                        .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
-                        .task(id: isRinging) {
-                            guard isRinging else { return }
-                            try? await Task.sleep(for: .seconds(10))
-                            isRinging = false
-                        }
-                    }
-                    if device.isPluginEnabled(.clipboard) {
-                        ClipboardMenu(device: device)
-                    }
-                    if device.isPluginEnabled(.remotekeyboard) {
-                        TypeOnPhoneButton(device: device)
-                    }
-                    if device.isPluginEnabled(.remotecontrol) {
-                        PhonePointerButton(device: device)
-                    }
-                    DoNotDisturbButton(device: device)
-                }
-                .glassButton()
-                .buttonBorderShape(.capsule)
-                .controlSize(.large)
+            OverviewCard(latest) { item in
+                NotificationPreviewRow(item: item, device: device, isReplying: Binding($replyingTo, is: item.id))
             }
         }
     }
-
 }
 
-private extension View {
-    /// A row of the overview's list that isn't a notification: kept to the
-    /// page's column, with no separator and nothing behind it. No side inset
-    /// of its own, so every card has the same edges as the notification cards.
-    func overviewRow(top: CGFloat = 12, bottom: CGFloat = 12) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: top, leading: 0, bottom: bottom, trailing: 0))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
+/// The page's spacing, from the design kit.
+enum OverviewMetrics {
+    static let pageMargin: CGFloat = 24
+    static let sectionSpacing: CGFloat = 22
+    /// Between a section's name and its card.
+    static let headerSpacing: CGFloat = 8
+    static let cardInset: CGFloat = 14
+    static let rowPadding: CGFloat = 12
+    /// A readable width in a wide window, as the other pages keep.
+    static let columnWidth: CGFloat = 760
+}
+
+/// A section's name, with a count and Show All at the other end.
+private struct OverviewSectionHeader<Trailing: View>: View {
+    let title: LocalizedStringKey
+    var detail: Text?
+    var showAll: (() -> Void)?
+    @ViewBuilder var trailing: Trailing
+
+    init(_ title: LocalizedStringKey, detail: Text? = nil, showAll: (() -> Void)? = nil,
+         @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.title = title
+        self.detail = detail
+        self.showAll = showAll
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            trailing
+            if let detail {
+                detail
+                    .foregroundStyle(.secondary)
+            }
+            if let showAll {
+                Button("Show All", action: showAll)
+                    .buttonStyle(.link)
+                    .fontWeight(.medium)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
     }
 }
 
-// MARK: - Files
+extension OverviewSectionHeader where Trailing == EmptyView {
+    init(_ title: LocalizedStringKey, detail: String, showAll: @escaping () -> Void) {
+        self.init(title, detail: Text(detail), showAll: showAll)
+    }
+}
 
-/// The latest transfers. A view of its own because only it reads the
-/// transfers, which change many times a second while one runs: in the
-/// overview's body, every tick redrew the header and the notifications too.
-private struct FilesPanel: View {
+/// Rows in one card, with a hairline between them kept to the card's inset.
+private struct OverviewCard<Item: Identifiable, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+
+    init(_ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
+        self.items = items
+        self.row = row
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 { Divider() }
+                row(item)
+                    .padding(.vertical, OverviewMetrics.rowPadding)
+            }
+        }
+        .padding(.horizontal, OverviewMetrics.cardInset)
+        .contentCard()
+    }
+}
+
+// MARK: - Toolbar
+
+/// The phone and how it's doing at the leading edge, then what can be done
+/// to it as one group, and the rest under More.
+private struct OverviewToolbar: ToolbarContent {
     let device: DeviceViewModel
-    let onShowAll: () -> Void
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PanelHeader("Files") {
-                if device.transfers.count > 3 {
-                    Button("Show All", action: onShowAll)
-                        .buttonStyle(.link)
-                }
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) {
+                OverviewTitle(device: device)
             }
-            TransfersCard(device: device, limit: 3)
+            // A title, not a control: no glass behind it.
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) {
+                OverviewTitle(device: device)
+            }
+        }
 
-            Text("Files from \(device.name) are saved in Downloads.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+        ToolbarItemGroup(placement: .primaryAction) {
+            if device.isPluginEnabled(.findmyphone) {
+                RingPhoneButton(device: device)
+            }
+            if device.isPluginEnabled(.share) {
+                Button(DeviceAction.sendFiles.title, systemImage: DeviceAction.sendFiles.systemImage) {
+                    DeviceAction.sendFiles.perform(on: device)
+                }
+                .help(DeviceAction.sendFiles.help(for: device))
+            }
+            if device.isPluginEnabled(.clipboard) {
+                Button(DeviceAction.sendClipboard.title, systemImage: DeviceAction.sendClipboard.systemImage) {
+                    DeviceAction.sendClipboard.perform(on: device)
+                }
+                .help(DeviceAction.sendClipboard.help(for: device))
+            }
+            if device.isPluginEnabled(.remotekeyboard) {
+                TypeOnPhoneButton(device: device)
+            }
+            if device.isPluginEnabled(.remotecontrol) {
+                PhonePointerButton(device: device)
+            }
+        }
+
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            MoreMenu(device: device)
         }
     }
 }
 
-// MARK: - Type on phone
+/// The phone's icon, its name, and how it's doing, in the toolbar.
+private struct OverviewTitle: View {
+    let device: DeviceViewModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: device.deviceType.systemImageName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 32, height: 32)
+                .background(.tint, in: .rect(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                ToolbarStatusLine(items: device.statusItems)
+            }
+        }
+        .padding(.leading, 10)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Wi-Fi  82%, charging  5G  Connected", each fact with its symbol.
+struct ToolbarStatusLine: View {
+    let items: [DeviceStatusItem]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(items, id: \.self) { item in
+                if let symbol = item.systemImage {
+                    HStack(spacing: 4) {
+                        Image(systemName: symbol)
+                            .foregroundStyle(Self.tint(for: item))
+                            .accessibilityHidden(true)
+                        Text(Self.words(for: item))
+                    }
+                } else {
+                    Text(Self.words(for: item))
+                }
+            }
+            Text("Connected")
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    /// The words for a fact. The battery says it's charging, which its
+    /// small symbol alone doesn't make plain.
+    static func words(for item: DeviceStatusItem) -> String {
+        if case .battery(let percent, true) = item {
+            return String(localized: "\(percent.formatted(.percent)), charging")
+        }
+        return item.text
+    }
+
+    /// Quiet, except where colour says something: charging or a low
+    /// battery, and Do Not Disturb.
+    static func tint(for item: DeviceStatusItem) -> Color {
+        switch item {
+        case .battery, .doNotDisturb: item.tint
+        default: .secondary
+        }
+    }
+}
+
+/// Rings the phone. It can't be told to stop and doesn't say when it has,
+/// so it shows as ringing for a while, until someone has likely tapped it.
+private struct RingPhoneButton: View {
+    let device: DeviceViewModel
+    @State private var isRinging = false
+
+    var body: some View {
+        Button(isRinging ? String(localized: "Ringing…") : String(localized: "Ring Phone"),
+               systemImage: DeviceAction.findPhone.systemImage) {
+            device.findMyPhone()
+            isRinging = true
+        }
+        .symbolEffect(.variableColor.iterative, isActive: isRinging)
+        .disabled(isRinging)
+        .help(isRinging ? String(localized: "\(device.name) rings until someone taps it") : DeviceAction.findPhone.help(for: device))
+        .task(id: isRinging) {
+            guard isRinging else { return }
+            try? await Task.sleep(for: .seconds(10))
+            isRinging = false
+        }
+    }
+}
 
 /// Opens the Type on Phone panel. Always offered, since the phone's keyboard
 /// can be switched on while the panel is open; the panel says how.
@@ -209,72 +332,244 @@ private struct PhonePointerButton: View {
     }
 }
 
-// MARK: - Clipboard
-
-/// Sends this Mac's clipboard with a click. The arrow lists what the device
-/// sent lately, to put back on the clipboard.
-private struct ClipboardMenu: View {
+/// What's used less: the phone's Do Not Disturb, what it put on this Mac's
+/// clipboard, and Ping.
+private struct MoreMenu: View {
     let device: DeviceViewModel
-    @State private var isShowingReceived = false
 
     var body: some View {
-        // Two real glass buttons rather than one split menu button: a split
-        // menu draws its own bezel and ignores the glass button style.
-        Button(DeviceAction.sendClipboard.title, systemImage: DeviceAction.sendClipboard.systemImage) {
-            DeviceAction.sendClipboard.perform(on: device)
-        }
-        .help("Send this Mac's clipboard to \(device.name)")
-
-        // A glass button with a popover, not a menu: a menu in content
-        // draws its own bezel and doesn't take the glass style.
-        Button {
-            isShowingReceived.toggle()
+        Menu {
+            if let state = device.shownDoNotDisturb {
+                // No local "pending" state: the phone reports the change once
+                // it has made it, and that's what the tick shows.
+                Toggle("Do Not Disturb", isOn: Binding(get: { state.isEnabled },
+                                                       set: { device.setPhoneDoNotDisturb($0) }))
+                    .disabled(!state.canControl)
+                    .help(device.doNotDisturbHelp(state))
+                Divider()
+            }
+            if device.isPluginEnabled(.clipboard) {
+                Section("Sent by \(device.name)") {
+                    if device.receivedClipboard.isEmpty {
+                        // Android only lets an app read the clipboard when
+                        // asked to; Settings › Devices says how.
+                        Text("Nothing Yet")
+                    } else {
+                        ForEach(Array(device.receivedClipboard.enumerated()), id: \.offset) { _, text in
+                            Button(text.firstLine(limit: 48), systemImage: "doc.on.doc") {
+                                device.copyReceivedClipboard(text)
+                            }
+                        }
+                    }
+                }
+                Divider()
+            }
+            if device.isPluginEnabled(.ping) {
+                Button(DeviceAction.ping.menuTitle(for: device), systemImage: DeviceAction.ping.systemImage) {
+                    device.ping()
+                }
+            }
         } label: {
-            Label("Clipboard from \(device.name)", systemImage: "chevron.down")
-                .labelStyle(.iconOnly)
-                // Square, and as tall as the text buttons' labels, so the
-                // circle is as tall as they are.
-                .frame(width: 16, height: 16)
+            Label("More", systemImage: "ellipsis")
         }
-        .buttonBorderShape(.circle)
-        .popover(isPresented: $isShowingReceived, arrowEdge: .bottom) {
-            ReceivedClipboardList(device: device) { isShowingReceived = false }
-        }
-        .help("What \(device.name) sent to this Mac's clipboard")
+        .menuIndicator(.hidden)
+        .help("More for \(device.name)")
     }
-
 }
 
-/// What the device last put on this Mac's clipboard; a click copies one again.
-private struct ReceivedClipboardList: View {
+// MARK: - Messages
+
+/// Unread texts, newest first, as the menu bar lists them. A sign-in code
+/// in one can be copied without opening it.
+private struct UnreadMessagesPanel: View {
     let device: DeviceViewModel
-    let close: () -> Void
+    let onSelectSection: (DeviceSection) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Sent by \(device.name)")
-                .font(.headline)
-            if device.receivedClipboard.isEmpty {
-                // Android only lets an app read the clipboard when asked to.
-                Text("Nothing yet. Android only lets KDE Connect send what you copy when you ask it to: add the Send clipboard tile to Quick Settings on \(device.name) and tap it after copying.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                ForEach(Array(device.receivedClipboard.enumerated()), id: \.offset) { _, text in
-                    Button {
-                        device.copyReceivedClipboard(text)
-                        close()
-                    } label: {
-                        Label(text.firstLine(limit: 48), systemImage: "doc.on.doc")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .help("Copy to this Mac's clipboard")
+        VStack(alignment: .leading, spacing: OverviewMetrics.headerSpacing) {
+            OverviewSectionHeader("Messages", detail: String(localized: "\(device.unreadMessageCount) unread")) {
+                onSelectSection(.messages)
+            }
+            OverviewCard(device.recentUnreadThreads(limit: OverviewPane.previewLimit)) { thread in
+                UnreadMessageRow(thread: thread, device: device) {
+                    device.requestedThreadId = thread.threadId
+                    onSelectSection(.messages)
                 }
-                .buttonStyle(.borderless)
             }
         }
-        .padding(14)
-        .frame(width: 300, alignment: .leading)
+    }
+}
+
+private struct UnreadMessageRow: View {
+    let thread: SMSConversation
+    let device: DeviceViewModel
+    /// Opens the conversation in Messages.
+    let open: () -> Void
+
+    var body: some View {
+        let title = device.title(for: thread)
+        let isSenderID = device.isSenderID(thread)
+        HStack(alignment: .top, spacing: 12) {
+            InitialsAvatar(name: title, size: 32, photo: device.photo(for: thread), isSenderID: isSenderID)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    RelativeTimeText(thread.lastDate)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Circle()
+                        .fill(.tint)
+                        .frame(width: 8, height: 8)
+                        .accessibilityLabel("Unread")
+                }
+                Text(thread.snippet.joinedLines)
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let code = OneTimeCode.find(in: thread.snippet) {
+                        CopyCodeButton(code: code)
+                    }
+                    // A business's sender ID can't be answered.
+                    if !isSenderID {
+                        Button("Reply", action: open)
+                            .help("Open the conversation to reply")
+                    }
+                    Button("Mark as Read") { device.markThreadRead(thread.threadId) }
+                }
+                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Open Conversation", open)
+    }
+}
+
+// MARK: - Notifications
+
+private struct NotificationPreviewRow: View {
+    let item: PhoneNotification
+    let device: DeviceViewModel
+    /// Whether this row's reply field is the open one; the pane keeps
+    /// which, so only one is ever open.
+    @Binding var isReplying: Bool
+    @State private var reply = ""
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            NotificationAppIcon(appName: item.appName,
+                                glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item),
+                                size: 32, showsInitial: true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(item.displayTitle)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    Group {
+                        if !item.title.isEmpty {
+                            Text(item.appName)
+                                .lineLimit(1)
+                        }
+                        RelativeTimeText(item.date)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                }
+                if item.isRedacted {
+                    RedactedText()
+                } else if !item.text.isEmpty {
+                    Text(item.text.joinedLines)
+                        .lineLimit(2)
+                }
+                // Replying here as on the Notifications page, rather than
+                // making the reply the one thing that needs another page.
+                if isReplying {
+                    InlineReplyField(placeholder: "Reply to \(item.displayTitle)", text: $reply) { text in
+                        device.reply(to: item, text: text)
+                        reply = ""
+                        isReplying = false
+                    } onCancel: {
+                        isReplying = false
+                    }
+                    .padding(.top, 4)
+                } else {
+                    NotificationQuickActions(notification: item, device: device, onReply: { isReplying = true }, spacing: 6)
+                        .padding(.top, 4)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - Recent photos
+
+/// The phone's newest photos in a strip. A click opens the Photos page; a
+/// photo can be dragged out as it is.
+private struct RecentPhotosPanel: View {
+    let device: DeviceViewModel
+    let showAll: () -> Void
+    var photos = RecentPhotos.shared
+
+    static let shown = 10
+    static let size: CGFloat = 96
+
+    var body: some View {
+        let feed = photos.feed(for: device.id)
+        VStack(alignment: .leading, spacing: OverviewMetrics.headerSpacing) {
+            OverviewSectionHeader("Recent Photos", showAll: showAll) {
+                if let date = feed.lastRefresh {
+                    RelativeTimeText(date) { String(localized: "Updated \($0)") }
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if photos.waitsForLocalNetwork(device) {
+                HStack {
+                    Text("Photos load when \(device.name) is on the same network.")
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Load Anyway") { photos.loadRemotely(device) }
+                        .help("Load photos over Tailscale, which may use your phone's mobile data")
+                }
+                .padding(.horizontal, 10)
+            } else if feed.photos.isEmpty {
+                Text(feed.isRefreshing ? "Looking for photos…" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+                    .padding(.horizontal, 10)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 8) {
+                        ForEach(feed.photos.prefix(Self.shown)) { photo in
+                            thumbnail(photo, url: feed.thumbnails[photo.id])
+                        }
+                    }
+                }
+                .frame(height: Self.size)
+                // Thumbnails scroll to the window's edge rather than
+                // stopping short at the column's.
+                .scrollClipDisabled()
+            }
+        }
+        .task(id: device.id) { photos.refreshIfStale(device) }
+    }
+
+    private func thumbnail(_ photo: PhonePhoto, url: URL?) -> some View {
+        Button(action: showAll) {
+            PhotoImage(url: url, isVideo: photo.isVideo)
+                .frame(width: Self.size, height: Self.size)
+                .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onDrag { photos.itemProvider(for: photo, on: device.id) }
+        .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
+        .accessibilityLabel(Text(photo.isVideo ? "Video, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"
+                                               : "Photo, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
     }
 }
 
@@ -287,8 +582,8 @@ private struct NowPlayingPanel: View {
     @State private var lastVolumeSent = Date.distantPast
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PanelHeader("Now Playing") {
+        VStack(alignment: .leading, spacing: OverviewMetrics.headerSpacing) {
+            OverviewSectionHeader("Now Playing", trailing: {
                 // With more than one media app open on the phone, which one
                 // is shown and controlled.
                 if device.mediaPlayers.count > 1 {
@@ -302,75 +597,38 @@ private struct NowPlayingPanel: View {
                     .pickerStyle(.menu)
                     .fixedSize()
                 }
-            }
-            VStack(spacing: 14) {
-                HStack(spacing: 14) {
-                    artwork
-                    VStack(alignment: .leading, spacing: 3) {
+            })
+            HStack(spacing: 16) {
+                artwork
+                VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(device.nowPlayingTitle ?? "")
-                            .font(.headline)
+                            .font(.title3.weight(.semibold))
                             .lineLimit(1)
                         if let subtitle {
                             Text(subtitle)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                     }
                     .accessibilityElement(children: .combine)
-                    Spacer(minLength: 8)
-                    HStack(spacing: 18) {
-                        // Shuffle and repeat only for a player that reports
-                        // them, as on the phone; KDE Connect for Android's
-                        // own players don't, a KDE desktop's do.
-                        if let shuffle = device.nowPlayingTrack?.shuffle {
-                            Button(shuffle ? "Shuffle On" : "Shuffle Off", systemImage: "shuffle") {
-                                device.toggleMediaShuffle()
-                            }
-                            .foregroundStyle(shuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                            .font(.body)
-                        }
-                        Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
-                        Button(device.nowPlayingIsPlaying ? "Pause" : "Play",
-                               systemImage: device.nowPlayingIsPlaying ? "pause.fill" : "play.fill") {
-                            device.playPauseMedia()
-                        }
-                        .font(.title2)
-                        .contentTransition(.symbolEffect(.replace))
-                        Button("Next", systemImage: "forward.fill") { device.nextMedia() }
-                        if let loop = device.nowPlayingTrack?.loopStatus {
-                            Button(Self.repeatLabel(loop), systemImage: loop == "Track" ? "repeat.1" : "repeat") {
-                                device.cycleMediaLoopStatus()
-                            }
-                            .foregroundStyle(loop == "None" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
-                            .font(.body)
-                            .contentTransition(.symbolEffect(.replace))
-                        }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.title3)
-                }
 
-                if let track = device.nowPlayingTrack, track.length > 0 {
-                    MediaProgress(track: track) { device.seekMedia(toMilliseconds: $0) }
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "speaker.fill").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    Slider(value: $draftVolume, in: 0...1) { Text("Volume") } onEditingChanged: { editing in
-                        isEditingVolume = editing
-                        // Where the drag ended, whatever was sent on the way.
-                        if !editing { sendVolume() }
+                    if let track = device.nowPlayingTrack, track.length > 0 {
+                        MediaProgress(track: track) { device.seekMedia(toMilliseconds: $0) }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
                     }
-                    .labelsHidden()
-                    Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+
+                    HStack(spacing: 12) {
+                        controls
+                        Spacer(minLength: 8)
+                        volume
+                    }
                 }
-                .disabled(!device.canSetVolume)
-                .help(device.canSetVolume ? "Media volume on \(device.name)" : "Start playing something on \(device.name) to change its volume")
             }
-            .padding(16)
+            .padding(.horizontal, OverviewMetrics.cardInset)
+            .padding(.vertical, 16)
             .contentCard()
         }
         .onAppear { draftVolume = device.volume }
@@ -385,6 +643,59 @@ private struct NowPlayingPanel: View {
                 sendVolume()
             }
         }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 14) {
+            // Shuffle and repeat only for a player that reports them, as on
+            // the phone; KDE Connect for Android's own players don't, a KDE
+            // desktop's do.
+            if let shuffle = device.nowPlayingTrack?.shuffle {
+                Button(shuffle ? "Shuffle On" : "Shuffle Off", systemImage: "shuffle") {
+                    device.toggleMediaShuffle()
+                }
+                .foregroundStyle(shuffle ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .font(.body)
+            }
+            Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
+            Button(device.nowPlayingIsPlaying ? "Pause" : "Play",
+                   systemImage: device.nowPlayingIsPlaying ? "pause.fill" : "play.fill") {
+                device.playPauseMedia()
+            }
+            .font(.title2)
+            .contentTransition(.symbolEffect(.replace))
+            Button("Next", systemImage: "forward.fill") { device.nextMedia() }
+            if let loop = device.nowPlayingTrack?.loopStatus {
+                Button(Self.repeatLabel(loop), systemImage: loop == "Track" ? "repeat.1" : "repeat") {
+                    device.cycleMediaLoopStatus()
+                }
+                .foregroundStyle(loop == "None" ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                .font(.body)
+                .contentTransition(.symbolEffect(.replace))
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .font(.title3)
+    }
+
+    private var volume: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.fill").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Slider(value: $draftVolume, in: 0...1) { Text("Volume") } onEditingChanged: { editing in
+                isEditingVolume = editing
+                // Where the drag ended, whatever was sent on the way.
+                if !editing { sendVolume() }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 120)
+            Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .disabled(!device.canSetVolume)
+        .help(device.canSetVolume ? "Media volume on \(device.name)" : "Start playing something on \(device.name) to change its volume")
     }
 
     /// Sends the slider's volume unless it's what the phone already has,
@@ -409,63 +720,26 @@ private struct NowPlayingPanel: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    static let artworkSize: CGFloat = 96
+
     @ViewBuilder
     private var artwork: some View {
         if let image = device.albumArt {
             Image(nsImage: image)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 56, height: 56)
-                .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                .frame(width: Self.artworkSize, height: Self.artworkSize)
+                .clipShape(.rect(cornerRadius: Metrics.Radius.card, style: .continuous))
                 .shadow(color: .black.opacity(0.18), radius: 6, y: 3)
                 .accessibilityHidden(true)
         } else {
             Image(systemName: "music.note")
-                .font(.title2)
+                .font(.largeTitle)
                 .foregroundStyle(.secondary)
-                .frame(width: 56, height: 56)
-                .background(.quaternary, in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                .frame(width: Self.artworkSize, height: Self.artworkSize)
+                .background(.quaternary, in: .rect(cornerRadius: Metrics.Radius.card, style: .continuous))
                 .accessibilityHidden(true)
         }
-    }
-}
-
-// MARK: - Notifications
-
-private struct NotificationPreviewRow: View {
-    let item: PhoneNotification
-    let device: DeviceViewModel
-    /// Whether this row's reply field is the open one; the pane keeps
-    /// which, so only one is ever open.
-    @Binding var isReplying: Bool
-    @State private var reply = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            NotificationHeaderLine(
-                notification: item,
-                leading: .app(glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item)))
-            NotificationContent(notification: item, showsTitle: true, lineLimit: 2)
-            // Replying here as on the Notifications page, rather than
-            // making the reply the one thing that needs another page.
-            if isReplying {
-                InlineReplyField(placeholder: "Reply to \(item.displayTitle)", text: $reply) { text in
-                    device.reply(to: item, text: text)
-                    reply = ""
-                    isReplying = false
-                } onCancel: {
-                    isReplying = false
-                }
-                .padding(.top, 4)
-            } else {
-                NotificationQuickActions(notification: item, device: device) { isReplying = true }
-                    .padding(.top, 4)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -492,7 +766,8 @@ private struct RemoteInputRow: View {
                 Spacer(minLength: 8)
                 Button("Allow…") { Permissions.shared.turnOnAccessibility() }
             }
-            .padding(16)
+            .padding(.horizontal, OverviewMetrics.cardInset)
+            .padding(.vertical, 16)
             .contentCard()
         }
     }

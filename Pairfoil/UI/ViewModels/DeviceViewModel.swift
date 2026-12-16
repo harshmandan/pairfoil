@@ -459,6 +459,13 @@ extension DeviceViewModel {
         phone.canSetVolume = true
         phone.sims = [PhoneSIM(id: 1, number: 1, networkType: "5G"), PhoneSIM(id: 2, number: 2, networkType: "4G")]
         phone.receivedClipboard = ["Gate B14, boarding 18:40", "https://maps.example.com/trailhead"]
+        // A sign-in code by text: the Messages notification above, as a thread.
+        let northwind = SMSConversation(threadId: 104, addresses: ["NORTHWIND"], messages: [
+            SMSMessage(body: "739104 is your Northwind sign-in code. It expires in 10 minutes.", addresses: ["NORTHWIND"],
+                       date: now.addingTimeInterval(-30), type: 1, threadId: 104, read: false)
+        ])
+        phone.smsThreads.insert(northwind, at: 0)
+        phone.unreadMessageCount = phone.unreadCount(in: phone.smsThreads)
         return phone
     }
 

@@ -23,6 +23,8 @@ final class GlassMenuState {
     var maxHeight: CGFloat = 800
     /// How tall the stack wants to be, halo included.
     var contentHeight: CGFloat = 0
+    /// Where the cards are, for the blur behind them.
+    var cardShapes: [GlassCardShape] = []
 }
 
 /// What only the menu's window can do.
@@ -35,6 +37,8 @@ struct GlassMenuActions {
 /// The window's content: the halo, and the stack over it, scrolling when
 /// it's taller than the screen.
 struct GlassMenuRoot: View {
+    /// Back to the top each time the menu opens, as Notification Center.
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     let appModel: PairfoilAppModel
     let state: GlassMenuState
     var actions = GlassMenuActions()
@@ -43,16 +47,17 @@ struct GlassMenuRoot: View {
     /// Off for captures, which show the whole stack at its own height.
     var scrolls = true
 
-    /// Room around the stack for the halo to fade out in, and for a
-    /// card's × to stick out past its corner. Wide, as Notification
-    /// Center's blur spreads well past its cards and fades out slowly.
-    static let haloMargin: CGFloat = 110
+    /// Room around the stack for a card's × to stick out past its corner,
+    /// and for the cards' shadows.
+    static let haloMargin: CGFloat = 24
     /// From the menu bar to the stack's top, as Notification Center.
     static let topInset: CGFloat = 8
     static var width: CGFloat { GlassMetrics.width + haloMargin * 2 }
+    /// The window's coordinate space, where cards report their frames.
+    static let space = "glassMenu"
     /// How far the cards fade at the top and bottom once the stack scrolls.
     static let topFade: CGFloat = 20
-    static let bottomFade: CGFloat = 56
+    static let bottomFade: CGFloat = 100
 
     var body: some View {
         Group {
@@ -66,6 +71,8 @@ struct GlassMenuRoot: View {
                             state.contentHeight = height
                         }
                 }
+                .scrollPosition($scrollPosition)
+                .onChange(of: state.openings) { scrollPosition.scrollTo(edge: .top) }
                 .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: state.contentHeight > 0 ? min(state.contentHeight, state.maxHeight) : state.maxHeight)
@@ -88,7 +95,7 @@ struct GlassMenuRoot: View {
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
                     if overflows {
-                        GlassMenuFooter(actions: actions).padding(.bottom, Self.bottomFade / 2)
+                        GlassMenuFooter(actions: actions).padding(.bottom, 18)
                     }
                 }
             } else {
@@ -96,6 +103,10 @@ struct GlassMenuRoot: View {
             }
         }
         .frame(width: Self.width)
+        .coordinateSpace(.named(Self.space))
+        .onPreferenceChange(GlassCardShapesKey.self) { shapes in
+            MainActor.assumeIsolated { state.cardShapes = shapes }
+        }
         // The menu only shows while its panel is key, but the panel doesn't
         // make Pairfoil the active app, and in an inactive app glass
         // buttons draw grey and the red badge loses its colour.
@@ -105,17 +116,10 @@ struct GlassMenuRoot: View {
         // (the title, then ⋯): Notification Center draws none either.
         .focusEffectDisabled()
         .background {
-            // On screen the blur is the panel's own AppKit root view (see
-            // GlassMenuController): from inside SwiftUI's layers a
-            // behind-window blur draws no blur at all. Captures, which have
-            // no desktop, draw it here over their picture.
-            Group {
-                if blending == .withinWindow {
-                    HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
-                } else {
-                    Color.clear
-                }
-            }
+            // The blur is the panel's own AppKit root view, shaped to the
+            // cards (see GlassMenuController): from inside SwiftUI's layers a
+            // behind-window blur draws no blur at all.
+            Color.clear
             // A click on the halo, outside every card, closes the menu.
             .contentShape(.rect)
             .onTapGesture(perform: actions.close)

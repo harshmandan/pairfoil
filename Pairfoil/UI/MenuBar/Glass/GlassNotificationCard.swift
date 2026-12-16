@@ -208,6 +208,9 @@ struct GlassNotificationCard: View {
             }
         }
         .frame(width: GlassMetrics.actionsWidth)
+        // No focus rectangle round them when the panel opens or a card
+        // is hovered: Notification Center draws none.
+        .focusEffectDisabled()
         .controlSize(.small)
     }
 

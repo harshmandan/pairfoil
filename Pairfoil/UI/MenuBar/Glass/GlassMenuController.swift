@@ -75,6 +75,8 @@ final class GlassMenuController: NSObject {
     private let statusItem: NSStatusItem
     private let state = GlassMenuState()
     private lazy var panel = makePanel()
+    /// The blur behind the cards, the panel's root view.
+    private var halo: FeatheredEffectView?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     /// When the menu last closed: a click on the icon that closed it by
@@ -111,15 +113,19 @@ final class GlassMenuController: NSObject {
         // `PairfoilDebugGlassMenu` with object "show" or "hide".
         observers.append(DistributedNotificationCenter.default().addObserver(
             forName: .init("PairfoilDebugGlassMenu"), object: nil, queue: .main) { [weak self] note in
-                let shows = (note.object as? String) == "show"
+                let command = note.object as? String
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if shows {
+                    if command == "open" {
+                        // The same path as a click on the icon.
+                        self.open()
+                    } else if command == "show" {
                         self.place()
                         self.state.openings += 1
                         self.panel.alphaValue = 1
                         self.panel.orderFrontRegardless()
                     } else {
+                        self.close()
                         self.panel.orderOut(nil)
                     }
                 }
@@ -169,19 +175,33 @@ final class GlassMenuController: NSObject {
         let host = NSHostingView(rootView: root)
         // The controller sizes the window; the stack only reports its height.
         host.sizingOptions = []
-        // The blur behind the stack is the window's root view, with the
-        // SwiftUI stack inside it: only there does a behind-window blur
-        // really blur the desktop, and the cards' glass then blurs that.
+        // The blur sits behind the SwiftUI stack as its sibling, in a plain
+        // container: from inside SwiftUI's layers a behind-window blur draws
+        // no blur at all, and as the stack's parent its mask (the cards'
+        // shapes) would clip the stack too.
+        let container = NSView()
         let halo = HaloBackdrop.makeEffectView(feather: GlassMenuRoot.haloMargin, topFeather: GlassMenuRoot.topInset)
-        host.frame = halo.bounds
-        host.autoresizingMask = [.width, .height]
-        // The blur is drawn light; the cards follow the system's appearance.
-        host.appearance = NSApp.effectiveAppearance
-        halo.addSubview(host)
-        panel.contentView = halo
+        halo.cardShapes = []
+        self.halo = halo
+        for view in [halo, host] as [NSView] {
+            view.frame = container.bounds
+            view.autoresizingMask = [.width, .height]
+            container.addSubview(view)
+        }
+        panel.contentView = container
         panel.onCancel = { [weak self] in self?.close() }
         observeHeight()
+        observeCardShapes()
         return panel
+    }
+
+    /// The blur follows the cards as they come, go and scroll.
+    private func observeCardShapes() {
+        withObservationTracking {
+            halo?.cardShapes = state.cardShapes
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeCardShapes() }
+        }
     }
 
     /// Keeps the open window as tall as the stack as cards come and go.

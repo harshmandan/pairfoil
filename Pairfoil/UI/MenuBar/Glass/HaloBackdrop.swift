@@ -58,13 +58,11 @@ extension HaloBackdrop {
     /// The blur view itself, for the panel's root.
     @MainActor static func makeEffectView(feather: CGFloat, topFeather: CGFloat) -> FeatheredEffectView {
         let view = FeatheredEffectView()
-        // The lightest blur the system has, in its light variant:
-        // Notification Center's backdrop softens and pales the desktop, it
-        // doesn't grey it out. Never alphaValue: below 1, macOS stops
-        // blurring behind the window and only washes it.
+        // The lightest blur the system has, in the system's appearance, so
+        // dark cards stay dark and see-through as Notification Center's: the
+        // light variant under the cards' glass made them an opaque pale grey.
+        // Never alphaValue: below 1, macOS stops blurring behind the window.
         view.material = .fullScreenUI
-
-        view.appearance = NSAppearance(named: .aqua)
         view.state = .active
         view.blendingMode = .behindWindow
         view.feather = feather
@@ -78,6 +76,11 @@ extension HaloBackdrop {
 final class FeatheredEffectView: NSVisualEffectView {
     var feather: CGFloat = 40 { didSet { updateMask() } }
     var topFeather: CGFloat = 8 { didSet { updateMask() } }
+    /// When set, the blur is these cards' shapes and nothing else, as under
+    /// Notification Center's cards. A soft edge can't be had: macOS blurs
+    /// only where the mask is fully opaque, and a fading edge showed as a
+    /// grey band over a sharp desktop.
+    var cardShapes: [GlassCardShape]? { didSet { if cardShapes != oldValue { updateMask() } } }
     private var maskedSize: CGSize = .zero
 
     override func layout() {
@@ -87,8 +90,18 @@ final class FeatheredEffectView: NSVisualEffectView {
 
     private func updateMask() {
         maskedSize = bounds.size
-
         guard bounds.width > 0, bounds.height > 0 else { return }
+        if let cardShapes {
+            // Flipped: the cards report frames from the top, as SwiftUI does.
+            maskImage = NSImage(size: bounds.size, flipped: true) { _ in
+                NSColor.black.setFill()
+                for shape in cardShapes {
+                    NSBezierPath(roundedRect: shape.rect, xRadius: shape.radius, yRadius: shape.radius).fill()
+                }
+                return true
+            }
+            return
+        }
         let size = bounds.size
         let (feather, topFeather) = (feather, topFeather)
         maskImage = NSImage(size: size, flipped: false) { rect in

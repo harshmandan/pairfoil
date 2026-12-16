@@ -12,10 +12,6 @@ struct PairfoilApp: App {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
-    /// `defaults write <bundle id> PairfoilClassicMenu -bool YES` brings
-    /// back the popover (MenuBarExtra) in place of the glass menu, to
-    /// compare the two while the glass menu is being explored.
-    private static let usesClassicMenu = UserDefaults.standard.bool(forKey: "PairfoilClassicMenu")
 
     init() {
         // AppKit adds Enter Full Screen to the View menu on its own, which
@@ -80,7 +76,7 @@ struct PairfoilApp: App {
         appModel.openMainWindowAction = { openWindow(id: "main") }
         appModel.openSettingsAction = { openSettings() }
         // Unit tests run inside a copy of the app, which needs no menu.
-        guard !Self.usesClassicMenu, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
             return
         }
         // After the body: the status bar is ready once the app has launched.
@@ -104,14 +100,9 @@ struct PairfoilApp: App {
         // guarded, and the body reads nothing that changes often.
         let _ = installWindowOpener()
 
-        MenuBarExtra(isInserted: .constant(Self.usesClassicMenu)) {
-            MenuBarView(appModel: appModel)
-                .pairfoilMotionPreference()
-        } label: {
-            MenuBarLabel(appModel: appModel)
-        }
-        .menuBarExtraStyle(.window)
-
+        // No MenuBarExtra: the glass menu has its own status item. One
+        // declared but not inserted kept being reasserted as hidden, and
+        // macOS then hid the glass menu's icon a moment after it appeared.
         Window("Pairfoil", id: "main") {
             MainWindowView(appModel: appModel, initialSection: Self.demoSection)
                 .pairfoilMotionPreference()

@@ -115,7 +115,7 @@ struct GlassMenuRoot: View {
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
                     if overflows && !reachedEnd {
-                        GlassMenuFooter(actions: actions).padding(.bottom, Self.pinnedFooterInset)
+                        GlassMenuFooter(appModel: appModel, actions: actions).padding(.bottom, Self.pinnedFooterInset)
                     }
                 }
             } else {
@@ -205,22 +205,18 @@ struct GlassMenuStack: View {
             if showsTabs {
                 tabbed
             } else if let device = appModel.primaryDevice {
-                GlassTitleRow(device.name, open: { open(.overview, on: device) }) { more }
                 onePhone(device)
             } else if let problem = appModel.identityProblem {
-                GlassTitleRow(String(localized: "Pairfoil")) { more }
                 identityCard(problem)
             } else if let away = appModel.offlineDevices.first {
-                GlassTitleRow(away.name, open: { open(.overview, on: away) }) { more }
                 GlassStatusCard(device: away, tint: tint(for: away), clipboardPreview: nil,
                                 open: { open(.overview, on: away) }, closeMenu: actions.close)
             } else {
-                GlassTitleRow(String(localized: "Pairfoil")) { EmptyView() }
                 noPhoneCard
             }
             // Always laid out, so the stack's height doesn't jump; hidden
             // while a pinned copy stands in at the bottom of the window.
-            GlassMenuFooter(actions: actions).padding(.top, 6)
+            GlassMenuFooter(appModel: appModel, actions: actions).padding(.top, 6)
                 .opacity(showsFooter ? 1 : 0)
                 .allowsHitTesting(showsFooter)
         }
@@ -257,8 +253,6 @@ struct GlassMenuStack: View {
 
     @ViewBuilder
     private var tabbed: some View {
-        GlassTitleRow(shownDevice?.name ?? String(localized: "Phones"),
-                      open: shownDevice.map { device in { open(.overview, on: device) } }) { more }
         tabPicker
         if let device = shownDevice {
             onePhone(device)
@@ -329,13 +323,6 @@ struct GlassMenuStack: View {
     }
 
     // MARK: - Pieces
-
-    private var more: some View {
-        PopoverMoreMenu(canPause: appModel.canPause,
-                        actions: PopoverMoreActions(pairPhone: pairPhone, openPairfoil: actions.openMainWindow,
-                                                    openSettings: actions.openSettings),
-                        isGlass: true)
-    }
 
     private var noPhoneCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -641,8 +628,10 @@ enum GlassMenuFeed {
     }
 }
 
-/// Open Pairfoil and Settings, as Notification Center's Edit Widgets.
+/// Open Pairfoil, Settings and ⋯ More, as Notification Center's Edit
+/// Widgets: the menu's one bar of buttons, at the bottom.
 struct GlassMenuFooter: View {
+    let appModel: PairfoilAppModel
     let actions: GlassMenuActions
 
     var body: some View {
@@ -651,6 +640,13 @@ struct GlassMenuFooter: View {
                 .glassMenuButton()
             Button("Settings", action: actions.openSettings)
                 .glassMenuButton()
+            PopoverMoreMenu(canPause: appModel.canPause,
+                            actions: PopoverMoreActions(pairPhone: {
+                                // Pairing starts in the window's Add Phone.
+                                appModel.isShowingAddPhone = true
+                                actions.openMainWindow()
+                            }, openPairfoil: actions.openMainWindow, openSettings: actions.openSettings),
+                            isGlass: true)
         }
         .buttonBorderShape(.capsule)
         .controlSize(.large)

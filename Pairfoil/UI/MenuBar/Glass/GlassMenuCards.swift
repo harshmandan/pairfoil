@@ -273,17 +273,19 @@ struct GlassStatusCard: View {
             Button(action: open) {
                 HStack(spacing: 12) {
                     GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 32)
-                    VStack(alignment: .leading, spacing: 2) {
-                        statusTitle
-                            .font(.system(size: 13, weight: .bold))
+                    // The phone's name, how it's doing under it, and its
+                    // signal and battery as small indicators at the right.
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name)
+                            .font(GlassMetrics.titleFont)
                             .foregroundStyle(.primary)
-                        connectionLine
+                        statusTitle
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 8)
-                    if let percent = device.batteryPercent, device.isConnected {
-                        battery(percent)
-                    }
+                    indicators
                 }
                 .contentShape(.rect)
             }
@@ -296,9 +298,7 @@ struct GlassStatusCard: View {
                 GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu)
             }
         }
-        .padding(.top, 14)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 12)
+        .padding(GlassMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassMenuCard(radius: GlassMetrics.panelRadius)
     }
@@ -313,11 +313,12 @@ struct GlassStatusCard: View {
         }
     }
 
-    /// "Wi-Fi  5G", each with its symbol, as the board draws it.
-    @ViewBuilder private var connectionLine: some View {
+    /// Wi-Fi, the mobile network and the battery, each a symbol with its
+    /// word or percentage, small, as the menu bar shows them.
+    @ViewBuilder private var indicators: some View {
         let items = device.statusItems.filter {
             switch $0 {
-            case .connection, .network, .doNotDisturb: true
+            case .connection, .network, .battery, .doNotDisturb: true
             default: false
             }
         }
@@ -325,31 +326,19 @@ struct GlassStatusCard: View {
             HStack(spacing: 8) {
                 ForEach(items, id: \.self) { item in
                     HStack(spacing: 3) {
-                        if let symbol = item.systemImage { Image(systemName: symbol) }
-                        Text(item.text)
+                        if let symbol = item.systemImage {
+                            Image(systemName: symbol)
+                                .foregroundStyle(item.tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(item.tint))
+                        }
+                        Text(item.text).monospacedDigit()
                     }
                 }
             }
             .font(.system(size: 12))
             .foregroundStyle(.secondary)
+            .fixedSize()
+            .accessibilityElement(children: .combine)
         }
-    }
-
-    private func battery(_ percent: Int) -> some View {
-        VStack(alignment: .trailing, spacing: 1) {
-            Text(MenuBarIcon.batteryText(percent))
-                .font(.system(size: 18, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-            if device.isCharging {
-                Label("Charging", systemImage: "bolt.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.green)
-            }
-        }
-        .fixedSize()
-        .accessibilityElement(children: .combine)
     }
 }
 

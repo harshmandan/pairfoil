@@ -98,10 +98,11 @@ struct PopoverNotificationsSection: View {
     var body: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
         let all = MenuBarFeed.notifications(on: devices)
-        if !all.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
+        // Shown even when empty, so it's clear nothing is waiting rather
+        // than that notifications aren't coming through.
+        VStack(alignment: .leading, spacing: 0) {
                 PopoverSectionHeader(String(localized: "Notifications"),
-                                     detail: String(localized: "\(all.count) new"),
+                                     detail: all.isEmpty ? nil : String(localized: "\(all.count) new"),
                                      link: all.contains(where: \.item.isDismissable) ? String(localized: "Clear") : nil,
                                      linkHelp: String(localized: "Dismiss these notifications on the phone")) {
                     for (device, item) in all where item.isDismissable { device.dismiss(item) }
@@ -113,7 +114,13 @@ struct PopoverNotificationsSection: View {
                         open(device, .notifications)
                     }
                 }
-            }
+                if all.isEmpty {
+                    Text("No Notifications")
+                        .font(PopoverMetrics.statusFont)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, PopoverMetrics.textInset)
+                        .padding(.vertical, 4)
+                }
         }
     }
 }

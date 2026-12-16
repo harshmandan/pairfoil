@@ -195,6 +195,17 @@ struct ClipboardRuleTests {
         #expect(!ClipboardPlugin.isEcho("new copy", lastReceived: "x", lastSent: "y"))
     }
 
+    /// The phone sends its clipboard back on connect, often this Mac's own
+    /// copy: that isn't kept as something the phone sent.
+    @Test func doesNotListTheMacsOwnCopiesAsThePhones() {
+        let sent = [ClipboardPlugin.digest("copied on the Mac")]
+        #expect(ClipboardPlugin.isFromThisMac("copied on the Mac", sentDigests: sent, onPasteboard: nil))
+        #expect(ClipboardPlugin.isFromThisMac("on the clipboard", sentDigests: [], onPasteboard: "on the clipboard"))
+        #expect(!ClipboardPlugin.isFromThisMac("copied on the phone", sentDigests: sent, onPasteboard: "other"))
+        // Digests, never the text, are what's kept.
+        #expect(!sent[0].contains("Mac"))
+    }
+
     @Test func ignoresAPhoneClipOlderThanTheMacs() {
         #expect(ClipboardPlugin.isStale(connectTimestamp: 1_000, localChange: 2_000))
         #expect(!ClipboardPlugin.isStale(connectTimestamp: 3_000, localChange: 2_000))

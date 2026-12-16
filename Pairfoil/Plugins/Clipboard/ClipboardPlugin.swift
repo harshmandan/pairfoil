@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import CryptoKit
 import Combine
 import Foundation
 
@@ -26,6 +27,12 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     private var lastChangeCount: Int = 0
     private var lastReceivedContent: String = ""
     private var lastSentContent: String = ""
+    /// Digests of what this Mac recently sent its phones, never the text.
+    /// The phone sends its clipboard back on every connect, and that's often
+    /// this Mac's own copy: it isn't something the phone sent.
+    private var sentDigests: [String] = UserDefaults.standard.stringArray(forKey: ClipboardPlugin.sentDigestsKey) ?? []
+    nonisolated static let sentDigestsKey = "pairfoil_clipboard_sent_digests"
+    nonisolated static let sentDigestsLimit = 30
     /// When this Mac's clipboard last changed, to tell whether the phone's
     /// clip on connect is newer. It starts at launch: a clip from before
     /// Pairfoil started mustn't replace what's on this Mac.
@@ -170,6 +177,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
                timestamp: lastLocalClipboardTimestamp,
                includesPrivate: device(of: connection)?.sendsPasswordManagerCopies ?? false) {
             connection.send(packet: packet)
+            if let content = packet.string(for: "content") { noteSent(content) }
         }
         updateMonitoring()
     }
@@ -201,8 +209,12 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         }
 
         // Whatever the phone copied is kept, so it can be copied here later,
-        // even when it doesn't replace this Mac's clipboard.
-        remember(content, from: deviceId)
+        // even when it doesn't replace this Mac's clipboard. Not this Mac's
+        // own copies coming back.
+        if !Self.isFromThisMac(content, sentDigests: sentDigests,
+                               onPasteboard: NSPasteboard.general.string(forType: .string)) {
+            remember(content, from: deviceId)
+        }
 
         // Android only sends a copy when someone taps Send Clipboard, so that
         // always lands here. The one it sends on connect is automatic: it's
@@ -295,6 +307,24 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         connectTimestamp <= 0 || connectTimestamp < localChange
     }
 
+    /// Whether a clip from a phone is this Mac's own: what it sent before,
+    /// or what's on its clipboard now.
+    nonisolated static func isFromThisMac(_ content: String, sentDigests: [String], onPasteboard: String?) -> Bool {
+        content == onPasteboard || sentDigests.contains(digest(content))
+    }
+
+    nonisolated static func digest(_ content: String) -> String {
+        SHA256.hash(data: Data(content.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func noteSent(_ content: String) {
+        let updated = Array(([Self.digest(content)] + sentDigests.filter { $0 != Self.digest(content) })
+            .prefix(Self.sentDigestsLimit))
+        guard updated != sentDigests else { return }
+        sentDigests = updated
+        UserDefaults.standard.set(updated, forKey: Self.sentDigestsKey)
+    }
+
     /// Puts something a device sent earlier back on this Mac's clipboard,
     /// without sending it to the devices again.
     func copyReceived(_ content: String) {
@@ -305,6 +335,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// Sends text to one device, as Send Clipboard does.
     func send(_ content: String, to connection: DeviceConnection) {
         lastSentContent = content
+        noteSent(content)
         connection.send(packet: NetworkPacket(type: PacketType.clipboard, body: ["content": content]))
     }
 
@@ -313,6 +344,7 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         for connection in PairfoilService.shared.pluginConnections
         where Self.sendsAutomatically(isPrivate: isPrivate, to: device(of: connection)) {
             connection.send(packet: packet)
+            noteSent(content)
         }
     }
 }

@@ -96,6 +96,10 @@ struct PopoverMessagesSection: View {
 struct PopoverNotificationsSection: View {
     let scope: PopoverScope
     let open: (DeviceViewModel, DeviceSection) -> Void
+    /// The notification whose reply field is open, and what's typed in
+    /// each; kept while the popover closes, since the popover is kept.
+    @State private var replyingTo: String?
+    @State private var drafts: [String: String] = [:]
 
     var body: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
@@ -111,10 +115,19 @@ struct PopoverNotificationsSection: View {
                 }
                 ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
                     let icon = device.icon(for: item)
-                    PopoverNotificationRow(item: item, glyph: icon.glyph, picture: icon.picture,
-                                           chip: scope.chip(for: device.id)) {
-                        open(device, .notifications)
-                    }
+                    PopoverNotificationRow(
+                        item: item, glyph: icon.glyph, picture: icon.picture,
+                        chip: scope.chip(for: device.id),
+                        isReplying: item.replyId == nil ? nil : Binding($replyingTo, is: item.id),
+                        draft: Binding(get: { drafts[item.id, default: ""] }, set: { drafts[item.id] = $0 }),
+                        open: { open(device, .notifications) },
+                        send: { text in
+                            device.reply(to: item, text: text)
+                            drafts[item.id] = nil
+                            withAnimation(PopoverMessageRow.replyAnimation) { replyingTo = nil }
+                        },
+                        perform: { device.perform($0, on: item) },
+                        dismiss: { device.dismiss(item) })
                 }
                 if all.isEmpty {
                     Text("You’re all caught up on your phone.")

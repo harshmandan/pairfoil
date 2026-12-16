@@ -128,14 +128,9 @@ struct PopoverMessageRow: View {
     /// is open, as the banner's is.
     @ViewBuilder private var replyButton: some View {
         if let isReplying, !isReplying.wrappedValue, isHovering {
-            Button("Reply") { withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true } }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-                // Solid under the glass, so the preview it covers doesn't
-                // show through.
-                .background(.regularMaterial, in: .capsule)
-                .help("Reply")
+            PopoverHoverButton(title: String(localized: "Reply")) {
+                withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true }
+            }
                 // Several rows each have one; the name says which.
                 .accessibilityLabel("Reply to \(item.title)")
         }
@@ -152,7 +147,16 @@ struct PopoverNotificationRow: View {
     /// hasn't been seen: better than its initial.
     var picture: Data?
     var chip: PhoneChip.Info?
+    /// Nil when the phone can't take a reply to it.
+    var isReplying: Binding<Bool>?
+    var draft: Binding<String>?
     let open: () -> Void
+    var send: (String) -> Void = { _ in }
+    /// One of the buttons the notification has on the phone.
+    var perform: (String) -> Void = { _ in }
+    var dismiss: () -> Void = {}
+
+    @State private var isHovering = false
 
     private var subtitle: String {
         [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
@@ -160,29 +164,105 @@ struct PopoverNotificationRow: View {
     }
 
     var body: some View {
-        PopoverRow(focusID: "notification-\(item.id)",
-                   accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
-                   accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
-                   alignment: item.code == nil ? .center : .top,
-                   action: open) {
-            // Centred beside two lines; at the top once a code button
-            // makes the row taller.
-            HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
-                AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
-                VStack(alignment: .leading, spacing: 1) {
-                    RowTitleLine(title: item.displayTitle, date: item.date, chip: chip)
-                    Text(subtitle)
-                        .font(PopoverMetrics.bodyFont)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let code = item.code {
-                        PopoverCopyCodeButton(code: code)
-                            .padding(.top, 5)
+        VStack(alignment: .leading, spacing: 2) {
+            PopoverRow(focusID: "notification-\(item.id)",
+                       accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
+                       accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
+                       alignment: item.code == nil ? .center : .top,
+                       action: open) {
+                // Centred beside two lines; at the top once a code button
+                // makes the row taller.
+                HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
+                    AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
+                    VStack(alignment: .leading, spacing: 1) {
+                        RowTitleLine(title: item.displayTitle, date: item.date, chip: chip)
+                        Text(subtitle)
+                            .font(PopoverMetrics.bodyFont)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let code = item.code {
+                            PopoverCopyCodeButton(code: code)
+                                .padding(.top, 5)
+                        }
                     }
                 }
             }
+            // As a message row: the one action over the row on hover, so no
+            // width is kept for it.
+            .overlay(alignment: .bottomTrailing) {
+                if isHovering, !(isReplying?.wrappedValue ?? false) {
+                    hoverAction
+                        .padding(.trailing, PopoverMetrics.contentInset)
+                        .padding(.bottom, 4)
+                }
+            }
+            .onHover { isHovering = $0 }
+            .contextMenu { allActions }
+            .accessibilityActions { allActions }
+
+            if let isReplying, isReplying.wrappedValue, let draft {
+                VStack(spacing: 8) {
+                    Divider()
+                    InlineReplyField(placeholder: "Reply to \(item.displayTitle)", text: draft, isCompact: true) { text in
+                        send(text)
+                    } onCancel: {
+                        withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = false }
+                    }
+                }
+                .padding(.horizontal, PopoverMetrics.textInset)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
+                // As the message row's: never faded (see there).
+                .transition(.identity)
+            }
         }
+    }
+
+    /// Reply where the phone takes one, otherwise the notification's first
+    /// button on the phone, as a banner shows one action.
+    @ViewBuilder private var hoverAction: some View {
+        if let isReplying {
+            PopoverHoverButton(title: String(localized: "Reply")) {
+                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+            }
+            .accessibilityLabel("Reply to \(item.displayTitle)")
+        } else if let first = item.actions.first {
+            PopoverHoverButton(title: first) { perform(first) }
+        }
+    }
+
+    /// Everything that can be done with it, for the right-click menu.
+    @ViewBuilder private var allActions: some View {
+        if let isReplying {
+            Button("Reply") {
+                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+            }
+        }
+        ForEach(item.actions, id: \.self) { action in
+            Button(action) { perform(action) }
+        }
+        if item.isDismissable {
+            Divider()
+            Button("Dismiss on Phone", action: dismiss)
+        }
+    }
+}
+
+/// The one action a row shows while the pointer is on it, as a macOS
+/// banner shows its button: a small capsule over the row's corner.
+struct PopoverHoverButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            // Solid under the glass, so the text it covers doesn't show
+            // through.
+            .background(.regularMaterial, in: .capsule)
     }
 }
 

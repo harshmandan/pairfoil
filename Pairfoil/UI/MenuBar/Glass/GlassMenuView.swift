@@ -305,12 +305,14 @@ struct GlassMenuStack: View {
         GlassNotificationsSection(scope: scope) { open($1, on: $0) }
         let transferring = scope.devices.filter { $0.activeTransfer != nil }
         if !transferring.isEmpty {
+            GlassMenuSection {
             GlassSectionHeader(String(localized: "Transfers"),
                                action: String(localized: "Show All"),
                                actionHelp: String(localized: "Open transfers in the Pairfoil window"),
                                perform: { if let device = transferring.first { open(.files, on: device) } })
             ForEach(transferring) { device in
                 GlassTransferCard(device: device, chip: scope.chip(for: device.id)) { open(.files, on: device) }
+            }
             }
         }
         if let playing = scope.devices.first(where: \.hasNowPlaying) {
@@ -469,6 +471,7 @@ struct GlassMessagesSection: View {
         let items = showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : []
         let unread = MenuBarFeed.unreadMessages(on: devices)
         if !items.isEmpty || unread > 0 {
+            GlassMenuSection {
             GlassSectionHeader(String(localized: "Messages"), count: unread,
                                countLabel: String(localized: "\(unread) unread"),
                                action: String(localized: "Open Messages"),
@@ -479,6 +482,7 @@ struct GlassMessagesSection: View {
                                })
             ForEach(items) { item in
                 card(item)
+            }
             }
         }
     }
@@ -537,6 +541,7 @@ struct GlassNotificationsSection: View {
     var body: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
         let all = MenuBarFeed.notifications(on: devices)
+        GlassMenuSection {
         GlassSectionHeader(String(localized: "Notifications"), count: all.count,
                            countLabel: String(localized: "\(all.count) new"),
                            action: all.contains(where: \.item.isDismissable) ? String(localized: "Clear All") : nil,
@@ -554,6 +559,7 @@ struct GlassNotificationsSection: View {
         }
         ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
             card(item, on: device)
+        }
         }
     }
 
@@ -636,10 +642,10 @@ struct GlassMenuFooter: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button("Open Pairfoil", action: actions.openMainWindow)
-                .glassMenuButton()
-            Button("Settings", action: actions.openSettings)
-                .glassMenuButton()
+            Button(action: actions.openMainWindow) { Text("Open Pairfoil").glassBarItem() }
+                .buttonStyle(.plain)
+            Button(action: actions.openSettings) { Text("Settings").glassBarItem() }
+                .buttonStyle(.plain)
             PopoverMoreMenu(canPause: appModel.canPause,
                             actions: PopoverMoreActions(pairPhone: {
                                 // Pairing starts in the window's Add Phone.
@@ -648,8 +654,37 @@ struct GlassMenuFooter: View {
                             }, openPairfoil: actions.openMainWindow, openSettings: actions.openSettings),
                             isGlass: true)
         }
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
         .frame(maxWidth: .infinity)
+    }
+}
+
+extension View {
+    /// One item of the bottom bar, drawn alike whether it's a button or
+    /// ⋯'s menu, which the glass button style draws differently: a native
+    /// glass capsule, or a circle of the same height.
+    func glassBarItem(circle: Bool = false) -> some View {
+        font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, circle ? 0 : 14)
+            .frame(width: circle ? 30 : nil, height: 30)
+            .contentShape(circle ? AnyShape(.circle) : AnyShape(.capsule))
+            .modifier(GlassBarEffect(circle: circle))
+    }
+}
+
+private struct GlassBarEffect: ViewModifier {
+    let circle: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if circle {
+                content.glassEffect(.regular.interactive(), in: .circle)
+            } else {
+                content.glassEffect(.regular.interactive(), in: .capsule)
+            }
+        } else if circle {
+            content.background(.regularMaterial, in: .circle)
+        } else {
+            content.background(.regularMaterial, in: .capsule)
+        }
     }
 }

@@ -110,9 +110,32 @@ extension View {
 
 // MARK: - Headers
 
+extension EnvironmentValues {
+    /// The pointer is on this section, its header or its cards: the
+    /// header's button shows. True outside a GlassMenuSection, so nothing hides.
+    @Entry var glassSectionHovered = true
+}
+
+/// A section's header and cards together, so hovering any of them shows
+/// the header's button.
+struct GlassMenuSection<Content: View>: View {
+    @ViewBuilder let content: Content
+    @State private var isHovering = false
+    @Environment(\.forcedHighlight) private var forcedHighlight
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+            content
+        }
+        .onHover { isHovering = $0 }
+        .environment(\.glassSectionHovered, isHovering || forcedHighlight != nil)
+    }
+}
+
 /// A section's title on the backdrop, with its count as a red glass badge
 /// and its action as a glass capsule at the trailing edge.
 struct GlassSectionHeader<Accessory: View>: View {
+    @Environment(\.glassSectionHovered) private var sectionHovered
     let title: String
     var count: Int?
     var countLabel: String?
@@ -144,17 +167,21 @@ struct GlassSectionHeader<Accessory: View>: View {
             Spacer(minLength: 8)
             accessory
             if let action, let perform {
+                // Only while the pointer is on the section, as Notification
+                // Center's Clear All; VoiceOver still finds it.
                 Button(action, action: perform)
                     .glassMenuButton()
                     .buttonBorderShape(.capsule)
                     .help(actionHelp ?? action)
+                    .opacity(sectionHovered ? 1 : 0)
+                    .allowsHitTesting(sectionHovered)
+                    .animation(.easeOut(duration: 0.15), value: sectionHovered)
             }
         }
         .lineLimit(1)
         .frame(minHeight: 28)
         .padding(.leading, 6)
         .padding(.trailing, 2)
-        .padding(.top, 6)
     }
 }
 
@@ -179,19 +206,11 @@ struct GlassCountBadge: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 6)
             .frame(minWidth: 20, minHeight: 20)
-        Group {
-            if #available(macOS 26.0, *) {
-                // Clear glass over a red fill: tinted glass alone came out
-                // grey, as glass does in an app that isn't active, and the
-                // menu never makes Pairfoil active.
-                text
-                    .background(.red.gradient, in: .capsule)
-                    .glassEffect(.clear, in: .capsule)
-            } else {
-                text.background(.red, in: .capsule)
-            }
-        }
-        .accessibilityLabel(Text(label ?? "\(count)"))
+        // Flat, as macOS's own count badges: glass over it looked like a
+        // sweet, not a count.
+        text
+            .background(Color(nsColor: .systemRed), in: .capsule)
+            .accessibilityLabel(Text(label ?? "\(count)"))
     }
 }
 
@@ -401,41 +420,20 @@ struct GlassQuickActions: View {
     }
 }
 
-/// A round glass button with its name under it.
+/// A round button with its name under it.
 struct GlassRoundAction: View {
     let title: String
     let systemImage: String
     var isOn = false
     let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        VStack(spacing: 5) {
-            let label = Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .medium))
-                .frame(width: 24, height: 24)
-            Group {
-                if #available(macOS 26.0, *), isOn {
-                    // The system's padding round the symbol, kept by hand
-                    // where the plain style drops it.
-                    Button(action: action) { label.frame(width: 36, height: 36).contentShape(.circle) }
-                        .glassMenuButton(prominent: true, in: .circle)
-                } else {
-                    Button(action: action) { label }
-                        .glassMenuButton(prominent: isOn)
-                }
-            }
-            .buttonBorderShape(.circle)
-            .controlSize(.regular)
+        // The popover's flat round controls, as Control Center's: these
+        // are content, not glass.
+        Button(action: action) { Text(title) }
+            .buttonStyle(RoundControlStyle(systemImage: systemImage, isOn: isOn))
+            .frame(maxWidth: .infinity)
             .accessibilityLabel(Text(title))
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isEnabled ? .primary : .secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .accessibilityHidden(true)
-        }
-        .frame(maxWidth: .infinity)
     }
 }
 

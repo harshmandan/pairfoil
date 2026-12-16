@@ -53,8 +53,8 @@ struct PopoverMoreMenu: View {
         } label: {
             if isGlass {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .frame(width: 20, height: 20)
+                    .font(.system(size: 13, weight: .semibold))
+                    .glassBarItem(circle: true)
             } else {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .semibold))
@@ -94,10 +94,9 @@ private struct MoreButtonStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         if isGlass {
-            content
-                .glassMenuButton()
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
+            // The label draws its own glass (glassBarItem): a menu in the
+            // glass button style drew unlike the bar's other buttons.
+            content.buttonStyle(.plain)
         } else {
             content.buttonStyle(.plain)
         }

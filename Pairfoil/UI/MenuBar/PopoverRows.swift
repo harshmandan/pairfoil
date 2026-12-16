@@ -116,9 +116,10 @@ struct PopoverMessageRow: View {
                 .padding(.horizontal, PopoverMetrics.textInset)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
-                // Unfolds from under the message, as a banner's reply does.
-                .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
-                                        removal: .opacity))
+                // Shown at once, never faded: the field is an AppKit control,
+                // and drawn part-transparent it flashes black. The rows under
+                // it slide down to make room, which is what reads as smooth.
+                .transition(.identity)
             }
         }
     }

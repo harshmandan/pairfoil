@@ -57,17 +57,16 @@ struct DeviceDetailView: View {
         // The page fills the window, so a short one (an empty state) can't
         // pull the banner down to its own middle.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Under the toolbar, not under the content passing beneath it.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if Permissions.shared.notifications == .off, !isNotificationsBannerDismissed {
-                PermissionBanner(
-                    systemImage: "bell.slash.fill",
-                    message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
-                    action: Permissions.shared.turnOnNotifications,
-                    onDismiss: { isNotificationsBannerDismissed = true }
-                )
-            }
-        }
+        // Under the toolbar. A safe-area bar, not an inset: the toolbar's
+        // scroll edge blur then still reaches the page's scroll view.
+        .modifier(TopBar(isShown: Permissions.shared.notifications == .off && !isNotificationsBannerDismissed) {
+            PermissionBanner(
+                systemImage: "bell.slash.fill",
+                message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
+                action: Permissions.shared.turnOnNotifications,
+                onDismiss: { isNotificationsBannerDismissed = true }
+            )
+        })
         // Files dropped anywhere on a connected device's page are sent to it.
         // Not on Photos: photos dragged out of the grid pass over the page,
         // and letting go too early would send the phone its own photos.
@@ -433,6 +432,24 @@ struct ConnectByIPSheet: View {
             } else {
                 failedAddress = target
             }
+        }
+    }
+}
+
+/// A bar at the top of a page. Only there while it's shown: an empty inset
+/// still stood between the toolbar and the page's scroll view, and macOS
+/// then drew no blur under the toolbar as content scrolled beneath it.
+private struct TopBar<Bar: View>: ViewModifier {
+    let isShown: Bool
+    @ViewBuilder let bar: () -> Bar
+
+    func body(content: Content) -> some View {
+        if !isShown {
+            content
+        } else if #available(macOS 26.0, *) {
+            content.safeAreaBar(edge: .top, spacing: 0) { bar() }
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) { bar() }
         }
     }
 }

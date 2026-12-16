@@ -331,53 +331,43 @@ struct AppGlyphIcon: View {
     let glyph: Data?
     var picture: Data?
 
-    private var size: CGFloat { PopoverMetrics.iconSize }
-
     var body: some View {
         Group {
             if let image = glyph.flatMap(NotificationAppIcon.image) {
-                // Bare, as a macOS banner draws an app's symbol: no box
-                // behind it, in the row's text colour (white when
-                // highlighted).
                 Image(nsImage: image)
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .padding(size * 0.08)
+                    .padding(PopoverMetrics.iconSize * 0.22)
             } else if let picture, let image = NSImage(data: picture) {
                 if NotificationImages.isIconOnClearBackground(picture) {
-                    // An app's icon on a clear background: bare too, in its
-                    // own colours.
+                    // An app's icon on a clear background: inset like a glyph,
+                    // in its own colours.
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
-                        .padding(size * 0.08)
+                        .padding(PopoverMetrics.iconSize * 0.18)
                 } else {
                     // A photo, square or round, such as a contact's or a
                     // group's: it fills the square.
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: size, height: size)
+                        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
                         .clipShape(.rect(cornerRadius: 7, style: .continuous))
                 }
+            } else if let initial = appName.first(where: \.isLetter) {
+                // Until the phone sends the app's glyph.
+                Text(String(initial).uppercased())
+                    .font(.system(size: 14, weight: .bold))
             } else {
-                // Until the phone sends the app's glyph: its initial on a
-                // quiet tile, so the row still has a mark.
-                Group {
-                    if let initial = appName.first(where: \.isLetter) {
-                        Text(String(initial).uppercased())
-                            .font(.system(size: 14, weight: .bold))
-                    } else {
-                        Image(systemName: "app.badge")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                }
-                .frame(width: size, height: size)
-                .background(.primary.opacity(0.1), in: .rect(cornerRadius: 7, style: .continuous))
+                Image(systemName: "app.badge")
+                    .font(.system(size: 13, weight: .medium))
             }
         }
-        .frame(width: size, height: size)
+        .foregroundStyle(.primary)
+        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+        .background(.primary.opacity(0.1), in: .rect(cornerRadius: 7, style: .continuous))
         .accessibilityHidden(true)
     }
 }

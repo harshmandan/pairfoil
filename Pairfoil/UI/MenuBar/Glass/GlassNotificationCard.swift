@@ -1,0 +1,399 @@
+//
+//  GlassNotificationCard.swift
+//  Pairfoil
+//
+//  A text or a notification as a Notification Center card. At rest: the
+//  contact's photo with the app's badge, the title, a subject line, two
+//  lines of text and the time. On hover: an × on the card's top-left
+//  corner and the actions stacked on the right where the time was. Click
+//  it and it expands: the whole text, a line, the other actions as wide
+//  buttons, and a reply field with Send under it.
+//
+
+import AppKit
+import SwiftUI
+
+/// One thing a card offers on hover.
+struct GlassCardAction: Identifiable {
+    enum Kind {
+        /// Runs at once, such as Mark as Read.
+        case perform(() -> Void)
+        /// Opens the reply field.
+        case reply
+        /// Copies a one-time code and says so for a moment.
+        case copyCode(String)
+    }
+
+    let title: String
+    let kind: Kind
+    var id: String { title }
+
+    static func reply() -> GlassCardAction { GlassCardAction(title: String(localized: "Reply"), kind: .reply) }
+
+    static func copy(_ code: String) -> GlassCardAction {
+        GlassCardAction(title: String(localized: "Copy \(code)"), kind: .copyCode(code))
+    }
+
+    var isReply: Bool { if case .reply = kind { true } else { false } }
+}
+
+/// A card's reply field: what it says, what's typed, and how it's sent.
+struct GlassCardReply {
+    let placeholder: LocalizedStringKey
+    let draft: Binding<String>
+    let send: (String) -> Void
+}
+
+/// Who or what a card is from.
+enum GlassCardAvatar {
+    /// A person or a business: their photo or initials, round.
+    case contact(name: String, photo: Data?, isSenderID: Bool)
+    /// A picture the notification came with, such as a group's photo.
+    case picture(Data)
+    /// No one in particular: the app's own icon, large, with no badge.
+    case app(name: String, glyph: Data?, picture: Data?)
+}
+
+/// The app a card came from, on the avatar's corner.
+enum GlassCardBadge {
+    /// A text: the messages symbol on green.
+    case messages
+    case app(name: String, glyph: Data?)
+}
+
+struct GlassNotificationCard: View {
+    /// What hover and expansion know the card by.
+    let id: String
+    let title: String
+    var subject: String?
+    let text: String
+    let date: Date
+    var chip: PhoneChip.Info?
+    let avatar: GlassCardAvatar
+    var badge: GlassCardBadge?
+    var actions: [GlassCardAction] = []
+    var reply: GlassCardReply?
+    /// Shows the × on hover; nil when there's nothing to dismiss.
+    var dismiss: (() -> Void)?
+    /// Opens it in Pairfoil's window, from the ⋯ menu of an expanded card.
+    let open: () -> Void
+    @Binding var isExpanded: Bool
+
+    @State private var isHovering = false
+    /// Copy 739104 says Copied for a moment after a click.
+    @State private var copied = false
+    @Environment(\.forcedHighlight) private var forcedHighlight
+    @Environment(\.forcedExpansion) private var forcedExpansion
+    @Environment(\.reducesMotion) private var reducesMotion
+
+    static let animation = Animation.smooth(duration: 0.25)
+
+    private var showsHover: Bool { isHovering || forcedHighlight == id }
+    private var expanded: Bool { isExpanded || forcedExpansion == id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                GlassAvatarView(avatar: avatar, badge: badge)
+                VStack(alignment: .leading, spacing: 1) {
+                    titleLine
+                    if let subject, !subject.isEmpty {
+                        Text(subject)
+                            .font(GlassMetrics.bodyFont.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    Text(text)
+                        .font(GlassMetrics.bodyFont)
+                        .lineLimit(expanded ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if showsHover && !expanded && !actions.isEmpty {
+                    hoverActions
+                }
+            }
+            if expanded {
+                expandedPart
+                    .transition(.identity)
+            }
+        }
+        .padding(GlassMetrics.cardPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect(cornerRadius: GlassMetrics.cardRadius, style: .continuous))
+        // A click on the card opens it up, as in Notification Center; its
+        // buttons take their own clicks first.
+        .onTapGesture { toggle() }
+        .glassMenuCard()
+        .overlay(alignment: .topLeading) {
+            if let dismiss, showsHover || expanded {
+                GlassDismissButton(action: dismiss)
+                    .offset(x: -8, y: -8)
+            }
+        }
+        .onHover { isHovering = $0 }
+        .contextMenu { menuItems }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text([title, subject, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityAction(named: expanded ? Text("Show Less") : Text("Show More")) { toggle() }
+        .accessibilityActions { menuItems }
+    }
+
+    // MARK: - Lines
+
+    private var titleLine: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(GlassMetrics.titleFont)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if let chip { PhoneChip(info: chip) }
+            Spacer(minLength: 4)
+            if expanded {
+                expandedControls
+            } else if !(showsHover && !actions.isEmpty) {
+                // The time, top right; hover puts the actions there.
+                ShortTimeText(date: date)
+                    .font(GlassMetrics.timeFont)
+                    .foregroundStyle(.secondary)
+                    .layoutPriority(2)
+            }
+        }
+        .frame(minHeight: 20)
+    }
+
+    /// ⋯ and Show Less, top right of an expanded card.
+    private var expandedControls: some View {
+        HStack(spacing: 10) {
+            Menu {
+                menuItems
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Options")
+            Button("Show Less", systemImage: "chevron.up") { toggle() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Hover
+
+    /// Up to two actions, stacked as a macOS alert's; with more, the first
+    /// and a More menu with the rest.
+    private var hoverActions: some View {
+        VStack(spacing: 6) {
+            if actions.count <= 2 {
+                ForEach(actions) { action in
+                    actionButton(action)
+                }
+            } else {
+                actionButton(actions[0])
+                Menu {
+                    ForEach(actions.dropFirst()) { action in
+                        Button(action.title) { run(action) }
+                    }
+                } label: {
+                    Text("More")
+                        .frame(maxWidth: .infinity)
+                }
+                .menuStyle(.button)
+                .glassMenuButton()
+                .accessibilityLabel("More actions")
+            }
+        }
+        .frame(width: GlassMetrics.actionsWidth)
+        .controlSize(.regular)
+    }
+
+    private func actionButton(_ action: GlassCardAction) -> some View {
+        Button { run(action) } label: {
+            label(for: action)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity)
+        }
+        .glassMenuButton()
+        .help(action.title)
+    }
+
+    @ViewBuilder private func label(for action: GlassCardAction) -> some View {
+        if case .copyCode = action.kind {
+            // The code is the point of the card, so it's blue, as the board
+            // draws it, and says Copied once it is.
+            Group {
+                if copied {
+                    Label("Copied", systemImage: "checkmark")
+                } else {
+                    Text(action.title).monospacedDigit()
+                }
+            }
+            .foregroundStyle(.tint)
+        } else {
+            Text(action.title)
+        }
+    }
+
+    // MARK: - Expanded
+
+    private var expandedPart: some View {
+        VStack(spacing: 10) {
+            Divider()
+                .padding(.top, 12)
+            let wide = actions.filter { !$0.isReply }
+            ForEach(wide) { action in
+                Button { run(action) } label: {
+                    label(for: action).frame(maxWidth: .infinity)
+                }
+                .glassMenuButton()
+                .controlSize(.large)
+            }
+            if let reply {
+                // The model's own field: Return sends, Escape clears and
+                // then closes, Send under it.
+                InlineReplyField(placeholder: reply.placeholder, text: reply.draft, isCompact: true) { text in
+                    reply.send(text)
+                } onCancel: {
+                    collapse()
+                }
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    @ViewBuilder private var menuItems: some View {
+        Button("Open in Pairfoil", action: open)
+        let others = actions.filter { !$0.isReply }
+        if !others.isEmpty || reply != nil {
+            Divider()
+        }
+        if reply != nil {
+            Button("Reply") { expand() }
+        }
+        ForEach(others) { action in
+            Button(action.title) { run(action) }
+        }
+        if let dismiss {
+            Divider()
+            Button("Dismiss", action: dismiss)
+        }
+    }
+
+    private func run(_ action: GlassCardAction) {
+        switch action.kind {
+        case .perform(let perform):
+            perform()
+        case .reply:
+            expand()
+        case .copyCode(let code):
+            NotificationPlugin.copyToPasteboard(code)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        }
+    }
+
+    private func toggle() {
+        if expanded { collapse() } else { expand() }
+    }
+
+    private func expand() {
+        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = true }
+    }
+
+    private func collapse() {
+        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = false }
+    }
+}
+
+/// The × on a card's top-left corner, as Notification Center's: a small
+/// round glass button with a grey ×.
+struct GlassDismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        let label = Image(systemName: "xmark")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.secondary)
+            .frame(width: 12, height: 12)
+        Group {
+            if #available(macOS 26.0, *) {
+                Button(action: action) { label }
+                    .buttonStyle(.glass)
+            } else {
+                Button(action: action) { label }
+                    .buttonStyle(.bordered)
+            }
+        }
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .help("Dismiss on the phone")
+        .accessibilityLabel("Dismiss on the phone")
+    }
+}
+
+/// The card's picture: a round photo or initials with the app's badge on
+/// its corner, or the app's own icon.
+struct GlassAvatarView: View {
+    let avatar: GlassCardAvatar
+    var badge: GlassCardBadge?
+
+    private let size = GlassMetrics.avatarSize
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            switch avatar {
+            case .contact(let name, let photo, let isSenderID):
+                InitialsAvatar(name: name, size: size, photo: photo, isSenderID: isSenderID)
+            case .picture(let data):
+                if let image = ImageCache.image(data, maxPixels: Int(size * 2)) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: size, height: size)
+                        .clipShape(.circle)
+                }
+            case .app(let name, let glyph, let picture):
+                AppGlyphIcon(appName: name, glyph: glyph, picture: picture, size: size, cornerRadius: 11)
+            }
+            if let badge, !isApp {
+                GlassAppBadge(badge: badge)
+                    .offset(x: 4, y: 4)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var isApp: Bool { if case .app = avatar { true } else { false } }
+}
+
+/// The app's icon on the corner of a contact's photo: its glyph on a
+/// solid tile, so it reads over any photo.
+struct GlassAppBadge: View {
+    let badge: GlassCardBadge
+    private let size = GlassMetrics.badgeSize
+
+    var body: some View {
+        switch badge {
+        case .messages:
+            Image(systemName: "message.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .background(.green.gradient, in: .rect(cornerRadius: 6, style: .continuous))
+        case .app(let name, let glyph):
+            AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: 6)
+                .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
+        }
+    }
+}

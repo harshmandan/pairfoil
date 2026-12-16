@@ -1,0 +1,646 @@
+//
+//  GlassMenuCards.swift
+//  Pairfoil
+//
+//  The pieces of the glass menu, after Notification Center: each item is
+//  its own Liquid Glass card, section titles sit on the blurred desktop
+//  with a red count and a glass capsule, and buttons are the system's
+//  glass buttons. On macOS 15 the same shapes use the regular material.
+//
+
+import AppKit
+import SwiftUI
+
+enum GlassMetrics {
+    /// The stack's width, as Notification Center's column.
+    static let width: CGFloat = 360
+    /// Room between cards, as in Notification Center.
+    static let spacing: CGFloat = 10
+    static let cardRadius: CGFloat = 22
+    /// The status and phone list cards, a little rounder than the rest.
+    static let panelRadius: CGFloat = 24
+    static let cardPadding = EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
+    static let avatarSize: CGFloat = 44
+    static let badgeSize: CGFloat = 22
+    static let titleFont = Font.system(size: 14, weight: .semibold)
+    static let bodyFont = Font.system(size: 13)
+    static let timeFont = Font.system(size: 12)
+    static let sectionFont = Font.system(size: 15, weight: .bold)
+    /// The hover actions' column: wide enough for "Copy 739104".
+    static let actionsWidth: CGFloat = 112
+}
+
+extension EnvironmentValues {
+    /// The card drawn expanded, by its ID, so captures can show a reply
+    /// field without clicking.
+    @Entry var forcedExpansion: String? = nil
+}
+
+extension View {
+    /// One card of the stack: Liquid Glass, or the regular material with a
+    /// hairline edge before macOS 26.
+    @ViewBuilder
+    func glassMenuCard(radius: CGFloat = GlassMetrics.cardRadius) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
+        } else {
+            self
+                .background(.regularMaterial, in: .rect(cornerRadius: radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
+        }
+    }
+
+    /// A button in glass: Open Messages, Clear All, Show All. `prominent`
+    /// is for the one action a card is for (Pair a Phone, a control
+    /// that's on): white on blue under clear glass. The system's prominent
+    /// glass draws grey in an app that isn't active, and the menu never
+    /// makes Pairfoil active.
+    @ViewBuilder
+    func glassMenuButton(prominent: Bool = false, in shape: some Shape = .capsule) -> some View {
+        if #available(macOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.plain)
+                    .foregroundStyle(.white)
+                    .background(Color(nsColor: .systemBlue), in: shape)
+                    .glassEffect(.clear.interactive(), in: shape)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else if prominent {
+            self.buttonStyle(.borderedProminent)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+    }
+}
+
+// MARK: - Headers
+
+/// A section's title on the backdrop, with its count as a red glass badge
+/// and its action as a glass capsule at the trailing edge.
+struct GlassSectionHeader<Accessory: View>: View {
+    let title: String
+    var count: Int?
+    var countLabel: String?
+    var action: String?
+    var actionHelp: String?
+    var perform: (() -> Void)?
+    let accessory: Accessory
+
+    init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
+         actionHelp: String? = nil, perform: (() -> Void)? = nil, @ViewBuilder accessory: () -> Accessory) {
+        self.title = title
+        self.count = count
+        self.countLabel = countLabel
+        self.action = action
+        self.actionHelp = actionHelp
+        self.perform = perform
+        self.accessory = accessory()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .font(GlassMetrics.sectionFont)
+                .accessibilityAddTraits(.isHeader)
+            if let count, count > 0 {
+                GlassCountBadge(count: count, label: countLabel)
+            }
+            Spacer(minLength: 8)
+            accessory
+            if let action, let perform {
+                Button(action, action: perform)
+                    .glassMenuButton()
+                    .buttonBorderShape(.capsule)
+                    .help(actionHelp ?? action)
+            }
+        }
+        .lineLimit(1)
+        .frame(minHeight: 28)
+        .padding(.leading, 6)
+        .padding(.trailing, 2)
+        .padding(.top, 6)
+    }
+}
+
+extension GlassSectionHeader where Accessory == EmptyView {
+    init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
+         actionHelp: String? = nil, perform: (() -> Void)? = nil) {
+        self.init(title, count: count, countLabel: countLabel, action: action, actionHelp: actionHelp,
+                  perform: perform) { EmptyView() }
+    }
+}
+
+/// The count beside a section's title: white on red glass, as an app's
+/// badge.
+struct GlassCountBadge: View {
+    let count: Int
+    var label: String?
+
+    var body: some View {
+        let text = Text(count > 99 ? "99+" : "\(count)")
+            .font(.system(size: 12, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 20, minHeight: 20)
+        Group {
+            if #available(macOS 26.0, *) {
+                // Clear glass over a red fill: tinted glass alone came out
+                // grey, as glass does in an app that isn't active, and the
+                // menu never makes Pairfoil active.
+                text
+                    .background(.red.gradient, in: .capsule)
+                    .glassEffect(.clear, in: .capsule)
+            } else {
+                text.background(.red, in: .capsule)
+            }
+        }
+        .accessibilityLabel(Text(label ?? "\(count)"))
+    }
+}
+
+/// The top of the stack: the phone's name, large, and ⋯ More.
+struct GlassTitleRow<Trailing: View>: View {
+    let title: String
+    var open: (() -> Void)?
+    let trailing: Trailing
+
+    init(_ title: String, open: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.open = open
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let open {
+                    Button(action: open) { label }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "Open \(title) in Pairfoil"))
+                } else {
+                    label
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+    }
+
+    private var label: some View {
+        Text(title)
+            .font(.system(size: 24, weight: .bold))
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - Phone
+
+/// The phone's symbol on a tile of its colour, grey while it's away.
+struct GlassPhoneTile: View {
+    let type: DeviceType
+    let tint: Color
+    var isConnected = true
+    var size: CGFloat = 40
+
+    var body: some View {
+        Image(systemName: type.systemImageName)
+            .font(.system(size: size * 0.5, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(isConnected ? tint : Color(nsColor: .systemGray),
+                        in: .rect(cornerRadius: size * 0.27, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The phone's state: its tile, Connected or when it was last seen, how
+/// it's connected, its battery; then, while it's connected, the four
+/// quick actions. The paused banner sits at its top.
+struct GlassStatusCard: View {
+    let device: DeviceViewModel
+    let tint: Color
+    let clipboardPreview: String?
+    let open: () -> Void
+    let closeMenu: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            GlassPauseBanner()
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected)
+                    VStack(alignment: .leading, spacing: 2) {
+                        statusTitle
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.primary)
+                        connectionLine
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let percent = device.batteryPercent, device.isConnected {
+                        battery(percent)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(String(localized: "Open \(device.name) in Pairfoil"))
+            .accessibilityLabel(Text(device.name))
+            .accessibilityValue(Text(DeviceStatusItem.spokenSummary(device.statusItems)))
+
+            if device.isConnected {
+                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu)
+            }
+        }
+        .padding(.top, 14)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassMenuCard(radius: GlassMetrics.panelRadius)
+    }
+
+    @ViewBuilder private var statusTitle: some View {
+        if device.isConnected {
+            Text("Connected")
+        } else if case .lastSeen(let date)? = device.statusItems.first {
+            RelativeTimeText(date) { String(localized: "Last seen \($0)") }
+        } else {
+            Text(device.popoverStatus)
+        }
+    }
+
+    /// "Wi-Fi  5G", each with its symbol, as the board draws it.
+    @ViewBuilder private var connectionLine: some View {
+        let items = device.statusItems.filter {
+            switch $0 {
+            case .connection, .network, .doNotDisturb: true
+            default: false
+            }
+        }
+        if device.isConnected, !items.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(items, id: \.self) { item in
+                    HStack(spacing: 3) {
+                        if let symbol = item.systemImage { Image(systemName: symbol) }
+                        Text(item.text)
+                    }
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func battery(_ percent: Int) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(MenuBarIcon.batteryText(percent))
+                .font(.system(size: 22, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+            if device.isCharging {
+                Label("Charging", systemImage: "bolt.fill")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.green)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Ring, Send Files, Clipboard and Pointer as round glass buttons with
+/// their names under them, as Control Center's modules. A button that's
+/// on (ringing, pointer open) turns prominent.
+struct GlassQuickActions: View {
+    let device: DeviceViewModel
+    let clipboardPreview: String?
+    let closeMenu: () -> Void
+    @State private var isShowingPointer = false
+    /// The phone rings until someone taps it, which it doesn't report,
+    /// so "on" shows for a while after Ring is pressed.
+    @State private var rangAt: Date?
+
+    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
+
+    var body: some View {
+        LazyVGrid(columns: Self.columns, spacing: 4) {
+            if DeviceAction.findPhone.isAvailable(on: device) {
+                TimelineView(.periodic(from: rangAt ?? .now, by: 10)) { context in
+                    let isRinging = rangAt.map { context.date.timeIntervalSince($0) < 10 } ?? false
+                    GlassRoundAction(title: String(localized: "Ring"), systemImage: DeviceAction.findPhone.systemImage,
+                                     isOn: isRinging) {
+                        rangAt = .now
+                        DeviceAction.findPhone.perform(on: device)
+                    }
+                    .help(DeviceAction.findPhone.help(for: device))
+                }
+            }
+            if DeviceAction.sendFiles.isAvailable(on: device) {
+                GlassRoundAction(title: DeviceAction.sendFiles.title, systemImage: DeviceAction.sendFiles.systemImage) {
+                    closeMenu()
+                    DeviceAction.sendFiles.perform(on: device)
+                }
+                .help(DeviceAction.sendFiles.help(for: device))
+            }
+            if DeviceAction.sendClipboard.isAvailable(on: device) {
+                let hasText = !(clipboardPreview?.isEmpty ?? true)
+                GlassRoundAction(title: String(localized: "Clipboard"), systemImage: DeviceAction.sendClipboard.systemImage) {
+                    closeMenu()
+                    DeviceAction.sendClipboard.perform(on: device)
+                }
+                .disabled(!hasText)
+                // Says what it would send, so there's no guessing which way it goes.
+                .help(clipboardPreview.flatMap { $0.isEmpty ? nil : String(localized: "Send “\($0)” to \(device.name)") }
+                      ?? String(localized: "Nothing copied on this Mac"))
+            }
+            if device.isPluginEnabled(.remotecontrol) {
+                GlassRoundAction(title: String(localized: "Pointer"), systemImage: "cursorarrow.motionlines",
+                                 isOn: isShowingPointer) {
+                    isShowingPointer.toggle()
+                }
+                .popover(isPresented: $isShowingPointer, arrowEdge: .bottom) {
+                    PhonePointerPanel(device: device)
+                }
+                .help(String(localized: "Move the pointer on \(device.name) from this Mac"))
+            }
+        }
+    }
+}
+
+/// A round glass button with its name under it.
+struct GlassRoundAction: View {
+    let title: String
+    let systemImage: String
+    var isOn = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        VStack(spacing: 5) {
+            let label = Image(systemName: systemImage)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 28, height: 28)
+            Group {
+                if #available(macOS 26.0, *), isOn {
+                    // The system's padding round the symbol, kept by hand
+                    // where the plain style drops it.
+                    Button(action: action) { label.frame(width: 44, height: 44).contentShape(.circle) }
+                        .glassMenuButton(prominent: true, in: .circle)
+                } else {
+                    Button(action: action) { label }
+                        .glassMenuButton(prominent: isOn)
+                }
+            }
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .accessibilityLabel(Text(title))
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isEnabled ? .primary : .secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Inside the status card while notifications are paused: until when,
+/// how long is left, and Resume.
+struct GlassPauseBanner: View {
+    var pause = PairfoilPause.shared
+
+    var body: some View {
+        if let until = pause.until {
+            HStack(spacing: 10) {
+                Image(systemName: "bell.slash.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(.indigo))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Notifications Paused")
+                        .font(.system(size: 13, weight: .semibold))
+                    // The timeline's first date is the start of the minute,
+                    // which would count one minute too many.
+                    TimelineView(.everyMinute) { context in
+                        Text(MenuBarFeed.pauseDetail(until: until, now: max(context.date, .now)))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                Button("Resume") { pause.resume() }
+                    .glassMenuButton()
+                    .buttonBorderShape(.capsule)
+                    .help("Show notifications again")
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// All phones: one row per paired phone, which opens its tab, or the
+/// window for one that's away.
+struct GlassPhoneListCard: View {
+    let devices: [DeviceViewModel]
+    let tint: (DeviceViewModel) -> Color
+    let choose: (DeviceViewModel) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(devices) { device in
+                Button { choose(device) } label: { row(device) }
+                    .buttonStyle(.plain)
+                    .help(device.isConnected ? String(localized: "Show \(device.name)")
+                          : String(localized: "Open \(device.name) in Pairfoil"))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassMenuCard(radius: GlassMetrics.panelRadius)
+    }
+
+    private func row(_ device: DeviceViewModel) -> some View {
+        HStack(spacing: 10) {
+            GlassPhoneTile(type: device.deviceType, tint: tint(device), isConnected: device.isConnected, size: 30)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(device.name)
+                    .font(.system(size: 13.5, weight: .semibold))
+                Group {
+                    if !device.isConnected, case .lastSeen(let date)? = device.statusItems.first {
+                        RelativeTimeText(date) { String(localized: "Last seen \($0)") }
+                    } else {
+                        Text(device.popoverStatus)
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 8)
+            if device.isConnected, let percent = device.batteryPercent {
+                Text(MenuBarIcon.batteryText(percent))
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 5)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - Now Playing and transfers
+
+/// What the phone is playing as a full-width card: artwork, track,
+/// transport, and a scrubber under them.
+struct GlassNowPlayingCard: View {
+    let device: DeviceViewModel
+    var chip: PhoneChip.Info?
+    let open: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Button(action: open) {
+                    HStack(spacing: 12) {
+                        art
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text(device.nowPlayingTitle ?? "")
+                                    .font(GlassMetrics.titleFont)
+                                if let chip { PhoneChip(info: chip) }
+                            }
+                            if let artist = device.nowPlayingArtist, !artist.isEmpty {
+                                Text(artist)
+                                    .font(GlassMetrics.bodyFont)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text([device.nowPlayingTitle, device.nowPlayingArtist]
+                    .compactMap { $0 }.joined(separator: ", ")))
+                transport
+            }
+            if let track = device.nowPlayingTrack, track.length > 0 {
+                MediaProgress(track: track, onSeek: track.canSeek ? { device.seekMedia(toMilliseconds: $0) } : nil)
+                    .controlSize(.mini)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(GlassMetrics.cardPadding)
+        .glassMenuCard()
+    }
+
+    private var transport: some View {
+        HStack(spacing: 2) {
+            Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
+            Button(device.nowPlayingIsPlaying ? "Pause" : "Play",
+                   systemImage: device.nowPlayingIsPlaying ? "pause.fill" : "play.fill") {
+                device.playPauseMedia()
+            }
+            .contentTransition(.symbolEffect(.replace))
+            .font(.system(size: 17))
+            Button("Next", systemImage: "forward.fill") { device.nextMedia() }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .font(.system(size: 14))
+        .foregroundStyle(.primary)
+    }
+
+    @ViewBuilder private var art: some View {
+        Group {
+            if let image = device.albumArt {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.primary.opacity(0.1))
+            }
+        }
+        .frame(width: GlassMetrics.avatarSize, height: GlassMetrics.avatarSize)
+        .clipShape(.rect(cornerRadius: 10, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The file on the move: which way, how far, and its name. The richer
+/// batches the design shows come later.
+struct GlassTransferCard: View {
+    let device: DeviceViewModel
+    var chip: PhoneChip.Info?
+    let open: () -> Void
+
+    var body: some View {
+        if let transfer = device.activeTransfer {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    ZStack {
+                        ProgressView(value: transfer.progress)
+                            .progressViewStyle(.circular)
+                            .controlSize(.regular)
+                        Image(systemName: transfer.direction == .incoming ? "arrow.down" : "arrow.up")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.tint)
+                    }
+                    .frame(width: 38, height: 38)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(transfer.filename)
+                                .font(GlassMetrics.titleFont)
+                                .truncationMode(.middle)
+                            if let chip { PhoneChip(info: chip) }
+                        }
+                        Text(detail(transfer))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(GlassMetrics.cardPadding)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .glassMenuCard()
+            .accessibilityLabel(Text(transfer.filename))
+            .accessibilityValue(Text(transfer.progress.formatted(.percent.precision(.fractionLength(0)))))
+        }
+    }
+
+    /// "Receiving · 2.1 of 3.4 MB".
+    private func detail(_ transfer: TransferItem) -> String {
+        let way = transfer.direction == .incoming ? String(localized: "Receiving") : String(localized: "Sending")
+        guard transfer.totalBytes > 0 else { return way }
+        let done = transfer.transferredBytes.formatted(.byteCount(style: .file))
+        let total = transfer.totalBytes.formatted(.byteCount(style: .file))
+        return String(localized: "\(way) · \(done) of \(total)")
+    }
+}

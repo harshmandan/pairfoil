@@ -1,0 +1,576 @@
+//
+//  GlassMenuView.swift
+//  Pairfoil
+//
+//  The menu bar menu as a stack of Liquid Glass cards over a blurred halo,
+//  after Notification Center: the phone's name and ⋯ More on the backdrop,
+//  its status card, then Messages, Notifications, Transfers, Now Playing
+//  and Recent Photos, each a title on the backdrop over its own cards,
+//  and Open Pairfoil and Settings as pills at the bottom. The same data
+//  and actions as the popover (MenuBarView); only the look differs.
+//
+
+import AppKit
+import SwiftUI
+
+/// What the menu's window tells the stack, and the other way round.
+@MainActor @Observable
+final class GlassMenuState {
+    /// Goes up each time the menu opens, so the stack reads the clipboard
+    /// and looks for new photos then, as the popover did.
+    var openings = 0
+    /// The tallest the stack may be: the screen under the menu bar.
+    var maxHeight: CGFloat = 800
+    /// How tall the stack wants to be, halo included.
+    var contentHeight: CGFloat = 0
+}
+
+/// What only the menu's window can do.
+struct GlassMenuActions {
+    var close: () -> Void = {}
+    var openMainWindow: () -> Void = {}
+    var openSettings: () -> Void = {}
+}
+
+/// The window's content: the halo, and the stack over it, scrolling when
+/// it's taller than the screen.
+struct GlassMenuRoot: View {
+    let appModel: PairfoilAppModel
+    let state: GlassMenuState
+    var actions = GlassMenuActions()
+    var initialTab: PopoverTab = .all
+    var blending: NSVisualEffectView.BlendingMode = .behindWindow
+    /// Off for captures, which show the whole stack at its own height.
+    var scrolls = true
+
+    /// Room around the stack for the halo to fade out in, and for a
+    /// card's × to stick out past its corner.
+    static let haloMargin: CGFloat = 44
+    /// From the menu bar to the stack's top, as Notification Center.
+    static let topInset: CGFloat = 8
+    static var width: CGFloat { GlassMetrics.width + haloMargin * 2 }
+
+    var body: some View {
+        Group {
+            if scrolls {
+                ScrollView(.vertical) {
+                    stack
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            state.contentHeight = height
+                        }
+                }
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: state.contentHeight > 0 ? min(state.contentHeight, state.maxHeight) : state.maxHeight)
+            } else {
+                stack
+            }
+        }
+        .frame(width: Self.width)
+        // The menu only shows while its panel is key, but the panel doesn't
+        // make Pairfoil the active app, and in an inactive app glass
+        // buttons draw grey and the red badge loses its colour.
+        .environment(\.controlActiveState, .key)
+        .environment(\.appearsActive, true)
+        .background {
+            HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
+                // A click on the halo, outside every card, closes the menu.
+                .contentShape(.rect)
+                .onTapGesture(perform: actions.close)
+        }
+    }
+
+    private var stack: some View {
+        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab)
+            .frame(width: GlassMetrics.width)
+            .padding(.horizontal, Self.haloMargin)
+            .padding(.top, Self.topInset)
+            .padding(.bottom, Self.haloMargin)
+    }
+}
+
+/// The cards, top to bottom.
+struct GlassMenuStack: View {
+    @Bindable var appModel: PairfoilAppModel
+    let state: GlassMenuState
+    let actions: GlassMenuActions
+    @State private var tab: PopoverTab
+    @State private var isDropTargeted = false
+    /// What Send Clipboard would send, read when the menu opens.
+    @State private var clipboardPreview: String?
+    @State private var clipboardChangeCount: Int?
+
+    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all) {
+        self.appModel = appModel
+        self.state = state
+        self.actions = actions
+        _tab = State(initialValue: initialTab)
+    }
+
+    private var showsTabs: Bool { appModel.connectedDevices.count > 1 }
+
+    private var shownDevice: DeviceViewModel? {
+        guard showsTabs else { return appModel.primaryDevice }
+        if case .phone(let id) = tab { return appModel.connectedDevices.first { $0.id == id } }
+        return nil
+    }
+
+    private var dropDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
+
+    private var tints: [String: Int] {
+        MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+            if isDropTargeted, let device = dropDevice {
+                dropBanner(device)
+            }
+            if showsTabs {
+                tabbed
+            } else if let device = appModel.primaryDevice {
+                GlassTitleRow(device.name, open: { open(.overview, on: device) }) { more }
+                onePhone(device)
+            } else if let problem = appModel.identityProblem {
+                GlassTitleRow(String(localized: "Pairfoil")) { more }
+                identityCard(problem)
+            } else if let away = appModel.offlineDevices.first {
+                GlassTitleRow(away.name, open: { open(.overview, on: away) }) { more }
+                GlassStatusCard(device: away, tint: tint(for: away), clipboardPreview: nil,
+                                open: { open(.overview, on: away) }, closeMenu: actions.close)
+            } else {
+                GlassTitleRow(String(localized: "Pairfoil")) { EmptyView() }
+                noPhoneCard
+            }
+            footer
+        }
+        // The More menu's key equivalents only work while it's open; these
+        // keep ⌘, and ⌘Q working whenever the menu has focus.
+        .background {
+            Group {
+                Button("Pairfoil Settings…", action: actions.openSettings).keyboardShortcut(",", modifiers: .command)
+                Button("Quit Pairfoil") { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
+            }
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .onExitCommand(perform: actions.close)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let device = dropDevice else { return false }
+            let files = urls.filter(\.isFileURL)
+            device.sendFiles(files)
+            return !files.isEmpty
+        } isTargeted: { isDropTargeted = $0 }
+        .onAppear(perform: opened)
+        .onChange(of: state.openings) { opened() }
+    }
+
+    // MARK: - Layouts
+
+    @ViewBuilder
+    private func onePhone(_ device: DeviceViewModel) -> some View {
+        GlassStatusCard(device: device, tint: tint(for: device), clipboardPreview: clipboardPreview,
+                        open: { open(.overview, on: device) }, closeMenu: actions.close)
+        sections(PopoverScope(devices: [device], tints: tints, showsChips: false), photosOf: device)
+    }
+
+    @ViewBuilder
+    private var tabbed: some View {
+        GlassTitleRow(shownDevice?.name ?? String(localized: "Phones"),
+                      open: shownDevice.map { device in { open(.overview, on: device) } }) { more }
+        tabPicker
+        if let device = shownDevice {
+            onePhone(device)
+        } else {
+            if PairfoilPause.shared.isPaused {
+                GlassPauseBanner()
+                    .padding(14)
+                    .glassMenuCard(radius: GlassMetrics.panelRadius)
+            }
+            GlassPhoneListCard(devices: appModel.pairedDevices, tint: tint(for:)) { device in
+                if device.isConnected { tab = .phone(device.id) } else { open(.overview, on: device) }
+            }
+            sections(PopoverScope(devices: appModel.connectedDevices, tints: tints, showsChips: true),
+                     photosOf: appModel.primaryDevice)
+        }
+    }
+
+    /// All, then a tab per connected phone, as the system's segmented
+    /// control, which is glass on macOS 26.
+    private var tabPicker: some View {
+        let phones = appModel.connectedDevices
+        let compact = phones.count >= 4
+        return Picker("Phone", selection: $tab) {
+            Text("All").tag(PopoverTab.all)
+            ForEach(phones) { device in
+                Group {
+                    if compact && tab != .phone(device.id) {
+                        Image(systemName: device.deviceType.systemImageName)
+                    } else {
+                        Label(device.name, systemImage: device.deviceType.systemImageName)
+                    }
+                }
+                .help(device.name)
+                .accessibilityLabel(device.name)
+                .tag(PopoverTab.phone(device.id))
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.large)
+        .frame(maxWidth: .infinity)
+        .onChange(of: phones.map(\.id)) { _, ids in
+            if case .phone(let id) = tab, !ids.contains(id) { tab = .all }
+        }
+    }
+
+    @ViewBuilder
+    private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
+        GlassMessagesSection(scope: scope, appModel: appModel, open: { open($1, on: $0) }, close: actions.close)
+        GlassNotificationsSection(scope: scope) { open($1, on: $0) }
+        let transferring = scope.devices.filter { $0.activeTransfer != nil }
+        if !transferring.isEmpty {
+            GlassSectionHeader(String(localized: "Transfers"),
+                               action: String(localized: "Show All"),
+                               actionHelp: String(localized: "Open transfers in the Pairfoil window"),
+                               perform: { if let device = transferring.first { open(.files, on: device) } })
+            ForEach(transferring) { device in
+                GlassTransferCard(device: device, chip: scope.chip(for: device.id)) { open(.files, on: device) }
+            }
+        }
+        if let playing = scope.devices.first(where: \.hasNowPlaying) {
+            GlassSectionHeader(String(localized: "Now Playing"))
+            GlassNowPlayingCard(device: playing, chip: scope.chip(for: playing.id)) { open(.overview, on: playing) }
+        }
+        if let photosDevice {
+            PopoverRecentPhotos(device: photosDevice, showAll: { open(.photos, on: photosDevice) }, isGlass: true)
+        }
+    }
+
+    // MARK: - Pieces
+
+    private var more: some View {
+        PopoverMoreMenu(canPause: appModel.canPause,
+                        actions: PopoverMoreActions(pairPhone: pairPhone, openPairfoil: actions.openMainWindow,
+                                                    openSettings: actions.openSettings),
+                        isGlass: true)
+    }
+
+    /// Open Pairfoil and Settings, as Notification Center's Edit Widgets.
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button("Open Pairfoil", action: actions.openMainWindow)
+                .glassMenuButton()
+            Button("Settings", action: actions.openSettings)
+                .glassMenuButton()
+        }
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+    }
+
+    private var noPhoneCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "iphone.slash")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+                    .background(.primary.opacity(0.1), in: .rect(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("No Phone Paired")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(PairingHelp.howTo)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            Button(action: pairPhone) {
+                Text("Pair a Phone…")
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .contentShape(.capsule)
+            }
+            .glassMenuButton(prominent: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassMenuCard(radius: GlassMetrics.panelRadius)
+    }
+
+    private func identityCard(_ problem: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(.orange, in: .rect(cornerRadius: 11, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Can't Connect")
+                        .font(.system(size: 15, weight: .bold))
+                    Text(problem)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: 8) {
+                // The identity is read once at launch, so trying again
+                // means relaunching; macOS asks for the keychain again.
+                Button {
+                    Relauncher.relaunchAfterExit(Bundle.main.bundleURL)
+                    NSApp.terminate(nil)
+                } label: {
+                    Text("Try Again")
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 24)
+                        .contentShape(.capsule)
+                }
+                .glassMenuButton(prominent: true)
+                .help("Relaunches Pairfoil; macOS asks for the keychain again")
+                Button("Open Keychain Access") {
+                    if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.keychainaccess") {
+                        NSWorkspace.shared.openApplication(at: app, configuration: .init())
+                    }
+                }
+                .glassMenuButton()
+            }
+            .buttonBorderShape(.capsule)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassMenuCard(radius: GlassMetrics.panelRadius)
+    }
+
+    /// Where a drop goes, at the top of the stack while files are over it.
+    private func dropBanner(_ device: DeviceViewModel) -> some View {
+        Label("Drop to send to \(device.name)", systemImage: "square.and.arrow.up")
+            .font(.system(size: 14, weight: .semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+            .overlay {
+                RoundedRectangle(cornerRadius: GlassMetrics.cardRadius, style: .continuous)
+                    .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
+            }
+            .glassMenuCard()
+            .allowsHitTesting(false)
+    }
+
+    private func tint(for device: DeviceViewModel) -> Color {
+        MenuBarFeed.palette[tints[device.id] ?? 0]
+    }
+
+    // MARK: - Actions
+
+    /// Each opening is a look at the phone: what's copied, new photos, and
+    /// with no phone connected, a search for one.
+    private func opened() {
+        readClipboard()
+        if let device = dropDevice { RecentPhotos.shared.refreshIfStale(device) }
+        if appModel.primaryDevice == nil, appModel.identityProblem == nil { appModel.lookForPhones() }
+    }
+
+    /// Reads what's copied, unless nothing was copied since the last read.
+    private func readClipboard() {
+        let pasteboard = NSPasteboard.general
+        guard pasteboard.changeCount != clipboardChangeCount else { return }
+        clipboardChangeCount = pasteboard.changeCount
+        let preview = pasteboard.string(forType: .string).map { $0.firstLine(limit: 120) }
+        if preview != clipboardPreview { clipboardPreview = preview }
+    }
+
+    private func open(_ section: DeviceSection, on device: DeviceViewModel) {
+        appModel.show(section, of: device.id)
+        actions.openMainWindow()
+    }
+
+    /// Pairing starts in the window's Add Phone.
+    private func pairPhone() {
+        appModel.isShowingAddPhone = true
+        actions.openMainWindow()
+    }
+}
+
+// MARK: - Messages and notifications
+
+/// Texts, newest first, each a card; the count of unread ones on a red
+/// badge, and Open Messages.
+struct GlassMessagesSection: View {
+    let scope: PopoverScope
+    let appModel: PairfoilAppModel
+    let open: (DeviceViewModel, DeviceSection) -> Void
+    let close: () -> Void
+    @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
+    @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
+    @State private var expanded: String?
+
+    var body: some View {
+        let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
+        let items = showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : []
+        let unread = MenuBarFeed.unreadMessages(on: devices)
+        if !items.isEmpty || unread > 0 {
+            GlassSectionHeader(String(localized: "Messages"), count: unread,
+                               countLabel: String(localized: "\(unread) unread"),
+                               action: String(localized: "Open Messages"),
+                               actionHelp: String(localized: "Open Messages in the Pairfoil window"),
+                               perform: {
+                                   close()
+                                   appModel.openMessages(deviceId: devices.first?.id)
+                               })
+            ForEach(items) { item in
+                card(item)
+            }
+        }
+    }
+
+    private func card(_ item: MenuBarFeed.MessageItem) -> some View {
+        let device = scope.device(item.deviceId)
+        let threadId = item.threadId
+        // The text's notifications on the phone: what × clears.
+        let notes = device.map { GlassMenuFeed.textNotifications(for: item, on: $0) } ?? []
+        var actions: [GlassCardAction] = []
+        if let code = item.code { actions.append(.copy(code)) }
+        if threadId != nil { actions.append(.reply()) }
+        // A code's card has Copy and Reply, as the board has it; other
+        // unread texts can be marked read.
+        if item.code == nil, item.isUnread, let threadId, let device {
+            actions.append(GlassCardAction(title: String(localized: "Mark as Read"),
+                                           kind: .perform { device.markThreadRead(threadId) }))
+        }
+        let reply = threadId.map { threadId in
+            GlassCardReply(
+                placeholder: "Text Message",
+                draft: Binding(get: { appModel.quickReplyDraft(deviceId: item.deviceId, threadId: threadId) },
+                               set: { appModel.setQuickReplyDraft($0, deviceId: item.deviceId, threadId: threadId) }),
+                send: { _ in
+                    // The model sends its own copy of the draft.
+                    if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) {
+                        withAnimation(GlassNotificationCard.animation) { expanded = nil }
+                    }
+                })
+        }
+        return GlassNotificationCard(
+            id: "message-\(item.id)",
+            title: item.title, text: item.snippet, date: item.date,
+            chip: scope.chip(for: item.deviceId),
+            avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
+            badge: .messages,
+            actions: actions, reply: reply,
+            dismiss: notes.isEmpty || device == nil ? nil : {
+                for note in notes { device?.dismiss(note) }
+            },
+            open: {
+                close()
+                appModel.openMessages(deviceId: item.deviceId, threadId: threadId)
+            },
+            isExpanded: Binding($expanded, is: "message-\(item.id)"))
+    }
+}
+
+/// Everything but texts, each a card, with Clear All.
+struct GlassNotificationsSection: View {
+    let scope: PopoverScope
+    let open: (DeviceViewModel, DeviceSection) -> Void
+    @State private var expanded: String?
+    @State private var drafts: [String: String] = [:]
+
+    var body: some View {
+        let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
+        let all = MenuBarFeed.notifications(on: devices)
+        GlassSectionHeader(String(localized: "Notifications"), count: all.count,
+                           countLabel: String(localized: "\(all.count) new"),
+                           action: all.contains(where: \.item.isDismissable) ? String(localized: "Clear All") : nil,
+                           actionHelp: String(localized: "Dismiss these notifications on the phone"),
+                           perform: { for (device, item) in all where item.isDismissable { device.dismiss(item) } })
+        if all.isEmpty {
+            // Shown even when empty, so it's clear nothing is waiting rather
+            // than that notifications aren't coming through.
+            Text("You’re all caught up on your phone.")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .glassMenuCard()
+        }
+        ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
+            card(item, on: device)
+        }
+    }
+
+    private func card(_ item: PhoneNotification, on device: DeviceViewModel) -> some View {
+        let icon = device.icon(for: item)
+        let id = "notification-\(item.id)"
+        return GlassNotificationCard(
+            id: id,
+            title: item.displayTitle,
+            subject: item.groupName,
+            text: item.text,
+            date: item.date,
+            chip: scope.chip(for: device.id),
+            avatar: GlassMenuFeed.avatar(for: item, glyph: icon.glyph, picture: icon.picture),
+            badge: .app(name: item.appName, glyph: icon.glyph),
+            actions: GlassMenuFeed.actions(for: item) { device.perform($0, on: item) },
+            reply: item.replyId == nil ? nil : GlassCardReply(
+                placeholder: "Reply to \(item.displayTitle)",
+                draft: Binding(get: { drafts[item.id, default: ""] }, set: { drafts[item.id] = $0 }),
+                send: { text in
+                    device.reply(to: item, text: text)
+                    drafts[item.id] = nil
+                    withAnimation(GlassNotificationCard.animation) { expanded = nil }
+                }),
+            dismiss: item.isDismissable ? { device.dismiss(item) } : nil,
+            open: { open(device, .notifications) },
+            isExpanded: Binding($expanded, is: id))
+    }
+}
+
+/// What the cards show, worked out apart from the views so tests can
+/// reach it.
+enum GlassMenuFeed {
+    /// A notification's hover actions, in order: Copy for a code, Reply
+    /// where the phone takes one, then the notification's own buttons.
+    static func actions(for item: PhoneNotification, perform: @escaping (String) -> Void) -> [GlassCardAction] {
+        var actions: [GlassCardAction] = []
+        if let code = item.code { actions.append(.copy(code)) }
+        if item.replyId != nil { actions.append(.reply()) }
+        for action in item.actions {
+            actions.append(GlassCardAction(title: action, kind: .perform { perform(action) }))
+        }
+        return actions
+    }
+
+    /// A contact's or group's photo, round with the app's badge; initials
+    /// for a chat without one; otherwise the app's own icon.
+    static func avatar(for item: PhoneNotification, glyph: Data?, picture: Data?) -> GlassCardAvatar {
+        if let picture, !NotificationImages.isIconOnClearBackground(picture) {
+            return .picture(picture)
+        }
+        if item.replyId != nil || item.groupName != nil || !item.conversation.isEmpty {
+            return .contact(name: item.displayTitle, photo: nil, isSenderID: false)
+        }
+        return .app(name: item.appName, glyph: glyph, picture: picture)
+    }
+
+    /// The phone's notifications for a text: the item's own, or for a
+    /// conversation, those the phone shows for it.
+    static func textNotifications(for item: MenuBarFeed.MessageItem, on device: DeviceViewModel) -> [PhoneNotification] {
+        switch item.source {
+        case .notification(let note):
+            return note.isDismissable ? [note] : []
+        case .thread(let threadId):
+            let threads = device.isPluginEnabled(.sms) ? device.smsThreads : []
+            return device.notifications.filter { note in
+                note.isDismissable && MenuBarFeed.isText(note)
+                    && SMSNotificationMatcher.threadId(title: note.title, text: note.text, threads: threads,
+                                                       contacts: device.contacts) == threadId
+            }
+        }
+    }
+}

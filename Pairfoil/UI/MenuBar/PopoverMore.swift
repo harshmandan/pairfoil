@@ -26,6 +26,8 @@ struct PopoverMoreMenu: View {
     var pause = PairfoilPause.shared
     var keepAwake = KeepAwake.shared
     var updates = UpdateController.shared
+    /// The glass menu's look: a round glass button.
+    var isGlass = false
 
     var body: some View {
         Menu {
@@ -49,14 +51,20 @@ struct PopoverMoreMenu: View {
             Button("Quit Pairfoil") { NSApp.terminate(nil) }
                 .keyboardShortcut("q", modifiers: .command)
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background(.primary.opacity(0.06), in: .circle)
-                .contentShape(.circle)
+            if isGlass {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 20, height: 20)
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(.primary.opacity(0.06), in: .circle)
+                    .contentShape(.circle)
+            }
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .modifier(MoreButtonStyle(isGlass: isGlass))
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("More")
@@ -76,6 +84,22 @@ struct PopoverMoreMenu: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A plain button in the popover; a round glass one in the glass menu.
+private struct MoreButtonStyle: ViewModifier {
+    let isGlass: Bool
+
+    func body(content: Content) -> some View {
+        if isGlass {
+            content
+                .glassMenuButton()
+                .buttonBorderShape(.circle)
+                .controlSize(.large)
+        } else {
+            content.buttonStyle(.plain)
         }
     }
 }

@@ -330,6 +330,9 @@ struct AppGlyphIcon: View {
     let appName: String
     let glyph: Data?
     var picture: Data?
+    /// The glass menu draws it larger, as Notification Center's app icons.
+    var size: CGFloat = PopoverMetrics.iconSize
+    var cornerRadius: CGFloat = 7
 
     var body: some View {
         Group {
@@ -338,7 +341,7 @@ struct AppGlyphIcon: View {
                     .renderingMode(.template)
                     .resizable()
                     .scaledToFit()
-                    .padding(PopoverMetrics.iconSize * 0.22)
+                    .padding(size * 0.22)
             } else if let picture, let image = NSImage(data: picture) {
                 if NotificationImages.isIconOnClearBackground(picture) {
                     // An app's icon on a clear background: inset like a glyph,
@@ -346,28 +349,28 @@ struct AppGlyphIcon: View {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
-                        .padding(PopoverMetrics.iconSize * 0.18)
+                        .padding(size * 0.18)
                 } else {
                     // A photo, square or round, such as a contact's or a
                     // group's: it fills the square.
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
-                        .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                        .frame(width: size, height: size)
+                        .clipShape(.rect(cornerRadius: cornerRadius, style: .continuous))
                 }
             } else if let initial = appName.first(where: \.isLetter) {
                 // Until the phone sends the app's glyph.
                 Text(String(initial).uppercased())
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: size * 0.5, weight: .bold))
             } else {
                 Image(systemName: "app.badge")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: size * 0.46, weight: .medium))
             }
         }
         .foregroundStyle(.primary)
-        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
-        .background(.primary.opacity(0.1), in: .rect(cornerRadius: 7, style: .continuous))
+        .frame(width: size, height: size)
+        .background(.primary.opacity(0.1), in: .rect(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
     }
 }

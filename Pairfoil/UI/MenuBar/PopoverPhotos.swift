@@ -16,6 +16,8 @@ struct PopoverRecentPhotos: View {
     /// Opens the phone's Photos page in the main window.
     let showAll: () -> Void
     var photos = RecentPhotos.shared
+    /// The glass menu's look: the header on the backdrop, the rest on a card.
+    var isGlass = false
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
     /// The photo shown large in place of the strip, if any.
     @State private var previewing: PhonePhoto?
@@ -28,8 +30,18 @@ struct PopoverRecentPhotos: View {
     var body: some View {
         if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
             let feed = photos.feed(for: device.id)
-            VStack(alignment: .leading, spacing: 4) {
-                header(feed)
+            VStack(alignment: .leading, spacing: isGlass ? GlassMetrics.spacing : 4) {
+                if isGlass { glassHeader(feed) } else { header(feed) }
+                content(feed)
+                    .modifier(GlassPhotosCard(isOn: isGlass))
+            }
+            .task(id: device.id) { photos.refreshIfStale(device) }
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ feed: RecentPhotos.Feed) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
                 if photos.waitsForLocalNetwork(device) {
                     HStack {
                         Text("Photos load when your phone is on the same network.")
@@ -63,8 +75,24 @@ struct PopoverRecentPhotos: View {
                         .lineLimit(2)
                         .padding(.horizontal, PopoverMetrics.textInset)
                 }
+        }
+    }
+
+    /// The glass menu's header: "Updated 2 min ago" and Show All as a
+    /// glass capsule, on the backdrop.
+    private func glassHeader(_ feed: RecentPhotos.Feed) -> some View {
+        GlassSectionHeader(String(localized: "Recent Photos"), action: String(localized: "Show All"),
+                           actionHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
+                           perform: showAll) {
+            if feed.isRefreshing {
+                ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel(Text("Looking for photos"))
+            } else if let last = feed.lastRefresh {
+                RelativeTimeText(last) { String(localized: "Updated \($0)") }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
-            .task(id: device.id) { photos.refreshIfStale(device) }
         }
     }
 
@@ -99,7 +127,7 @@ struct PopoverRecentPhotos: View {
         }
         // Thumbnails start where the rows' text does, and scroll to the
         // popover's edge.
-        .contentMargins(.horizontal, PopoverMetrics.textInset, for: .scrollContent)
+        .contentMargins(.horizontal, isGlass ? 10 : PopoverMetrics.textInset, for: .scrollContent)
         .frame(height: Self.thumbnailSize)
         // Fades out at the trailing edge, so the row reads as one that
         // scrolls on.
@@ -107,6 +135,25 @@ struct PopoverRecentPhotos: View {
             LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.82),
                                    .init(color: .clear, location: 1)],
                            startPoint: .leading, endPoint: .trailing)
+        }
+    }
+}
+
+/// The strip on a glass card in the glass menu; nothing in the popover.
+private struct GlassPhotosCard: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                // The strip's own inset is the popover's; on a card it
+                // scrolls under the card's rounded edge instead.
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipShape(.rect(cornerRadius: GlassMetrics.cardRadius, style: .continuous))
+                .glassMenuCard()
+        } else {
+            content
         }
     }
 }

@@ -79,7 +79,9 @@ struct PopoverMessagesSection: View {
                     appModel.openMessages(deviceId: item.deviceId, threadId: threadId)
                 },
                 send: {
-                    if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) { replyingTo = nil }
+                    if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) {
+                        withAnimation(PopoverMessageRow.replyAnimation) { replyingTo = nil }
+                    }
                 })
         } else {
             PopoverMessageRow(item: item, chip: chip) {

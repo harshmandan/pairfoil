@@ -49,6 +49,8 @@ struct PopoverMessageRow: View {
     var send: () -> Void = {}
 
     @State private var isHovering = false
+    /// Short, as macOS opens a banner's reply. Reduce Motion turns it off.
+    static let replyAnimation = Animation.smooth(duration: 0.25)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -94,7 +96,9 @@ struct PopoverMessageRow: View {
             }
             .onHover { isHovering = $0 }
             // The button shows on hover only; VoiceOver can always reply.
-            .accessibilityAction(named: Text("Reply")) { isReplying?.wrappedValue = true }
+            .accessibilityAction(named: Text("Reply")) {
+                withAnimation(Self.replyAnimation) { isReplying?.wrappedValue = true }
+            }
 
             if let isReplying, isReplying.wrappedValue, let draft {
                 // As a macOS banner opens a reply: a line, the field across
@@ -106,12 +110,15 @@ struct PopoverMessageRow: View {
                     InlineReplyField(placeholder: "Text Message", text: draft, isCompact: true) { _ in
                         send()
                     } onCancel: {
-                        isReplying.wrappedValue = false
+                        withAnimation(Self.replyAnimation) { isReplying.wrappedValue = false }
                     }
                 }
                 .padding(.horizontal, PopoverMetrics.textInset)
                 .padding(.top, 4)
                 .padding(.bottom, 6)
+                // Unfolds from under the message, as a banner's reply does.
+                .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
+                                        removal: .opacity))
             }
         }
     }
@@ -120,7 +127,7 @@ struct PopoverMessageRow: View {
     /// is open, as the banner's is.
     @ViewBuilder private var replyButton: some View {
         if let isReplying, !isReplying.wrappedValue, isHovering {
-            Button("Reply") { isReplying.wrappedValue = true }
+            Button("Reply") { withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true } }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)

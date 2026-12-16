@@ -566,7 +566,7 @@ private struct RecentPhotosPanel: View {
             PhotoImage(url: url, isVideo: photo.isVideo)
                 .frame(width: Self.size, height: Self.size)
                 .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
-                .overlay(alignment: .bottomTrailing) {
+                .overlay {
                     if photo.isVideo { VideoDurationBadge(url: url) }
                 }
                 .contentShape(.rect)

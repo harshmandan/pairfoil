@@ -36,24 +36,26 @@ struct PhotoImage: View {
 struct VideoDurationBadge: View {
     let url: URL?
 
+    /// A camera at the bottom leading corner and the length at the trailing
+    /// one, as Photos marks a video. Placed over the whole tile.
     var body: some View {
-        if let url, let seconds = ThumbnailImages.videoDuration(at: url) {
-            Text(verbatim: VideoDuration.text(seconds))
-                .font(.caption2.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 3)
-                .accessibilityHidden(true)
-        } else if let url, ThumbnailImages.image(at: url) != nil {
-            // A frame came but no length: still say it's a video.
-            Image(systemName: "video.fill")
-                .font(.caption2)
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
-                .padding(5)
-                .accessibilityHidden(true)
+        if let url, ThumbnailImages.image(at: url) != nil {
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                Spacer(minLength: 4)
+                if let seconds = ThumbnailImages.videoDuration(at: url) {
+                    Text(verbatim: VideoDuration.text(seconds))
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                }
+            }
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .accessibilityHidden(true)
         }
     }
 }

@@ -122,13 +122,11 @@ private struct PhotoThumb: View {
 
     var body: some View {
         Button(action: show) {
-            ZStack(alignment: .bottomTrailing) {
-                PhotoImage(url: thumbnail, isVideo: photo.isVideo)
-                    .frame(width: PopoverRecentPhotos.thumbnailSize, height: PopoverRecentPhotos.thumbnailSize)
-                    .clipShape(.rect(cornerRadius: Metrics.Radius.menuItem + 2, style: .continuous))
-                badge
-            }
-            .contentShape(.rect)
+            PhotoImage(url: thumbnail, isVideo: photo.isVideo)
+                .frame(width: PopoverRecentPhotos.thumbnailSize, height: PopoverRecentPhotos.thumbnailSize)
+                .clipShape(.rect(cornerRadius: Metrics.Radius.menuItem + 2, style: .continuous))
+                .overlay(alignment: .bottomTrailing) { badge }
+                .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .onDrag { photos.itemProvider(for: photo, on: deviceId) }
@@ -146,7 +144,9 @@ private struct PhotoThumb: View {
                 .background(.black.opacity(0.45), in: .circle)
                 .padding(4)
         } else if photo.isVideo {
+            // Across the whole tile: the camera leads, the length trails.
             VideoDurationBadge(url: thumbnail)
+                .frame(width: PopoverRecentPhotos.thumbnailSize, height: PopoverRecentPhotos.thumbnailSize)
         }
     }
 }

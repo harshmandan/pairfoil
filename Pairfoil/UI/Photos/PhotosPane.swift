@@ -411,7 +411,7 @@ private struct GalleryCell: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay { PhotoImage(url: thumbnail, isVideo: photo.isVideo) }
             .clipShape(.rect(cornerRadius: 3, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
+            .overlay {
                 if photo.isVideo { VideoDurationBadge(url: thumbnail) }
             }
             .overlay {

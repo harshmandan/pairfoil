@@ -16,6 +16,8 @@ private struct RowTitleLine: View {
     let title: String
     let date: Date
     var chip: PhoneChip.Info?
+    /// Hidden while the row's × sits where the time is.
+    var hidesDate = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -32,6 +34,7 @@ private struct RowTitleLine: View {
                 .font(PopoverMetrics.detailFont)
                 .foregroundStyle(.secondary)
                 .layoutPriority(2)
+                .opacity(hidesDate ? 0 : 1)
         }
     }
 }
@@ -50,6 +53,8 @@ struct PopoverMessageRow: View {
 
     @State private var isHovering = false
     @Environment(\.forcedHighlight) private var inheritedHighlight
+    /// Hovered, or drawn as hovered (the design catalogue).
+    private var showsHover: Bool { isHovering || inheritedHighlight == "message-\(item.id)" }
     /// Short, as macOS opens a banner's reply. Reduce Motion turns it off.
     static let replyAnimation = Animation.smooth(duration: 0.25)
 
@@ -88,13 +93,9 @@ struct PopoverMessageRow: View {
                     }
                 }
             }
-            // Over the row, not beside it: no width is kept for a button
-            // that's hidden, so the preview runs the full width.
-            .overlay(alignment: .bottomTrailing) {
-                replyButton
-                    .padding(.trailing, PopoverMetrics.contentInset)
-                    .padding(.bottom, 4)
-            }
+            // On hover, a line under the text: nothing is kept for it
+            // otherwise, and it never covers the preview.
+            .footer(replyFooter)
             .onHover { isHovering = $0 }
             // The capsule sits over the row, not in its button: the row stays
             // highlighted while the pointer is on the capsule.
@@ -130,14 +131,15 @@ struct PopoverMessageRow: View {
 
     /// "Reply" on hover, as a macOS banner shows it; gone while the reply
     /// is open, as the banner's is.
-    @ViewBuilder private var replyButton: some View {
-        if let isReplying, !isReplying.wrappedValue, isHovering {
+    private var replyFooter: AnyView? {
+        guard let isReplying, !isReplying.wrappedValue, showsHover else { return nil }
+        return AnyView(
             PopoverHoverButton(title: String(localized: "Reply")) {
                 withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true }
             }
-                // Several rows each have one; the name says which.
-                .accessibilityLabel("Reply to \(item.title)")
-        }
+            .accessibilityLabel("Reply to \(item.title)")
+            .padding(.leading, PopoverMetrics.iconSize + 10)
+        )
     }
 }
 
@@ -162,6 +164,9 @@ struct PopoverNotificationRow: View {
 
     @State private var isHovering = false
     @Environment(\.forcedHighlight) private var inheritedHighlight
+    /// Hovered, or drawn as hovered (the design catalogue).
+    private var showsHover: Bool { isHovering || inheritedHighlight == "notification-\(item.id)" }
+    private var showsDismiss: Bool { showsHover && item.isDismissable && !(isReplying?.wrappedValue ?? false) }
 
     private var subtitle: String {
         [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
@@ -180,7 +185,7 @@ struct PopoverNotificationRow: View {
                 HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
                     AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
                     VStack(alignment: .leading, spacing: 1) {
-                        RowTitleLine(title: item.displayTitle, date: item.date, chip: chip)
+                        RowTitleLine(title: item.displayTitle, date: item.date, chip: chip, hidesDate: showsDismiss)
                         Text(subtitle)
                             .font(PopoverMetrics.bodyFont)
                             .foregroundStyle(.secondary)
@@ -193,21 +198,15 @@ struct PopoverNotificationRow: View {
                     }
                 }
             }
-            // As a message row: the actions over the row on hover, so no
-            // width is kept for them.
-            .overlay(alignment: .bottomTrailing) {
-                if isHovering, !(isReplying?.wrappedValue ?? false) {
-                    hoverAction
-                        .padding(.trailing, PopoverMetrics.contentInset)
-                        .padding(.bottom, 4)
-                }
-            }
-            // Dismiss as a macOS banner's ×, in the top trailing corner.
+            // As a message row: the actions on a line under the text, on hover.
+            .footer(actionsFooter)
+            // Dismiss as a macOS banner's ×, where the time is, which hides
+            // meanwhile: inside the row, so nothing clips or covers it.
             .overlay(alignment: .topTrailing) {
-                if isHovering, item.isDismissable {
+                if showsDismiss {
                     PopoverDismissButton(action: dismiss)
-                        .padding(.trailing, PopoverMetrics.contentInset - 2)
-                        .padding(.top, 2)
+                        .padding(.trailing, PopoverMetrics.contentInset)
+                        .padding(.top, 4)
                 }
             }
             .onHover { isHovering = $0 }
@@ -234,20 +233,25 @@ struct PopoverNotificationRow: View {
         }
     }
 
-    /// Every action, on hover: Reply where the phone takes one, the
-    /// notification's own buttons from the phone, and Dismiss.
-    private var hoverAction: some View {
-        HStack(spacing: 6) {
-            if let isReplying {
-                PopoverHoverButton(title: String(localized: "Reply")) {
-                    withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+    /// Every action, on hover: Reply where the phone takes one and the
+    /// notification's own buttons from the phone. Dismiss is the ×.
+    private var actionsFooter: AnyView? {
+        guard showsHover, !(isReplying?.wrappedValue ?? false),
+              isReplying != nil || !item.actions.isEmpty else { return nil }
+        return AnyView(
+            HStack(spacing: 6) {
+                if let isReplying {
+                    PopoverHoverButton(title: String(localized: "Reply")) {
+                        withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+                    }
+                    .accessibilityLabel("Reply to \(item.displayTitle)")
                 }
-                .accessibilityLabel("Reply to \(item.displayTitle)")
+                ForEach(item.actions, id: \.self) { action in
+                    PopoverHoverButton(title: action) { perform(action) }
+                }
             }
-            ForEach(item.actions, id: \.self) { action in
-                PopoverHoverButton(title: action) { perform(action) }
-            }
-        }
+            .padding(.leading, PopoverMetrics.iconSize + 10)
+        )
     }
 
     /// Everything that can be done with it, for the right-click menu.
@@ -268,46 +272,48 @@ struct PopoverNotificationRow: View {
 }
 
 /// An action a row shows while the pointer is on it, as a macOS banner
-/// shows its button: a small capsule over the row, in Liquid Glass.
+/// shows its button: a small capsule in Liquid Glass. It only shows on a
+/// highlighted row, so its label is white, as the row's text is; a glass
+/// button would otherwise draw it in the accent colour, blue on blue.
 struct PopoverHoverButton: View {
     let title: String
     let action: () -> Void
 
     var body: some View {
+        let label = Text(title).foregroundStyle(.white)
         if #available(macOS 26.0, *) {
-            Button(title, action: action)
+            Button(action: action) { label }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
         } else {
-            Button(title, action: action)
+            Button(action: action) { label }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.capsule)
                 .controlSize(.small)
-                // Solid under it, so the text it covers doesn't show through.
-                .background(.regularMaterial, in: .capsule)
         }
     }
 }
 
-/// Dismiss on the phone, as the × a macOS banner shows on hover.
+/// Dismiss on the phone, as the × a macOS banner shows on hover. White,
+/// for the same reason as `PopoverHoverButton`.
 struct PopoverDismissButton: View {
     let action: () -> Void
 
     var body: some View {
+        let label = Image(systemName: "xmark")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 10, height: 10)
         Group {
             if #available(macOS 26.0, *) {
-                Button("Dismiss", systemImage: "xmark", action: action)
-                    .buttonStyle(.glass)
+                Button(action: action) { label }.buttonStyle(.glass)
             } else {
-                Button("Dismiss", systemImage: "xmark", action: action)
-                    .buttonStyle(.bordered)
-                    .background(.regularMaterial, in: .circle)
+                Button(action: action) { label }.buttonStyle(.bordered)
             }
         }
-        .labelStyle(.iconOnly)
         .buttonBorderShape(.circle)
-        .controlSize(.small)
+        .controlSize(.mini)
         .help("Dismiss on the phone")
         .accessibilityLabel("Dismiss on the phone")
     }

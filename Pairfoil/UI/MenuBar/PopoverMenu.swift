@@ -122,6 +122,9 @@ struct PopoverRow<Content: View, Trailing: View>: View {
     let action: () -> Void
     let content: Content
     let trailing: Trailing
+    /// Controls on a line under the content, inside the highlight but not
+    /// the row's button, so they take their own clicks. See `footer(_:)`.
+    private var footerView: AnyView?
 
     init(focusID: String, accessibilityLabel: String, accessibilityValue: String? = nil, shortcut: Character? = nil,
          alignment: VerticalAlignment = .center, verticalPadding: CGFloat = 5, minHeight: CGFloat = 0,
@@ -153,22 +156,20 @@ struct PopoverRow<Content: View, Trailing: View>: View {
     /// Focus is drawn as hover is, so keyboard users see where they are.
     private var isHighlighted: Bool { isEnabled && (isHovering || isFocused || forcedHighlight == focusID) }
 
+    /// The row with `view` on a line under its content; nil for none.
+    func footer(_ view: AnyView?) -> Self {
+        var row = self
+        row.footerView = view
+        return row
+    }
+
     var body: some View {
-        HStack(alignment: alignment, spacing: 8) {
-            Button(action: action) {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
-                    // White on the accent fill; secondary text follows as a
-                    // lighter white, as in a menu.
+        VStack(alignment: .leading, spacing: 6) {
+            mainLine
+            if let footerView {
+                footerView
                     .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             }
-            .buttonStyle(.plain)
-            // On the button, which is what the key equivalent presses.
-            .modifier(OptionalShortcut(key: shortcut))
-            .accessibilityLabel(Text(verbatim: accessibilityLabel))
-            .accessibilityValue(Text(verbatim: accessibilityValue ?? ""))
-            trailing
         }
         .padding(.horizontal, PopoverMetrics.contentInset)
         .padding(.vertical, verticalPadding)
@@ -194,6 +195,25 @@ struct PopoverRow<Content: View, Trailing: View>: View {
         // In order down the popover, for the arrow keys to follow.
         .preference(key: MenuRowOrder.self, value: isEnabled ? [focusID] : [])
         .accessibilityElement(children: .contain)
+    }
+
+    private var mainLine: some View {
+        HStack(alignment: alignment, spacing: 8) {
+            Button(action: action) {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                    // White on the accent fill; secondary text follows as a
+                    // lighter white, as in a menu.
+                    .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            }
+            .buttonStyle(.plain)
+            // On the button, which is what the key equivalent presses.
+            .modifier(OptionalShortcut(key: shortcut))
+            .accessibilityLabel(Text(verbatim: accessibilityLabel))
+            .accessibilityValue(Text(verbatim: accessibilityValue ?? ""))
+            trailing
+        }
     }
 }
 

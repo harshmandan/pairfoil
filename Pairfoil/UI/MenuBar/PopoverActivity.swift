@@ -115,7 +115,7 @@ struct PopoverNotificationsSection: View {
                     }
                 }
                 if all.isEmpty {
-                    Text("No Notifications")
+                    Text("You’re all caught up on your phone.")
                         .font(PopoverMetrics.statusFont)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, PopoverMetrics.textInset)

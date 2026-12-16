@@ -184,12 +184,22 @@ struct AppGlyphIcon: View {
                     .resizable()
                     .scaledToFit()
                     .padding(PopoverMetrics.iconSize * 0.22)
-            } else if let image = picture.flatMap(NSImage.init(data:)) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
-                    .clipShape(.rect(cornerRadius: 7, style: .continuous))
+            } else if let picture, let image = NSImage(data: picture) {
+                if NotificationImages.hasTransparency(picture) {
+                    // An app's icon on a clear background: inset like a glyph,
+                    // in its own colours.
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .padding(PopoverMetrics.iconSize * 0.18)
+                } else {
+                    // A photo, such as a contact's: it fills the square.
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+                        .clipShape(.rect(cornerRadius: 7, style: .continuous))
+                }
             } else if let initial = appName.first(where: \.isLetter) {
                 // Until the phone sends the app's glyph.
                 Text(String(initial).uppercased())

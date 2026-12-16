@@ -148,6 +148,31 @@ final class NotificationImages {
     /// Android's status-bar icon: one flat colour on transparency. The phone
     /// sends it when a notification has no picture of its own (Tailscale,
     /// Truecaller), and it needs drawing as a tinted symbol, not a photo.
+    /// Whether a picture has see-through parts, as an app icon on a clear
+    /// background does and a photo doesn't. Read at 8×8: enough to find a
+    /// clear corner or edge.
+    nonisolated static func hasTransparency(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return false
+        default: break
+        }
+        let side = 8
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        return stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] < 250 }
+    }
+
     nonisolated static func isGlyph(_ png: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }

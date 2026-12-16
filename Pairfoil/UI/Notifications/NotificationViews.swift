@@ -124,8 +124,8 @@ struct NotificationContent: View {
 struct InlineReplyField: View {
     let placeholder: LocalizedStringKey
     @Binding var text: String
-    /// The popover's: small, an icon for Send, and no Cancel, since its row
-    /// has its own.
+    /// The popover's, as a macOS banner's reply: the field with a wide Send
+    /// under it, no Cancel (Escape closes it).
     var isCompact = false
     /// Gets the text without its surrounding spaces; never called with none.
     let onSend: (String) -> Void
@@ -135,29 +135,41 @@ struct InlineReplyField: View {
     private var canSend: Bool { !text.isBlank }
 
     var body: some View {
-        HStack(spacing: isCompact ? 6 : 8) {
-            TextField(placeholder, text: $text)
-                .textFieldStyle(.roundedBorder)
-                .focused($isFocused)
-                .onSubmit(send)
-                .onExitCommand(perform: escape)
-            if isCompact {
-                Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.title3)
-                    .disabled(!canSend)
-                    .help("Send")
-            } else {
-                Button("Cancel", action: onCancel)
-                // Drawn as the default button it was, without claiming
-                // Return for the whole window.
-                Button("Send", action: send)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canSend)
+        if isCompact {
+            // A macOS banner's reply: the field, and a wide Send under it.
+            VStack(spacing: 8) {
+                field
+                Button(action: send) {
+                    Text("Send").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!canSend)
             }
+            .controlSize(.large)
+            .onAppear { isFocused = true }
+        } else {
+            row
         }
-        .controlSize(isCompact ? .small : .regular)
+    }
+
+    private var field: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.roundedBorder)
+            .focused($isFocused)
+            .onSubmit(send)
+            .onExitCommand(perform: escape)
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            field
+            Button("Cancel", action: onCancel)
+            // Drawn as the default button it was, without claiming
+            // Return for the whole window.
+            Button("Send", action: send)
+                .buttonStyle(.borderedProminent)
+                .disabled(!canSend)
+        }
         .onAppear { isFocused = true }
     }
 

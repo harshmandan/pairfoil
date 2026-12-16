@@ -31,7 +31,12 @@ enum MenuBarMessages {
             return Preview(title: String(localized: "New Message"), snippet: count == 1 ? String(localized: "1 unread message") : String(localized: "\(count) unread messages"))
         }
         let sender = sender.trimmingCharacters(in: .whitespacesAndNewlines)
-        let snippet = snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A text's line breaks become spaces: a preview on two lines would
+        // otherwise stop at the first break ("Sent Rs.2150.00…").
+        let snippet = snippet.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
         return Preview(title: sender.isEmpty ? String(localized: "Message") : sender, snippet: snippet.isEmpty ? String(localized: "Attachment") : snippet)
     }
 }

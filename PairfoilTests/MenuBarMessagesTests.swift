@@ -25,6 +25,14 @@ struct MenuBarMessagesTests {
         #expect(MenuBarMessages.preview(sender: "Sam", snippet: "", unreadCount: 1, hidesPreviews: false).snippet == "Attachment")
     }
 
+    /// A bank's text breaks its lines; the preview runs them together so it
+    /// doesn't stop at the first break.
+    @Test func runsATextsLinesTogether() {
+        let preview = MenuBarMessages.preview(sender: "AD-HDFCBK-T", snippet: "Sent Rs.2150.00\nFrom HDFC Bank A/C *5093\n\n To NEOMACRO",
+                                              unreadCount: 1, hidesPreviews: false)
+        #expect(preview.snippet == "Sent Rs.2150.00 From HDFC Bank A/C *5093 To NEOMACRO")
+    }
+
     @Test func listsUnreadNewestFirstAndKeepsADraftPerConversation() {
         let now = Date()
         func thread(_ id: Int64, _ address: String, ago: TimeInterval, read: Bool) -> SMSConversation {

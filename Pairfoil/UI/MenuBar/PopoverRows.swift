@@ -64,11 +64,13 @@ struct PopoverMessageRow: View {
                                    isSenderID: item.isSenderID)
                     VStack(alignment: .leading, spacing: 1) {
                         RowTitleLine(title: item.title, date: item.date, chip: chip)
-                        HStack(spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            // Two lines, as a macOS banner shows a message.
                             Text(item.snippet)
                                 .font(PopoverMetrics.bodyFont)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                             if item.isUnread {
                                 Circle()
                                     .fill(.blue)
@@ -82,46 +84,52 @@ struct PopoverMessageRow: View {
                         }
                     }
                 }
-            } trailing: {
+            }
+            // Over the row, not beside it: no width is kept for a button
+            // that's hidden, so the preview runs the full width.
+            .overlay(alignment: .bottomTrailing) {
                 replyButton
+                    .padding(.trailing, PopoverMetrics.contentInset)
+                    .padding(.bottom, 4)
             }
             .onHover { isHovering = $0 }
+            // The button shows on hover only; VoiceOver can always reply.
+            .accessibilityAction(named: Text("Reply")) { isReplying?.wrappedValue = true }
 
             if let isReplying, isReplying.wrappedValue, let draft {
-                // The model sends its own copy of the draft, so the text
-                // passed back isn't needed.
-                InlineReplyField(placeholder: "Text Message", text: draft, isCompact: true) { _ in
-                    send()
-                } onCancel: {
-                    isReplying.wrappedValue = false
+                // As a macOS banner opens a reply: a line, the field across
+                // the row, and Send under it. Escape clears, then closes.
+                VStack(spacing: 8) {
+                    Divider()
+                    // The model sends its own copy of the draft, so the text
+                    // passed back isn't needed.
+                    InlineReplyField(placeholder: "Text Message", text: draft, isCompact: true) { _ in
+                        send()
+                    } onCancel: {
+                        isReplying.wrappedValue = false
+                    }
                 }
-                .padding(.leading, PopoverMetrics.textInset + PopoverMetrics.iconSize + 10)
-                .padding(.trailing, PopoverMetrics.textInset)
-                .padding(.bottom, 4)
+                .padding(.horizontal, PopoverMetrics.textInset)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
             }
         }
     }
 
-    /// Shown while the pointer is on the row or a reply is open, so the
-    /// list reads as the design draws it and the button is there when
-    /// it's reached for.
+    /// "Reply" on hover, as a macOS banner shows it; gone while the reply
+    /// is open, as the banner's is.
     @ViewBuilder private var replyButton: some View {
-        if let isReplying {
-            if isReplying.wrappedValue {
-                Button("Cancel", systemImage: "xmark") { isReplying.wrappedValue = false }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Cancel reply")
-                    .accessibilityLabel("Cancel reply")
-            } else {
-                Button("Reply", systemImage: "arrowshape.turn.up.left") { isReplying.wrappedValue = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Reply")
-                    // Several rows each have one; the name says which.
-                    .accessibilityLabel("Reply to \(item.title)")
-                    .opacity(isHovering ? 1 : 0)
-            }
+        if let isReplying, !isReplying.wrappedValue, isHovering {
+            Button("Reply") { isReplying.wrappedValue = true }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                // Solid under the glass, so the preview it covers doesn't
+                // show through.
+                .background(.regularMaterial, in: .capsule)
+                .help("Reply")
+                // Several rows each have one; the name says which.
+                .accessibilityLabel("Reply to \(item.title)")
         }
     }
 }
@@ -158,7 +166,8 @@ struct PopoverNotificationRow: View {
                     Text(subtitle)
                         .font(PopoverMetrics.bodyFont)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let code = item.code {
                         PopoverCopyCodeButton(code: code)
                             .padding(.top, 5)

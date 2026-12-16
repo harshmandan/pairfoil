@@ -97,7 +97,7 @@ struct MainWindowView: View {
             DeviceSidebar(appModel: appModel, selection: $appModel.route) {
                 isPairing = true
             }
-            .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
         } detail: {
             detail
                 .environment(\.isSidebarCollapsed, columnVisibility == .detailOnly)
@@ -351,7 +351,9 @@ private struct DeviceLabel: View {
             // Centred, not on a shared baseline: the smaller text would sit
             // below the middle of the row.
             HStack(alignment: .center, spacing: 6) {
+                // Bold, so each device stands out from its sections.
                 Text(device.name)
+                    .fontWeight(.bold)
                     .lineLimit(1)
                     .layoutPriority(1)
                 // Pushed to the row's trailing edge, where a sidebar keeps
@@ -368,7 +370,9 @@ private struct DeviceLabel: View {
             }
         } icon: {
             if device.isConnected {
+                // In the accent colour, as its sections' symbols are.
                 Image(systemName: device.deviceType.systemImageName)
+                    .foregroundStyle(.tint)
             } else {
                 Image(systemName: device.deviceType.systemImageName)
                     .foregroundStyle(.secondary)

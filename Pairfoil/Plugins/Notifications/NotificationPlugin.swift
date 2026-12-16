@@ -644,9 +644,13 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                 : String(localized: "Code \(code)")
         }
 
-        // A status-bar glyph says nothing the banner doesn't, and is usually
-        // white, so only pictures are attached.
-        let prepared = item.imageIsGlyph ? nil : item.imageData.flatMap { NotificationImages.attachment($0) }
+        // A photo as it is; an app's glyph or icon on the tile the menu bar
+        // draws it on. Bare, a white glyph vanished on a light banner.
+        let picture = item.imageData.flatMap { data in
+            item.imageIsGlyph || NotificationImages.isIconOnClearBackground(data)
+                ? NotificationImages.tiled(data, isGlyph: item.imageIsGlyph) : data
+        }
+        let prepared = picture.flatMap { NotificationImages.attachment($0) }
         if let prepared { content.attachments = [prepared.attachment] }
 
         let request = UNNotificationRequest(

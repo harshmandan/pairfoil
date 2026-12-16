@@ -228,6 +228,47 @@ final class NotificationImages {
         nonisolated func removeSource() { try? FileManager.default.removeItem(at: sourceURL) }
     }
 
+    /// An app's icon or glyph on a clear background, set on a rounded tile
+    /// as the menu bar draws it, so a banner shows it at a proper size with
+    /// an edge instead of a loose shape. A glyph (one colour, as Android's
+    /// are) turns white on the tile; a coloured icon keeps its colours.
+    /// The tile is a fixed dark grey: a banner's picture can't follow light
+    /// and dark, and an app icon's tile reads well on both.
+    nonisolated static func tiled(_ data: Data, isGlyph: Bool) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let icon = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let side = 128
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        let tile = CGPath(roundedRect: bounds, cornerWidth: 30, cornerHeight: 30, transform: nil)
+        context.addPath(tile)
+        context.setFillColor(CGColor(red: 0.24, green: 0.24, blue: 0.26, alpha: 1))
+        context.fillPath()
+
+        // The icon in the middle 60%, keeping its shape.
+        let room = CGFloat(side) * 0.6
+        let scale = min(room / CGFloat(icon.width), room / CGFloat(icon.height))
+        let size = CGSize(width: CGFloat(icon.width) * scale, height: CGFloat(icon.height) * scale)
+        let rect = CGRect(x: (CGFloat(side) - size.width) / 2, y: (CGFloat(side) - size.height) / 2,
+                          width: size.width, height: size.height)
+        if isGlyph {
+            context.saveGState()
+            context.clip(to: rect, mask: icon)
+            context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            context.fill(rect)
+            context.restoreGState()
+        } else {
+            context.draw(icon, in: rect)
+        }
+        guard let image = context.makeImage() else { return nil }
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
+    }
+
     static func attachment(_ png: Data) -> PreparedAttachment? {
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("pairfoil-notification-\(UUID().uuidString).png")

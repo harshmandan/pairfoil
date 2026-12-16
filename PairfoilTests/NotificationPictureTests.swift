@@ -55,4 +55,18 @@ struct NotificationPictureTests {
         #expect(known.glyph == glyph)
         #expect(known.picture == nil)
     }
+
+    /// A banner's icon is set on a square tile at a fixed size, its corners
+    /// clear, so it shows at a proper size with an edge.
+    @Test func setsAnIconOnATile() throws {
+        let tiled = try #require(NotificationImages.tiled(try picture(clearBackground: true), isGlyph: true))
+        let source = try #require(CGImageSourceCreateWithData(tiled as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 128 && image.height == 128)
+        // Rounded: the corner is clear, the middle of the edge isn't.
+        #expect(NotificationImages.isIconOnClearBackground(tiled) == false)
+        if let dir = ProcessInfo.processInfo.environment["PAIRFOIL_SNAPSHOT_DIR"] {
+            try tiled.write(to: URL(fileURLWithPath: dir).appendingPathComponent("banner-tile.png"))
+        }
+    }
 }

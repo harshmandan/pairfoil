@@ -208,7 +208,7 @@ struct GlassNotificationCard: View {
             }
         }
         .frame(width: GlassMetrics.actionsWidth)
-        .controlSize(.regular)
+        .controlSize(.small)
     }
 
     private func actionButton(_ action: GlassCardAction) -> some View {
@@ -386,14 +386,14 @@ struct GlassAppBadge: View {
         switch badge {
         case .messages:
             Image(systemName: "message.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: size * 0.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .background(.green.gradient, in: .rect(cornerRadius: 6, style: .continuous))
+                .background(.green.gradient, in: .rect(cornerRadius: size * 0.27, style: .continuous))
         case .app(let name, let glyph):
-            AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: 6)
-                .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
+            AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: size * 0.27)
+                .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: size * 0.27, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         }
     }
 }

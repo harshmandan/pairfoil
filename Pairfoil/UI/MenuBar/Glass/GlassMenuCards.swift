@@ -13,21 +13,22 @@ import SwiftUI
 
 enum GlassMetrics {
     /// The stack's width, as Notification Center's column.
-    static let width: CGFloat = 360
+    static let width: CGFloat = 344
     /// Room between cards, as in Notification Center.
-    static let spacing: CGFloat = 10
-    static let cardRadius: CGFloat = 22
+    static let spacing: CGFloat = 8
+    static let cardRadius: CGFloat = 20
     /// The status and phone list cards, a little rounder than the rest.
-    static let panelRadius: CGFloat = 24
-    static let cardPadding = EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14)
-    static let avatarSize: CGFloat = 44
-    static let badgeSize: CGFloat = 22
-    static let titleFont = Font.system(size: 14, weight: .semibold)
+    static let panelRadius: CGFloat = 22
+    static let cardPadding = EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
+    /// Notification Center's icon size.
+    static let avatarSize: CGFloat = 32
+    static let badgeSize: CGFloat = 16
+    static let titleFont = Font.system(size: 13, weight: .semibold)
     static let bodyFont = Font.system(size: 13)
-    static let timeFont = Font.system(size: 12)
-    static let sectionFont = Font.system(size: 15, weight: .bold)
+    static let timeFont = Font.system(size: 11)
+    static let sectionFont = Font.system(size: 13, weight: .bold)
     /// The hover actions' column: wide enough for "Copy 739104".
-    static let actionsWidth: CGFloat = 112
+    static let actionsWidth: CGFloat = 96
 }
 
 extension EnvironmentValues {
@@ -179,6 +180,9 @@ struct GlassTitleRow<Trailing: View>: View {
                 if let open {
                     Button(action: open) { label }
                         .buttonStyle(.plain)
+                        // Not where focus lands when the menu opens: it drew a
+                        // focus ring round the phone's name.
+                        .focusable(false)
                         .help(String(localized: "Open \(title) in Pairfoil"))
                 } else {
                     label
@@ -193,7 +197,7 @@ struct GlassTitleRow<Trailing: View>: View {
 
     private var label: some View {
         Text(title)
-            .font(.system(size: 24, weight: .bold))
+            .font(.system(size: 20, weight: .bold))
             .lineLimit(1)
             .accessibilityAddTraits(.isHeader)
     }
@@ -230,14 +234,14 @@ struct GlassStatusCard: View {
     let closeMenu: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             GlassPauseBanner()
             Button(action: open) {
                 HStack(spacing: 12) {
-                    GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected)
+                    GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 32)
                     VStack(alignment: .leading, spacing: 2) {
                         statusTitle
-                            .font(.system(size: 15, weight: .bold))
+                            .font(.system(size: 13, weight: .bold))
                             .foregroundStyle(.primary)
                         connectionLine
                     }
@@ -300,7 +304,7 @@ struct GlassStatusCard: View {
     private func battery(_ percent: Int) -> some View {
         VStack(alignment: .trailing, spacing: 1) {
             Text(MenuBarIcon.batteryText(percent))
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
             if device.isCharging {
@@ -385,13 +389,13 @@ struct GlassRoundAction: View {
     var body: some View {
         VStack(spacing: 5) {
             let label = Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .medium))
-                .frame(width: 28, height: 28)
+                .font(.system(size: 14, weight: .medium))
+                .frame(width: 24, height: 24)
             Group {
                 if #available(macOS 26.0, *), isOn {
                     // The system's padding round the symbol, kept by hand
                     // where the plain style drops it.
-                    Button(action: action) { label.frame(width: 44, height: 44).contentShape(.circle) }
+                    Button(action: action) { label.frame(width: 36, height: 36).contentShape(.circle) }
                         .glassMenuButton(prominent: true, in: .circle)
                 } else {
                     Button(action: action) { label }
@@ -399,7 +403,7 @@ struct GlassRoundAction: View {
                 }
             }
             .buttonBorderShape(.circle)
-            .controlSize(.large)
+            .controlSize(.regular)
             .accessibilityLabel(Text(title))
             Text(title)
                 .font(.system(size: 11, weight: .semibold))

@@ -108,8 +108,10 @@ struct PopoverNotificationsSection: View {
                     for (device, item) in all where item.isDismissable { device.dismiss(item) }
                 }
                 ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
+                    let own = item.imageIsGlyph ? item.imageData : nil
                     PopoverNotificationRow(item: item,
-                                           glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item),
+                                           glyph: item.isFromSystem ? own : (device.glyph(for: item) ?? own),
+                                           picture: item.imageIsGlyph ? nil : item.imageData,
                                            chip: scope.chip(for: device.id)) {
                         open(device, .notifications)
                     }

@@ -132,6 +132,9 @@ struct PopoverNotificationRow: View {
     let item: PhoneNotification
     /// The app's glyph, as the window shows beside the app's name.
     var glyph: Data?
+    /// The picture the notification came with, for an app whose glyph
+    /// hasn't been seen: better than its initial.
+    var picture: Data?
     var chip: PhoneChip.Info?
     let open: () -> Void
 
@@ -144,10 +147,12 @@ struct PopoverNotificationRow: View {
         PopoverRow(focusID: "notification-\(item.id)",
                    accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
                    accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
-                   alignment: .top,
+                   alignment: item.code == nil ? .center : .top,
                    action: open) {
-            HStack(alignment: .top, spacing: 10) {
-                AppGlyphIcon(appName: item.appName, glyph: glyph)
+            // Centred beside two lines; at the top once a code button
+            // makes the row taller.
+            HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
+                AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
                 VStack(alignment: .leading, spacing: 1) {
                     RowTitleLine(title: item.displayTitle, date: item.date, chip: chip)
                     Text(subtitle)
@@ -169,6 +174,7 @@ struct PopoverNotificationRow: View {
 struct AppGlyphIcon: View {
     let appName: String
     let glyph: Data?
+    var picture: Data?
 
     var body: some View {
         Group {
@@ -178,6 +184,12 @@ struct AppGlyphIcon: View {
                     .resizable()
                     .scaledToFit()
                     .padding(PopoverMetrics.iconSize * 0.22)
+            } else if let image = picture.flatMap(NSImage.init(data:)) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+                    .clipShape(.rect(cornerRadius: 7, style: .continuous))
             } else if let initial = appName.first(where: \.isLetter) {
                 // Until the phone sends the app's glyph.
                 Text(String(initial).uppercased())

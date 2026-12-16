@@ -43,7 +43,7 @@ struct AddPhoneSheet: View {
     @State private var isConnectingByAddress = false
     @State private var connectAfterDiagnostics = false
 
-    static let size = CGSize(width: 500, height: 480)
+    static let size = CGSize(width: 500, height: 400)
 
     private var step: AddPhoneStep {
         guard let flow else { return .getApp }
@@ -62,7 +62,7 @@ struct AddPhoneSheet: View {
             ScrollView {
                 page
                     .padding(.horizontal, 32)
-                    .padding(.top, 28)
+                    .padding(.top, 14)
                     .padding(.bottom, 16)
                     .frame(maxWidth: .infinity)
             }
@@ -167,7 +167,7 @@ struct AddPhoneSheet: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let id = flow?.unansweredPhone(at: step) {
                     let name = device(id)?.name ?? String(localized: "The phone")
-                    Label("\(name) didn’t accept. Try again, and tap Accept on the phone.", systemImage: "exclamationmark.triangle.fill")
+                    Label("\(name) didn’t pair. Try again, then tap Accept in KDE Connect’s notification on the phone.", systemImage: "exclamationmark.triangle.fill")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .symbolRenderingMode(.multicolor)
@@ -218,7 +218,7 @@ struct AddPhoneSheet: View {
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(.white, .green)
         }
-        .padding(.top, 48)
+        .padding(.top, 24)
     }
 
     // MARK: Footer

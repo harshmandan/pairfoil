@@ -105,6 +105,26 @@ final class GlassMenuController: NSObject {
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.renderIcon() }
             })
+        #if DEBUG
+        // For checking the real blur on screen from a script: shows the menu
+        // without making it key, so nobody's focus moves, and hides it.
+        // `PairfoilDebugGlassMenu` with object "show" or "hide".
+        observers.append(DistributedNotificationCenter.default().addObserver(
+            forName: .init("PairfoilDebugGlassMenu"), object: nil, queue: .main) { [weak self] note in
+                let shows = (note.object as? String) == "show"
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if shows {
+                        self.place()
+                        self.state.openings += 1
+                        self.panel.alphaValue = 1
+                        self.panel.orderFrontRegardless()
+                    } else {
+                        self.panel.orderOut(nil)
+                    }
+                }
+            })
+        #endif
         // Files dropped on the icon go to the phone, as before.
         _ = MenuBarDropView.install(appModel: appModel)
         // The panel is kept, so the stack is laid out and measured before
@@ -149,7 +169,16 @@ final class GlassMenuController: NSObject {
         let host = NSHostingView(rootView: root)
         // The controller sizes the window; the stack only reports its height.
         host.sizingOptions = []
-        panel.contentView = host
+        // The blur behind the stack is the window's root view, with the
+        // SwiftUI stack inside it: only there does a behind-window blur
+        // really blur the desktop, and the cards' glass then blurs that.
+        let halo = HaloBackdrop.makeEffectView(feather: GlassMenuRoot.haloMargin, topFeather: GlassMenuRoot.topInset)
+        host.frame = halo.bounds
+        host.autoresizingMask = [.width, .height]
+        // The blur is drawn light; the cards follow the system's appearance.
+        host.appearance = NSApp.effectiveAppearance
+        halo.addSubview(host)
+        panel.contentView = halo
         panel.onCancel = { [weak self] in self?.close() }
         observeHeight()
         return panel

@@ -59,7 +59,7 @@ struct GlassMenuRoot: View {
             if scrolls {
                 let overflows = state.contentHeight > state.maxHeight
                 ScrollView(.vertical) {
-                    stack
+                    stack(showsFooter: !overflows)
                         // Room for the last cards to scroll clear of the fade.
                         .padding(.bottom, overflows ? Self.bottomFade : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -85,6 +85,12 @@ struct GlassMenuRoot: View {
                         Color.black
                     }
                 }
+                // Pinned over the fade while the cards scroll under them.
+                .overlay(alignment: .bottom) {
+                    if overflows {
+                        GlassMenuFooter(actions: actions).padding(.bottom, Self.bottomFade / 2)
+                    }
+                }
             } else {
                 stack
             }
@@ -99,15 +105,28 @@ struct GlassMenuRoot: View {
         // (the title, then ⋯): Notification Center draws none either.
         .focusEffectDisabled()
         .background {
-            HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
-                // A click on the halo, outside every card, closes the menu.
-                .contentShape(.rect)
-                .onTapGesture(perform: actions.close)
+            // On screen the blur is the panel's own AppKit root view (see
+            // GlassMenuController): from inside SwiftUI's layers a
+            // behind-window blur draws no blur at all. Captures, which have
+            // no desktop, draw it here over their picture.
+            Group {
+                if blending == .withinWindow {
+                    HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
+                } else {
+                    Color.clear
+                }
+            }
+            // A click on the halo, outside every card, closes the menu.
+            .contentShape(.rect)
+            .onTapGesture(perform: actions.close)
         }
     }
 
-    private var stack: some View {
-        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab)
+    private var stack: some View { stack(showsFooter: true) }
+
+    private func stack(showsFooter: Bool) -> some View {
+        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab,
+                       showsFooter: showsFooter)
             .frame(width: GlassMetrics.width)
             .padding(.horizontal, Self.haloMargin)
             .padding(.top, Self.topInset)
@@ -126,10 +145,16 @@ struct GlassMenuStack: View {
     @State private var clipboardPreview: String?
     @State private var clipboardChangeCount: Int?
 
-    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all) {
+    /// Off while the stack scrolls: the buttons are then pinned at the
+    /// bottom of the window instead, as Notification Center's Edit Widgets.
+    var showsFooter = true
+
+    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all,
+         showsFooter: Bool = true) {
         self.appModel = appModel
         self.state = state
         self.actions = actions
+        self.showsFooter = showsFooter
         _tab = State(initialValue: initialTab)
     }
 
@@ -168,7 +193,7 @@ struct GlassMenuStack: View {
                 GlassTitleRow(String(localized: "Pairfoil")) { EmptyView() }
                 noPhoneCard
             }
-            footer
+            if showsFooter { GlassMenuFooter(actions: actions).padding(.top, 6) }
         }
         // The More menu's key equivalents only work while it's open; these
         // keep ⌘, and ⌘Q working whenever the menu has focus.
@@ -281,20 +306,6 @@ struct GlassMenuStack: View {
                         actions: PopoverMoreActions(pairPhone: pairPhone, openPairfoil: actions.openMainWindow,
                                                     openSettings: actions.openSettings),
                         isGlass: true)
-    }
-
-    /// Open Pairfoil and Settings, as Notification Center's Edit Widgets.
-    private var footer: some View {
-        HStack(spacing: 10) {
-            Button("Open Pairfoil", action: actions.openMainWindow)
-                .glassMenuButton()
-            Button("Settings", action: actions.openSettings)
-                .glassMenuButton()
-        }
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 6)
     }
 
     private var noPhoneCard: some View {
@@ -598,5 +609,22 @@ enum GlassMenuFeed {
                                                        contacts: device.contacts) == threadId
             }
         }
+    }
+}
+
+/// Open Pairfoil and Settings, as Notification Center's Edit Widgets.
+struct GlassMenuFooter: View {
+    let actions: GlassMenuActions
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button("Open Pairfoil", action: actions.openMainWindow)
+                .glassMenuButton()
+            Button("Settings", action: actions.openSettings)
+                .glassMenuButton()
+        }
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .frame(maxWidth: .infinity)
     }
 }

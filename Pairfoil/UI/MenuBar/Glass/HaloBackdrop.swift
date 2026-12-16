@@ -12,9 +12,10 @@ import AppKit
 import SwiftUI
 
 struct HaloBackdrop: View {
-    /// The mask's peak: the blur at most this strong, through the mask,
-    /// which a behind-window blur honours.
-    static let strength: CGFloat = 0.85
+    /// The mask's peak. Keep it at 1: macOS blurs behind a window only
+    /// where its mask is fully opaque, and below that draws the tint alone,
+    /// with the desktop sharp through it.
+    static let strength: CGFloat = 1
 
     /// How far the blur fades out at the sides and the bottom.
     var feather: CGFloat
@@ -41,17 +42,8 @@ private struct HaloBlur: NSViewRepresentable {
     let blending: NSVisualEffectView.BlendingMode
 
     func makeNSView(context: Context) -> FeatheredEffectView {
-        let view = FeatheredEffectView()
-        // The lightest blur the system has, in its light variant:
-        // Notification Center's backdrop softens and pales the desktop, it
-        // doesn't grey it out. Never alphaValue: below 1, macOS stops
-        // blurring behind the window and only washes it.
-        view.material = .fullScreenUI
-        view.appearance = NSAppearance(named: .aqua)
-        view.state = .active
+        let view = HaloBackdrop.makeEffectView(feather: feather, topFeather: topFeather)
         view.blendingMode = blending
-        view.feather = feather
-        view.topFeather = topFeather
         return view
     }
 
@@ -59,6 +51,25 @@ private struct HaloBlur: NSViewRepresentable {
         view.blendingMode = blending
         view.feather = feather
         view.topFeather = topFeather
+    }
+}
+
+extension HaloBackdrop {
+    /// The blur view itself, for the panel's root.
+    @MainActor static func makeEffectView(feather: CGFloat, topFeather: CGFloat) -> FeatheredEffectView {
+        let view = FeatheredEffectView()
+        // The lightest blur the system has, in its light variant:
+        // Notification Center's backdrop softens and pales the desktop, it
+        // doesn't grey it out. Never alphaValue: below 1, macOS stops
+        // blurring behind the window and only washes it.
+        view.material = .fullScreenUI
+
+        view.appearance = NSAppearance(named: .aqua)
+        view.state = .active
+        view.blendingMode = .behindWindow
+        view.feather = feather
+        view.topFeather = topFeather
+        return view
     }
 }
 
@@ -76,6 +87,7 @@ final class FeatheredEffectView: NSVisualEffectView {
 
     private func updateMask() {
         maskedSize = bounds.size
+
         guard bounds.width > 0, bounds.height > 0 else { return }
         let size = bounds.size
         let (feather, topFeather) = (feather, topFeather)

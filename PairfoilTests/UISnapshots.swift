@@ -192,9 +192,6 @@ import ScreenCaptureKit
         try await render(DevicesSettings(viewModel: SettingsViewModel(isMock: true), page: .constant(nil), appModel: model()),
                          size: CGSize(width: 600, height: 400), dark: false,
                          to: dir.appendingPathComponent("empty-settings-devices-light.png"))
-        try await render(PairPhoneSheet(appModel: model(nearby: [.mockAvailablePhone(), pairing])),
-                         size: CGSize(width: 460, height: 420), dark: false, titled: false,
-                         to: dir.appendingPathComponent("empty-settings-pair-sheet-light.png"))
         try await render(GeneralSettings(viewModel: SettingsViewModel(isMock: true)), size: CGSize(width: 600, height: 1900),
                          dark: false, to: dir.appendingPathComponent("empty-settings-general-light.png"))
     }
@@ -208,88 +205,78 @@ import ScreenCaptureKit
         let dir = URL(fileURLWithPath: Self.outputDirectory!)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
-        let pixel = DeviceViewModel(id: "mock_pixel", name: "Pixel 9", deviceType: .phone, status: .available)
-        func model(nearby: [DeviceViewModel] = [], away: [DeviceViewModel] = [], searching: Bool = false) -> PairfoilAppModel {
+        func connected(_ devices: [DeviceViewModel]) -> PairfoilAppModel {
             let model = PairfoilAppModel.mockEmpty()
-            model.availableDevices = nearby
-            model.offlineDevices = away
-            model.lookingDuration = searching ? .seconds(60) : .zero
-            if searching { model.showLooking() }
-            return model
-        }
-        func pairing() -> DeviceViewModel {
-            let phone = DeviceViewModel.mockAvailablePhone()
-            phone.isAwaitingPairing = true
-            phone.pairingVerificationKey = "54DC916E"
-            return phone
-        }
-        func connected() -> PairfoilAppModel {
-            let model = PairfoilAppModel.mockEmpty()
-            model.connectedDevices = [.mockConnectedPhone()]
+            model.connectedDevices = devices
             model.devicesChanged()
             model.recountWaiting()
             return model
+        }
+        func onePhone() -> PairfoilAppModel { connected([.mockConnectedPhone()]) }
+        func fourPhones() -> PairfoilAppModel {
+            let extra = [("mock_pixel8", "Pixel 8a"), ("mock_nothing", "Nothing Phone (2)")].map { id, name in
+                let phone = DeviceViewModel(id: id, name: name, deviceType: .phone)
+                phone.batteryPercent = 64
+                phone.networkType = "Wi-Fi"
+                return phone
+            }
+            return connected([.mockConnectedPhone(), .mockConnectedTablet()] + extra)
+        }
+        func paused() -> PairfoilAppModel {
+            PairfoilPause.shared.pause(for: 48 * 60)
+            return onePhone()
         }
         func identityProblem() -> PairfoilAppModel {
             let model = PairfoilAppModel.mockEmpty()
             model.identityProblem = "Pairfoil couldn't read its identity from the keychain."
             return model
         }
-        let two = { [DeviceViewModel.mockAvailablePhone(), pixel] }
-        // No phone paired yet, and the phone asking is also in the nearby
-        // list, as it is when someone pairs from the phone first.
-        func firstRequest() -> PairfoilAppModel {
-            let model = model(nearby: [pixel], searching: true)
-            model.incomingPairRequest = PairRequestViewModel(
-                id: "mock_pixel", deviceName: "Pixel 9", deviceType: .phone,
-                fingerprint: "a4:1f:9c:22", verificationKey: "54DC916E")
+        func away() -> PairfoilAppModel {
+            let model = PairfoilAppModel.mockEmpty()
+            model.offlineDevices = [.mockOfflinePhone()]
             return model
         }
+        defer { PairfoilPause.shared.resume() }
 
-        // (state, model, height, row drawn as hovered)
-        let popovers: [(String, () -> PairfoilAppModel, CGFloat, String?)] = [
-            ("1-searching", { model(searching: true) }, 380, nil),
-            ("2-searching-one-found", { model(nearby: [pixel], searching: true) }, 420, nil),
-            ("3-searching-two-found", { model(nearby: two(), searching: true) }, 460, nil),
-            ("4-done-two-found", { model(nearby: two()) }, 460, nil),
-            ("5-done-none-found", { model() }, 380, nil),
-            ("6-hover-phone", { model(nearby: two()) }, 460, "nearby-mock_pixel"),
-            ("7-hover-footer", { model(nearby: two()) }, 460, "Open Pairfoil"),
-            ("8-pairing", { model(nearby: [pairing()]) }, 440, nil),
-            ("9-away", { model(away: [.mockOfflinePhone()]) }, 420, nil),
-            // A request opens its own window; the menu shows the rest as usual.
-            ("10-pair-request-open", firstRequest, 560, nil),
-            ("11-connected", connected, 900, nil),
-            ("12-connected-hover-header", connected, 900, "header"),
-            ("13-several", { PairfoilAppModel.mock() }, 980, nil),
-            ("14-keychain-problem", identityProblem, 380, nil),
+        // (state, model, tab, row drawn as hovered)
+        let popovers: [(String, () -> PairfoilAppModel, PopoverTab, String?)] = [
+            ("1-no-phone", { .mockEmpty() }, .all, nil),
+            ("2-one-phone", onePhone, .all, nil),
+            ("3-hover-row", onePhone, .all, "header"),
+            ("4-paused", paused, .all, nil),
+            ("5-away", away, .all, nil),
+            ("6-two-phones-all", { .mock() }, .all, nil),
+            ("7-two-phones-phone-tab", { .mock() }, .phone("mock_phone"), nil),
+            ("8-four-phones", fourPhones, .all, nil),
+            ("9-keychain-problem", identityProblem, .all, nil),
         ]
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
-            for (name, make, _, hovered) in popovers {
-                let menu = MenuBarView(appModel: make()).environment(\.forcedHighlight, hovered)
+            for (name, make, tab, hovered) in popovers {
+                let menu = MenuBarView(appModel: make(), initialTab: tab).environment(\.forcedHighlight, hovered)
                 let size = MenuCapture.size(of: menu, dark: dark)
                 try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                                  to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
+                PairfoilPause.shared.resume()
             }
 
-            let windows: [(String, () -> PairfoilAppModel, String?)] = [
-                ("1-searching", { model(searching: true) }, nil),
-                ("2-two-found", { model(nearby: two(), searching: true) }, nil),
-                ("3-hover-pair", { model(nearby: two(), searching: true) }, "Pixel 9"),
-                ("4-pairing", { model(nearby: [pairing(), pixel], searching: true) }, nil),
+            // Add Phone: each step.
+            let nearby = PairfoilAppModel.mock()
+            let awaiting = PairfoilAppModel.mock()
+            awaiting.availableDevices[0].isAwaitingPairing = true
+            awaiting.availableDevices[0].pairingVerificationKey = "54DC916E"
+            let steps: [(String, PairfoilAppModel, AddPhoneFlow?)] = [
+                ("1-get-app", .mockEmpty(), nil),
+                ("2-choose", nearby, AddPhoneFlow(pairedIds: nearby.pairedDevices.map(\.id), nearbyCount: 1)),
+                ("3-confirm", awaiting, AddPhoneFlow(pairedIds: awaiting.pairedDevices.map(\.id), nearbyCount: 1)),
+                ("4-done", .mock(), AddPhoneFlow(pairedIds: [], nearbyCount: 1)),
             ]
-            for (name, make, hovered) in windows {
-                try await render(MainWindowView(appModel: make()).environment(\.forcedHighlight, hovered),
-                                 size: CGSize(width: 1100, height: 1000), dark: dark,
-                                 to: dir.appendingPathComponent("catalogue-window-\(name)-\(look).png"))
-                let sheet = PairPhoneSheet(appModel: make()).environment(\.forcedHighlight, hovered)
-                try await render(sheet, size: fittingSize(of: sheet), dark: dark, titled: false,
-                                 to: dir.appendingPathComponent("catalogue-pairsheet-\(name)-\(look).png"))
+            for (name, model, flow) in steps {
+                try await render(AddPhoneSheet(appModel: model, initialFlow: flow), size: CGSize(width: 500, height: 480),
+                                 dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-addphone-\(name)-\(look).png"))
             }
-            try await render(MainWindowView(appModel: .mock(), initialSection: .overview),
-                             size: CGSize(width: 1100, height: 720), dark: dark,
-                             to: dir.appendingPathComponent("catalogue-window-5-paired-\(look).png"))
+            try await render(MainWindowView(appModel: .mockEmpty()), size: CGSize(width: 1100, height: 760), dark: dark,
+                             to: dir.appendingPathComponent("catalogue-addphone-5-first-run-\(look).png"))
         }
     }
 
@@ -312,8 +299,9 @@ import ScreenCaptureKit
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
             for (index, section) in DeviceSection.allCases.enumerated() {
+                // As tall as the design's overview frame, which scrolls.
                 try await render(MainWindowView(appModel: .mock(), initialSection: section),
-                                 size: CGSize(width: 1100, height: 720), dark: dark,
+                                 size: CGSize(width: 1100, height: 860), dark: dark,
                                  to: file("phone-\(index + 1)-\(section.rawValue)", look))
             }
             if let phone = PairfoilAppModel.mock().connectedDevices.first(where: { $0.id == "mock_phone" }) {
@@ -325,14 +313,19 @@ import ScreenCaptureKit
             try await render(MainWindowView(appModel: offline), size: CGSize(width: 1100, height: 720), dark: dark,
                              to: file("phone-8-away", look))
 
-            let withPhotos = MenuBarView(appModel: .mock())
+            let photosModel = PairfoilAppModel.mockEmpty()
+            photosModel.connectedDevices = [.mockConnectedPhone()]
+            photosModel.devicesChanged()
+            let withPhotos = MenuBarView(appModel: photosModel)
             try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
-                             dark: dark, titled: false, to: file("menubar-15-recent-photos", look))
+                             dark: dark, titled: false, to: file("menubar-10-recent-photos", look))
 
             let tabs: [(String, AnyView, CGFloat)] = [
-                ("1-general", AnyView(GeneralSettings(viewModel: .mock())), 1900),
+                ("1-general", AnyView(GeneralSettings(viewModel: .mock())), 1500),
                 ("2-devices", AnyView(DevicesSettings(viewModel: .mock(), page: .constant(nil))), 500),
-                ("3-device-page", AnyView(DevicesSettings(viewModel: .mock(), page: .constant("mock_phone"))), 2700),
+                ("3-device-page", AnyView(DevicesSettings(viewModel: .mock(), page: .constant("mock_phone"))), 1800),
+                ("3b-device-page-on-mac", AnyView(DevicesSettings(viewModel: .mock(), page: .constant("mock_phone"),
+                                                                  initialSide: .onThisMac)), 1000),
                 ("4-notifications", AnyView(NotificationsSettings(viewModel: .mock())), 1100),
                 ("5-files", AnyView(FilesSettings(viewModel: .mock())), 600),
                 ("6-network", AnyView(NetworkSettings(viewModel: .mock())), 1000),

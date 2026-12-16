@@ -18,12 +18,14 @@ struct DevicesSettings: View {
     /// Nearby phones and pairing, for Pair a Phone. The live model unless
     /// demo data is given.
     var appModel: PairfoilAppModel = .shared
+    /// Which half of a phone's page opens, for screenshots.
+    var initialSide: DeviceSettingsSide = .fromPhone
 
     var body: some View {
         // Read each time, not kept: the page must see the stored device as
         // it is after the last switch, and go when it's unpaired.
         if let page, let device = viewModel.pairedDevices.first(where: { $0.deviceId == page }) {
-            DeviceSettingsPage(viewModel: viewModel, device: device) { self.page = nil }
+            DeviceSettingsPage(viewModel: viewModel, device: device, initialSide: initialSide) { self.page = nil }
         } else {
             list
         }
@@ -136,7 +138,14 @@ struct DeviceSettingsPage: View {
     let device: PairedDevice
     let back: () -> Void
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
-    @State private var side: DeviceSettingsSide = .fromPhone
+    @State private var side: DeviceSettingsSide
+
+    init(viewModel: SettingsViewModel, device: PairedDevice, initialSide: DeviceSettingsSide = .fromPhone, back: @escaping () -> Void) {
+        self.viewModel = viewModel
+        self.device = device
+        self.back = back
+        _side = State(initialValue: initialSide)
+    }
     @State private var deviceToUnpair: PairedDevice?
     @State private var choosingPhotoFolders = false
 

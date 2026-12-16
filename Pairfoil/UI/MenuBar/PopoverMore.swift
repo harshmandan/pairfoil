@@ -67,15 +67,14 @@ struct PopoverMoreMenu: View {
         if pause.isPaused {
             Button("Resume Notifications") { pause.resume() }
         } else if canPause {
+            // The same choices as Settings › General, from one list.
             Menu("Pause Notifications") {
-                Button("For 1 Hour") { pause.pause(for: 3600) }
-                // Only while there's an evening still to come today.
-                if PauseState.thisEvening(after: .now) != nil {
-                    Button("Until This Evening") { pause.pauseUntilThisEvening() }
+                ForEach(PauseChoice.available(at: .now)) { choice in
+                    if choice == .untilResumed { Divider() }
+                    Button(choice.title) {
+                        if let end = choice.end(after: .now) { pause.pause(until: end) }
+                    }
                 }
-                Button("Until Tomorrow Morning") { pause.pauseUntilTomorrow() }
-                Divider()
-                Button("Until I Resume") { pause.pauseIndefinitely() }
             }
         }
     }

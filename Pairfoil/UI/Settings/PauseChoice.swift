@@ -16,8 +16,8 @@ nonisolated enum PauseChoice: String, CaseIterable, Identifiable, Sendable {
 
     var id: Self { self }
 
-    /// The hour "this evening" means: when the working day is over.
-    static let eveningHour = 18
+    /// The hour "this evening" means, as PairfoilPause has it.
+    static var eveningHour: Int { PauseState.eveningHour }
 
     var title: String {
         switch self {
@@ -35,14 +35,11 @@ nonisolated enum PauseChoice: String, CaseIterable, Identifiable, Sendable {
         case .oneHour:
             return now.addingTimeInterval(3600)
         case .thisEvening:
-            guard let evening = calendar.date(bySettingHour: Self.eveningHour, minute: 0, second: 0, of: now),
-                  evening > now else { return nil }
-            return evening
+            return PauseState.thisEvening(after: now, calendar: calendar)
         case .tomorrowMorning:
             return PauseState.tomorrowMorning(after: now, calendar: calendar)
         case .untilResumed:
-            // The pause is a saved end time; one this far off never comes.
-            return .distantFuture
+            return PauseState.indefinitely
         }
     }
 

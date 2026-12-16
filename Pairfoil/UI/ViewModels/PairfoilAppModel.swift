@@ -492,7 +492,9 @@ final class PairfoilAppModel {
 
     /// Sets `waitingCount`, and the Dock badge with it, when the count moved.
     func recountWaiting() {
-        let count = connectedDevices.reduce(0) { $0 + $1.notifications.count + $1.unreadMessageCount }
+        // A text's notification is the unread text itself: counted once,
+        // under texts, as the window and menu bar list it.
+        let count = connectedDevices.reduce(0) { $0 + $1.windowNotifications.count + $1.unreadMessageCount }
         guard count != waitingCount else { return }
         waitingCount = count
         DockPresence.setBadge(count)

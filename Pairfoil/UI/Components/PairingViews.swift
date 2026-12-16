@@ -155,60 +155,6 @@ struct PhoneSearchButton: View {
     }
 }
 
-/// Settings › Devices › Pair a Phone…: nearby phones to pair with, a
-/// pairing request from a phone, Connect by Address, and how to start from
-/// the phone. Made of the same pieces as the menu bar's.
-struct PairPhoneSheet: View {
-    let appModel: PairfoilAppModel
-    @Environment(\.dismiss) private var dismiss
-    /// The phones paired when the sheet opened, to tell which pair while
-    /// it's open.
-    @State private var pairedBefore: Set<String>?
-    @State private var isConnectingByAddress = false
-
-    private var newlyPaired: [DeviceViewModel] {
-        guard let pairedBefore else { return [] }
-        return appModel.pairedDevices.filter { !pairedBefore.contains($0.id) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Pair a Phone")
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Text(PairingHelp.howTo)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let request = appModel.incomingPairRequest {
-                PairRequestPanel(request: request, appModel: appModel)
-            }
-
-            ForEach(newlyPaired) { device in
-                Label("Paired with \(device.name)", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-            }
-
-            NearbyPhonesSection(appModel: appModel)
-
-            HStack {
-                Button("Connect by Address…") { isConnectingByAddress = true }
-                Spacer()
-                Button(newlyPaired.isEmpty ? "Cancel" : "Done") { dismiss() }
-                    .keyboardShortcut(newlyPaired.isEmpty ? .cancelAction : .defaultAction)
-            }
-        }
-        .padding(24)
-        .frame(width: 460)
-        .onAppear { pairedBefore = Set(appModel.pairedDevices.map(\.id)) }
-        .sheet(isPresented: $isConnectingByAddress) {
-            ConnectByIPSheet { await appModel.addManualPeer(address: $0) }
-        }
-    }
-}
-
 /// A phone asking to pair, in a window: who, the code to compare, and
 /// Decline and Pair. The menu bar shows the same request as menu rows.
 struct PairRequestPanel: View {

@@ -41,8 +41,10 @@ struct MenuBarView: View {
     /// openings, as the popover is.
     @State private var tab: PopoverTab = .all
 
-    init(appModel: PairfoilAppModel) {
+    /// `initialTab` is for screenshots; the popover itself starts on All.
+    init(appModel: PairfoilAppModel, initialTab: PopoverTab = .all) {
         self.appModel = appModel
+        _tab = State(initialValue: initialTab)
     }
 
     /// Tabs only make sense with a choice to make.

@@ -17,7 +17,8 @@ struct UIStateTests {
     @Test func countsWhatsWaitingAcrossConnectedPhones() throws {
         let model = PairfoilAppModel.mock()
         let phone = try #require(model.connectedDevices.first { $0.id == "mock_phone" })
-        let expected = phone.notifications.count + phone.unreadMessageCount
+        // A texting app's notification is the unread text: counted once.
+        let expected = phone.windowNotifications.count + phone.unreadMessageCount
         #expect(expected > 0)
         #expect(model.waitingCount == expected)
 

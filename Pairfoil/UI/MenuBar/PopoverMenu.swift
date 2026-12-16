@@ -3,8 +3,8 @@
 //  Pairfoil
 //
 //  The popover's pieces, after macOS's own menu bar menus (Wi-Fi,
-//  Bluetooth, Control Center): rows that take a soft grey highlight on
-//  hover or keyboard focus, section titles with a count and a text link at
+//  Bluetooth, Control Center): rows that take the accent-coloured highlight
+//  with white text on hover or keyboard focus, as menu items do, section titles with a count and a text link at
 //  their trailing edge, and one thin separator under the phone and its
 //  quick actions. In a menu the row is the control, so rows are plain
 //  buttons, not bordered ones.
@@ -35,8 +35,9 @@ enum PopoverMetrics {
     static let statusFont = Font.system(size: 11.5)
     static let sectionTitleFont = Font.system(size: 13, weight: .bold)
     static let linkFont = Font.system(size: 11.5, weight: .medium)
-    /// The hover and focus fill, as the Wi-Fi and Bluetooth menus' rows have.
-    static let highlight = Color.primary.opacity(0.1)
+    /// The hover and focus fill: the accent colour, as NSMenu highlights
+    /// an item (the owner asked for this over a grey fill).
+    static let highlight = Color(nsColor: .controlAccentColor)
 }
 
 /// A section's title ("Messages") with, at the trailing edge, a grey count
@@ -158,6 +159,9 @@ struct PopoverRow<Content: View, Trailing: View>: View {
                 content
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
+                    // White on the accent fill; secondary text follows as a
+                    // lighter white, as in a menu.
+                    .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             }
             .buttonStyle(.plain)
             // On the button, which is what the key equivalent presses.

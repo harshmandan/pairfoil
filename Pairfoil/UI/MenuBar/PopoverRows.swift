@@ -16,7 +16,7 @@ private struct RowTitleLine: View {
     let title: String
     let date: Date
     var chip: PhoneChip.Info?
-    /// Hidden while the row's × sits where the time is.
+    /// Hidden while the row's × sits over where the time is.
     var hidesDate = false
 
     var body: some View {
@@ -200,13 +200,13 @@ struct PopoverNotificationRow: View {
             }
             // As a message row: the actions on a line under the text, on hover.
             .footer(actionsFooter)
-            // Dismiss as a macOS banner's ×, where the time is, which hides
-            // meanwhile: inside the row, so nothing clips or covers it.
+            // Dismiss as a macOS banner's ×: on the highlight's top trailing
+            // corner, partly outside it. A little more in than centred, so it
+            // stays clear of the section header's Clear above the first row.
             .overlay(alignment: .topTrailing) {
                 if showsDismiss {
                     PopoverDismissButton(action: dismiss)
-                        .padding(.trailing, PopoverMetrics.contentInset)
-                        .padding(.top, 4)
+                        .offset(x: PopoverDismissButton.size / 2 - 2, y: -PopoverDismissButton.size / 2 + 5)
                 }
             }
             .onHover { isHovering = $0 }
@@ -295,25 +295,30 @@ struct PopoverHoverButton: View {
     }
 }
 
-/// Dismiss on the phone, as the × a macOS banner shows on hover. White,
-/// for the same reason as `PopoverHoverButton`.
+/// Dismiss on the phone, as the × a macOS banner shows on hover: a round
+/// glass button with a grey ×, sitting on the card's corner.
 struct PopoverDismissButton: View {
+    static let size: CGFloat = 20
     let action: () -> Void
 
     var body: some View {
         let label = Image(systemName: "xmark")
-            .font(.system(size: 8, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 10, height: 10)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(.secondary)
+            .frame(width: Self.size, height: Self.size)
+            .contentShape(.circle)
         Group {
             if #available(macOS 26.0, *) {
-                Button(action: action) { label }.buttonStyle(.glass)
+                Button(action: action) { label }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
             } else {
-                Button(action: action) { label }.buttonStyle(.bordered)
+                Button(action: action) { label }
+                    .buttonStyle(.plain)
+                    .background(.regularMaterial, in: .circle)
+                    .overlay(Circle().strokeBorder(.separator, lineWidth: 0.5))
             }
         }
-        .buttonBorderShape(.circle)
-        .controlSize(.mini)
         .help("Dismiss on the phone")
         .accessibilityLabel("Dismiss on the phone")
     }

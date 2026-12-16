@@ -36,8 +36,6 @@ struct DeviceDetailView: View {
         // out. Notifications keeps it, with the count under it; Overview
         // draws its own, the phone and how it's doing.
         .toolbar(removing: showsTitle ? nil : .title)
-        // No band behind the toolbar: content runs up under it on every page.
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
     }
 
     /// Whether the toolbar shows the page's name.

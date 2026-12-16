@@ -72,6 +72,10 @@ actor PhotoLibrary {
     /// Thumbnails written since the cache was last trimmed: trimming walks
     /// every thumbnail, so not after each one.
     private var thumbnailsSinceTrim = 0
+    /// Videos AVFoundation couldn't make a frame of. Not asked again until
+    /// the app next starts: the answer won't change, and each try costs
+    /// the phone reads.
+    private var unreadableVideos = Set<String>()
 
     private final class Fetch {
         let task: Task<URL, Error>
@@ -192,12 +196,13 @@ actor PhotoLibrary {
 
     /// The photo's thumbnail on disk, made if needed: from the thumbnail
     /// in its first bytes, else from the whole photo when that's small
-    /// enough. Nil for videos and for photos no thumbnail can be made of.
-    /// Waits its turn behind newer requests; cancelled while waiting, it
-    /// costs nothing.
+    /// enough. A video's is a frame near its start, from the few ranges of
+    /// it that frame needs, with its length kept in the thumbnail. Nil for
+    /// photos and videos no thumbnail can be made of. Waits its turn behind
+    /// newer requests; cancelled while waiting, it costs nothing.
     func thumbnail(for photo: PhonePhoto) async throws -> URL? {
         if let cached = cachedThumbnail(for: photo) { return cached }
-        guard !photo.isVideo else { return nil }
+        if photo.isVideo, !VideoThumbnailer.canRead(photo) || unreadableVideos.contains(photo.cacheKey) { return nil }
         try await gate.enter()
         let result: Result<URL?, Error>
         do {
@@ -216,7 +221,22 @@ actor PhotoLibrary {
         defer { endUse() }
 
         var image: CGImage?
-        if let whole = cache.existing(cache.fileURL(for: photo)) {
+        var duration: Double?
+        if photo.isVideo {
+            let made: VideoThumbnailer.Made?
+            if let whole = cache.existing(cache.fileURL(for: photo)) {
+                made = await VideoThumbnailer.thumbnail(ofFileAt: whole)
+            } else {
+                made = try await VideoThumbnailer.thumbnail(of: photo, from: source)
+            }
+            try Task.checkCancellation()
+            guard let made else {
+                unreadableVideos.insert(photo.cacheKey)
+                return nil
+            }
+            image = made.image
+            duration = made.duration
+        } else if let whole = cache.existing(cache.fileURL(for: photo)) {
             image = PhotoThumbnailer.thumbnail(ofFileAt: whole)
         } else {
             if PhotoThumbnailer.mayHaveEmbeddedThumbnail(photo), photo.size > Int64(PhotoThumbnailer.headLength) {
@@ -231,7 +251,7 @@ actor PhotoLibrary {
                 if !kept.contains(photo.cacheKey) { cache.removeFile(for: photo) }
             }
         }
-        guard let image, let data = PhotoThumbnailer.jpegData(image), !isShutDown else { return nil }
+        guard let image, let data = PhotoThumbnailer.jpegData(image, videoDuration: duration), !isShutDown else { return nil }
         let url = cache.thumbnailURL(for: photo)
         try cache.store(data, at: url)
         thumbnailsSinceTrim += 1

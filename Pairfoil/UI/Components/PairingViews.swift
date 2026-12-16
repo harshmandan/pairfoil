@@ -2,10 +2,11 @@
 //  PairingViews.swift
 //  Pairfoil
 //
-//  The pieces every "no phone yet" state is built from: the nearby phones
-//  list, the search button that turns into a spinner only while a search
-//  runs, and the one-line how-to for pairing from the phone. The menu bar, the first-run page and Settings › Devices share
-//  them, so pairing looks and works the same wherever it starts.
+//  The pieces pairing is built from: the nearby phones list, the search
+//  button that turns into a spinner only while a search runs, and the
+//  one-line how-to for pairing from the phone. Add Phone (UI/AddPhone)
+//  and Settings › Devices share them, so pairing looks and works the same
+//  wherever it starts.
 //
 
 import SwiftUI

@@ -88,14 +88,13 @@ struct MainWindowView: View {
     var initialSection: DeviceSection?
     @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @State private var connectAfterDiagnostics = false
-    @State private var isPairing = false
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             // Bound straight to the model's route, the one place that says
             // where the window points.
             DeviceSidebar(appModel: appModel, selection: $appModel.route) {
-                isPairing = true
+                appModel.isShowingAddPhone = true
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 300)
         } detail: {
@@ -110,8 +109,8 @@ struct MainWindowView: View {
                 }
         }
         .frame(minWidth: 760, minHeight: 520)
-        // The same sheet as Settings › Devices, so pairing starts one way.
-        .sheet(isPresented: $isPairing) { PairPhoneSheet(appModel: appModel) }
+        // Every way into pairing opens this one sheet.
+        .sheet(isPresented: $appModel.isShowingAddPhone) { AddPhoneSheet(appModel: appModel) }
         .sheet(isPresented: $appModel.isShowingConnectByIP) {
             ConnectByIPSheet { await appModel.addManualPeer(address: $0) }
         }
@@ -170,8 +169,8 @@ struct MainWindowView: View {
                 onSelectSection: { appModel.show($0, of: device.id) }
             )
         } else if !appModel.hasPairedPhone {
-            // Also with phones nearby: the page lists them to pair, and
-            // it's where the window goes back to once the last is unpaired.
+            // Also with phones nearby: its Add Phone… lists them, and it's
+            // where the window goes back to once the last is unpaired.
             OnboardingView(appModel: appModel)
         } else {
             ContentUnavailableView("No Device Selected", systemImage: "iphone.gen3", description: Text("Choose a device in the sidebar."))
@@ -224,8 +223,8 @@ struct DeviceSidebar: View {
         }
         .toolbar {
             ToolbarItem {
-                Button("Pair a Phone…", systemImage: "plus", action: onPair)
-                    .help("Pair a phone")
+                Button("Add Phone…", systemImage: "plus", action: onPair)
+                    .help("Add a phone")
             }
         }
         .onChange(of: selection) {

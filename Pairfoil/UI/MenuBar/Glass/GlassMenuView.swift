@@ -2,8 +2,8 @@
 //  GlassMenuView.swift
 //  Pairfoil
 //
-//  The menu bar menu as a stack of Liquid Glass cards over a blurred halo,
-//  after Notification Center: the phone's name and ⋯ More on the backdrop,
+//  The menu bar menu as a stack of Liquid Glass cards, as Notification
+//  Center draws them, with nothing behind them: the phone's name and ⋯ More on the backdrop,
 //  its status card, then Messages, Notifications, Transfers, Now Playing
 //  and Recent Photos, each a title on the backdrop over its own cards,
 //  and Open Pairfoil and Settings as pills at the bottom. The same data
@@ -49,12 +49,18 @@ struct GlassMenuRoot: View {
     /// From the menu bar to the stack's top, as Notification Center.
     static let topInset: CGFloat = 8
     static var width: CGFloat { GlassMetrics.width + haloMargin * 2 }
+    /// How far the cards fade at the top and bottom once the stack scrolls.
+    static let topFade: CGFloat = 20
+    static let bottomFade: CGFloat = 56
 
     var body: some View {
         Group {
             if scrolls {
+                let overflows = state.contentHeight > state.maxHeight
                 ScrollView(.vertical) {
                     stack
+                        // Room for the last cards to scroll clear of the fade.
+                        .padding(.bottom, overflows ? Self.bottomFade : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                             state.contentHeight = height
                         }
@@ -62,6 +68,22 @@ struct GlassMenuRoot: View {
                 .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: state.contentHeight > 0 ? min(state.contentHeight, state.maxHeight) : state.maxHeight)
+                // As Notification Center when it's taller than the screen:
+                // the cards fade out under the menu bar and at the bottom
+                // instead of being cut off.
+                .mask {
+                    if overflows {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.topFade)
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                .frame(height: Self.bottomFade)
+                        }
+                    } else {
+                        Color.black
+                    }
+                }
             } else {
                 stack
             }
@@ -72,9 +94,15 @@ struct GlassMenuRoot: View {
         // buttons draw grey and the red badge loses its colour.
         .environment(\.controlActiveState, .key)
         .environment(\.appearsActive, true)
+        // No ring round whichever button takes focus when the menu opens
+        // (the title, then ⋯): Notification Center draws none either.
+        .focusEffectDisabled()
         .background {
-            HaloBackdrop(feather: Self.haloMargin, topFeather: Self.topInset, blending: blending)
-                // A click on the halo, outside every card, closes the menu.
+            // No backdrop: as in Notification Center, only the cards' glass
+            // blurs what's behind them. A grey halo under the stack read as
+            // a pane, not as cards. A click between or around the cards
+            // still closes the menu.
+            Color.clear
                 .contentShape(.rect)
                 .onTapGesture(perform: actions.close)
         }

@@ -12,9 +12,9 @@ import AppKit
 import SwiftUI
 
 struct HaloBackdrop: View {
-    /// How much of the blur shows: enough to soften what's behind, not to
-    /// cover it.
-    static let strength: CGFloat = 0.55
+    /// The mask's peak: the blur at most this strong, through the mask,
+    /// which a behind-window blur honours.
+    static let strength: CGFloat = 0.85
 
     /// How far the blur fades out at the sides and the bottom.
     var feather: CGFloat
@@ -42,12 +42,12 @@ private struct HaloBlur: NSViewRepresentable {
 
     func makeNSView(context: Context) -> FeatheredEffectView {
         let view = FeatheredEffectView()
-        // The lightest blur the system has, in its light variant and at
-        // part strength: Notification Center's backdrop softens and pales
-        // the desktop, it doesn't grey it out or hide it.
+        // The lightest blur the system has, in its light variant:
+        // Notification Center's backdrop softens and pales the desktop, it
+        // doesn't grey it out. Never alphaValue: below 1, macOS stops
+        // blurring behind the window and only washes it.
         view.material = .fullScreenUI
         view.appearance = NSAppearance(named: .aqua)
-        view.alphaValue = HaloBackdrop.strength
         view.state = .active
         view.blendingMode = blending
         view.feather = feather
@@ -105,7 +105,7 @@ enum HaloMaskImage {
             let fromBottom = CGFloat(height - row) - 0.5
             let vertical = min(ramp(fromBottom, feather), ramp(fromTop, topFeather))
             for x in 0..<width {
-                pixels[(row * width + x) * 4 + 3] = UInt8((vertical * columns[x] * 255).rounded())
+                pixels[(row * width + x) * 4 + 3] = UInt8((vertical * columns[x] * HaloBackdrop.strength * 255).rounded())
             }
         }
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }

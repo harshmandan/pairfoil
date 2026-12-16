@@ -67,6 +67,10 @@ final class PairfoilAppModel {
     @ObservationIgnored var routeStore: UserDefaults?
     nonisolated static let routeKey = "pairfoil_main_route"
     var isShowingConnectByIP = false
+    /// The Add Phone window: the one place pairing starts, from the
+    /// window's + button, the menu bar's More menu, Settings › Devices and
+    /// the first-run page.
+    var isShowingAddPhone = false
     /// True while a search the user asked for, or opened a window for, is
     /// running: what the "Looking for phones…" spinners show. It ends after
     /// `lookingDuration`, so a spinner never turns for good. Discovery

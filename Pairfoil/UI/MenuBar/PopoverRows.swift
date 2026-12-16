@@ -49,6 +49,7 @@ struct PopoverMessageRow: View {
     var send: () -> Void = {}
 
     @State private var isHovering = false
+    @Environment(\.forcedHighlight) private var inheritedHighlight
     /// Short, as macOS opens a banner's reply. Reduce Motion turns it off.
     static let replyAnimation = Animation.smooth(duration: 0.25)
 
@@ -95,6 +96,9 @@ struct PopoverMessageRow: View {
                     .padding(.bottom, 4)
             }
             .onHover { isHovering = $0 }
+            // The capsule sits over the row, not in its button: the row stays
+            // highlighted while the pointer is on the capsule.
+            .environment(\.forcedHighlight, isHovering ? "message-\(item.id)" : inheritedHighlight)
             // The button shows on hover only; VoiceOver can always reply.
             .accessibilityAction(named: Text("Reply")) {
                 withAnimation(Self.replyAnimation) { isReplying?.wrappedValue = true }
@@ -157,6 +161,7 @@ struct PopoverNotificationRow: View {
     var dismiss: () -> Void = {}
 
     @State private var isHovering = false
+    @Environment(\.forcedHighlight) private var inheritedHighlight
 
     private var subtitle: String {
         [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
@@ -188,8 +193,8 @@ struct PopoverNotificationRow: View {
                     }
                 }
             }
-            // As a message row: the one action over the row on hover, so no
-            // width is kept for it.
+            // As a message row: the actions over the row on hover, so no
+            // width is kept for them.
             .overlay(alignment: .bottomTrailing) {
                 if isHovering, !(isReplying?.wrappedValue ?? false) {
                     hoverAction
@@ -198,6 +203,8 @@ struct PopoverNotificationRow: View {
                 }
             }
             .onHover { isHovering = $0 }
+            // As the message row: still highlighted with the pointer on a capsule.
+            .environment(\.forcedHighlight, isHovering ? "notification-\(item.id)" : inheritedHighlight)
             .contextMenu { allActions }
             .accessibilityActions { allActions }
 
@@ -219,16 +226,23 @@ struct PopoverNotificationRow: View {
         }
     }
 
-    /// Reply where the phone takes one, otherwise the notification's first
-    /// button on the phone, as a banner shows one action.
-    @ViewBuilder private var hoverAction: some View {
-        if let isReplying {
-            PopoverHoverButton(title: String(localized: "Reply")) {
-                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+    /// Every action, on hover: Reply where the phone takes one, the
+    /// notification's own buttons from the phone, and Dismiss.
+    private var hoverAction: some View {
+        HStack(spacing: 6) {
+            if let isReplying {
+                PopoverHoverButton(title: String(localized: "Reply")) {
+                    withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+                }
+                .accessibilityLabel("Reply to \(item.displayTitle)")
             }
-            .accessibilityLabel("Reply to \(item.displayTitle)")
-        } else if let first = item.actions.first {
-            PopoverHoverButton(title: first) { perform(first) }
+            ForEach(item.actions, id: \.self) { action in
+                PopoverHoverButton(title: action) { perform(action) }
+            }
+            if item.isDismissable {
+                PopoverHoverButton(title: String(localized: "Dismiss"), action: dismiss)
+                    .help("Dismiss on the phone")
+            }
         }
     }
 

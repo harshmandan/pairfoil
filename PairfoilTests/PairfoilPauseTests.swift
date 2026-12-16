@@ -87,6 +87,30 @@ import Testing
         #expect(PauseState.tomorrowMorning(after: Self.date(9, 7), calendar: calendar) == Self.date(10, 8))
     }
 
+    @Test func thisEveningMeansSixUntilItHasCome() {
+        let calendar = Self.calendar
+        #expect(PauseState.thisEvening(after: Self.date(8, 14, 30), calendar: calendar) == Self.date(8, 18))
+        // Once it's evening, there's no "this evening" left to offer.
+        #expect(PauseState.thisEvening(after: Self.date(8, 18), calendar: calendar) == nil)
+        #expect(PauseState.thisEvening(after: Self.date(8, 22), calendar: calendar) == nil)
+    }
+
+    @Test func aPauseWithNoEndLastsUntilResumed() {
+        let defaults = Self.defaults()
+        var now = Self.date(8, 14)
+        let pause = PairfoilPause(defaults: defaults, now: { now })
+        pause.pauseIndefinitely()
+        #expect(pause.isPaused)
+        #expect(pause.isIndefinite)
+        // Years later, after relaunches, still paused.
+        now = Self.date(8, 14).addingTimeInterval(3 * 365 * 24 * 3600)
+        pause.refresh()
+        #expect(PairfoilPause(defaults: defaults, now: { now }).isPaused)
+        pause.resume()
+        #expect(!pause.isPaused)
+        #expect(!pause.isIndefinite)
+    }
+
     // MARK: - What pauses
 
     @Test func batteryAlertsWaitAndDontPileUp() {

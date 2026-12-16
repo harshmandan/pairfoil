@@ -244,6 +244,8 @@ struct RedactedText: View {
 struct NotificationAppIcon: View {
     let appName: String
     let glyph: Data?
+    /// The notification's own picture, for an app whose glyph hasn't come.
+    var picture: Data? = nil
     var size: CGFloat = 20
     /// The app's initial until its glyph comes, where the icon marks where
     /// an app's rows start and leaving it out would leave a gap.
@@ -265,6 +267,26 @@ struct NotificationAppIcon: View {
                 .frame(width: size, height: size)
                 .background(.quaternary, in: .rect(cornerRadius: size * 0.26, style: .continuous))
                 .accessibilityHidden(true)
+        } else if let picture, let image = Self.image(picture) {
+            if NotificationImages.isIconOnClearBackground(picture) {
+                // An app's icon on a clear background: inset like a glyph,
+                // in its own colours.
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(size * 0.18)
+                    .frame(width: size, height: size)
+                    .background(.quaternary, in: .rect(cornerRadius: size * 0.26, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                // A photo, square or round: it fills the square.
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(.rect(cornerRadius: size * 0.26, style: .continuous))
+                    .accessibilityHidden(true)
+            }
         } else if showsInitial {
             Text(appName.first.map { String($0).uppercased() } ?? "")
                 .font(.system(size: size * 0.5, weight: .bold))

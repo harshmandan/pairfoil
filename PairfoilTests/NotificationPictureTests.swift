@@ -28,4 +28,31 @@ struct NotificationPictureTests {
         #expect(!NotificationImages.isIconOnClearBackground(try picture(clearBackground: true, diameter: 32)))
         #expect(!NotificationImages.isIconOnClearBackground(Data("not a picture".utf8)))
     }
+
+    private func notification(image: Data?) -> PhoneNotification {
+        PhoneNotification(id: "0|com.google.android.deskclock|1|tag|10", deviceId: "pixel", appName: "Clock",
+                          title: "Upcoming alarm", text: "Wed 8:15 PM", date: .now,
+                          replyId: nil, isDismissable: true, imageData: image)
+    }
+
+    /// The app's glyph first; failing that, the notification's own picture
+    /// rather than an initial; a glyph-shaped picture is drawn as a glyph.
+    @MainActor @Test func picksTheGlyphThenTheNotificationsPicture() throws {
+        let device = DeviceViewModel(id: "pixel", name: "Pixel")
+        let photo = try picture(clearBackground: false)
+        let glyph = try picture(clearBackground: true)
+
+        let withPhoto = device.icon(for: notification(image: photo))
+        #expect(withPhoto.glyph == nil)
+        #expect(withPhoto.picture == photo)
+
+        let withGlyph = device.icon(for: notification(image: glyph))
+        #expect(withGlyph.glyph == glyph)
+        #expect(withGlyph.picture == nil)
+
+        device.appGlyphs["com.google.android.deskclock"] = glyph
+        let known = device.icon(for: notification(image: photo))
+        #expect(known.glyph == glyph)
+        #expect(known.picture == nil)
+    }
 }

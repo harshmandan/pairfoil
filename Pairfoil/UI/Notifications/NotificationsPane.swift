@@ -145,7 +145,11 @@ private struct GroupHeader: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            NotificationAppIcon(appName: group.app, glyph: group.items.first.flatMap(device.glyph(for:)),
+            let icon = group.items.first.map(device.icon(for:))
+            // The heading stands for the app, so a chat's photo (WhatsApp
+            // sends one instead of its glyph) isn't used; an icon is.
+            let appPicture = icon?.picture.flatMap { NotificationImages.isIconOnClearBackground($0) ? $0 : nil }
+            NotificationAppIcon(appName: group.app, glyph: icon?.glyph, picture: appPicture,
                                 size: 28, showsInitial: true)
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(group.app)

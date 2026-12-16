@@ -459,8 +459,8 @@ private struct NotificationPreviewRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            NotificationAppIcon(appName: item.appName,
-                                glyph: item.isFromSystem && item.imageIsGlyph ? item.imageData : device.glyph(for: item),
+            let icon = device.icon(for: item)
+            NotificationAppIcon(appName: item.appName, glyph: icon.glyph, picture: icon.picture,
                                 size: 32, showsInitial: true)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {

@@ -164,12 +164,13 @@ struct WidgetBridgeTests {
         #expect(device.battery == WidgetSnapshot.Battery(level: 82, isCharging: true))
         #expect(device.unread.count == phone.unreadMessageCount)
         #expect(device.unread.count > 0)
-        #expect(device.unread.latestSender == "Alex Rivera")
+        #expect(device.unread.latestSender == "NORTHWIND")
         #expect(device.nowPlaying == WidgetSnapshot.NowPlaying(title: "Midnight City", artist: "M83", player: "Spotify", isPlaying: true))
 
         // Only names and counts leave the app: no message bodies.
         let json = String(decoding: try WidgetShared.encode(WidgetSnapshot(updated: .now, device: device)), as: UTF8.self)
         #expect(!json.contains("Are we still on"))
+        #expect(!json.contains("739104"))
 
         phone.nowPlayingTitle = "  "
         phone.batteryPercent = nil

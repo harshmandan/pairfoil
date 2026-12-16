@@ -16,20 +16,12 @@ extension PhoneNotification {
     var displayTitle: String { title.isEmpty ? appName : title }
 }
 
-/// The top line of a notification: an icon and a name, with how long ago
-/// it came on the right.
+/// The top line of a notification grouped under its app: who it's from,
+/// with how long ago it came at the top right.
 struct NotificationHeaderLine: View {
-    enum Leading {
-        /// The app's glyph and name, small, for a list that mixes apps.
-        case app(glyph: Data?)
-        /// Who it's from, as the row's title, for a list already grouped
-        /// by app: the sender's picture, or Android's own icon for a system
-        /// notification.
-        case sender
-    }
-
     let notification: PhoneNotification
-    let leading: Leading
+    /// The time's size, a step under the title's.
+    var timeFont: Font = .callout
 
     /// A picture of who it's from, never the app's glyph: that sits with
     /// the app's name.
@@ -39,35 +31,27 @@ struct NotificationHeaderLine: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            switch leading {
-            case .app(let glyph):
-                NotificationAppIcon(appName: notification.appName, glyph: glyph, size: 18)
-                Text(notification.appName)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            case .sender:
-                HStack(spacing: 8) {
-                    if let photo {
-                        Image(nsImage: photo)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 28, height: 28)
-                            .clipShape(.circle)
-                            .accessibilityHidden(true)
-                    } else if notification.isFromSystem, notification.imageIsGlyph {
-                        // Android's own icon for this notification: battery, Wi-Fi.
-                        NotificationAppIcon(appName: notification.appName, glyph: notification.imageData, size: 28)
-                    }
-                    Text(notification.displayTitle)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(spacing: 8) {
+                if let photo {
+                    Image(nsImage: photo)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 28, height: 28)
+                        .clipShape(.circle)
+                        .accessibilityHidden(true)
+                } else if notification.isFromSystem, notification.imageIsGlyph {
+                    // Android's own icon for this notification: battery, Wi-Fi.
+                    NotificationAppIcon(appName: notification.appName, glyph: notification.imageData, size: 28)
                 }
+                Text(notification.displayTitle)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
             }
             Spacer()
             // Keeps itself up to date: a quiet list said "now" for an hour.
             RelativeTimeText(notification.date)
-                .font(.caption)
+                .font(timeFont)
                 .foregroundStyle(.secondary)
         }
     }
@@ -261,12 +245,15 @@ struct NotificationAppIcon: View {
     let appName: String
     let glyph: Data?
     var size: CGFloat = 20
+    /// The app's initial until its glyph comes, where the icon marks where
+    /// an app's rows start and leaving it out would leave a gap.
+    var showsInitial = false
 
     /// Decoded once per picture, not on every redraw.
     static func image(_ data: Data) -> NSImage? { ImageCache.image(data, maxPixels: 96) }
 
-    /// Nothing until the phone has sent the app's glyph: the name beside it
-    /// already says which app it is.
+    /// Nothing, or the initial, until the phone has sent the app's glyph:
+    /// the name beside it already says which app it is.
     var body: some View {
         if let glyph, let image = Self.image(glyph) {
             Image(nsImage: image)
@@ -274,6 +261,13 @@ struct NotificationAppIcon: View {
                 .resizable()
                 .scaledToFit()
                 .padding(size * 0.2)
+                .foregroundStyle(.secondary)
+                .frame(width: size, height: size)
+                .background(.quaternary, in: .rect(cornerRadius: size * 0.26, style: .continuous))
+                .accessibilityHidden(true)
+        } else if showsInitial {
+            Text(appName.first.map { String($0).uppercased() } ?? "")
+                .font(.system(size: size * 0.5, weight: .bold))
                 .foregroundStyle(.secondary)
                 .frame(width: size, height: size)
                 .background(.quaternary, in: .rect(cornerRadius: size * 0.26, style: .continuous))
@@ -289,11 +283,12 @@ struct NotificationQuickActions: View {
     let device: DeviceViewModel
     /// Opens the reply field, where the surface has one.
     var onReply: (() -> Void)?
+    var spacing: CGFloat = 8
 
     var body: some View {
         if notification.code != nil || !notification.actions.isEmpty || notification.isDismissable
             || (notification.replyId != nil && onReply != nil) {
-            HStack(spacing: 8) {
+            HStack(spacing: spacing) {
                 if let code = notification.code {
                     CopyCodeButton(code: code)
                 }
@@ -307,7 +302,8 @@ struct NotificationQuickActions: View {
                     Button("Dismiss") { device.dismiss(notification) }
                 }
             }
-            .controlSize(.small)
+            // Regular push buttons, as the window's other buttons are: the
+            // small ones were hard to hit.
         }
     }
 }
@@ -315,7 +311,7 @@ struct NotificationQuickActions: View {
 /// Copies a verification code and says so for a moment.
 struct CopyCodeButton: View {
     let code: String
-    /// Just the code, where there's no room for "Copy Code".
+    /// Just the code, where there's no room for "Copy".
     var isCompact = false
     @State private var copied = false
 
@@ -328,9 +324,12 @@ struct CopyCodeButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? String(localized: "Copied") : (isCompact ? code : String(localized: "Copy Code \(code)")),
+            Label(copied ? String(localized: "Copied") : (isCompact ? code : String(localized: "Copy \(code)")),
                   systemImage: copied ? "checkmark" : "doc.on.doc")
                 .monospacedDigit()
+                // In the accent colour: copying the code is what a row
+                // with one is for, so it stands out from the rest.
+                .foregroundStyle(.tint)
         }
         .accessibilityLabel(copied ? "Copied" : "Copy code \(code.map(String.init).joined(separator: " "))")
         .help("Copy the code \(code)")

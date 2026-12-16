@@ -32,11 +32,17 @@ struct DeviceDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(device.isConnected ? section.title : device.name)
-        // The sidebar says where you are; a title here only competes with
-        // the content, and runs into it now that content passes underneath.
-        .toolbar(removing: .title)
+        // The sidebar says where you are, so most pages leave the title
+        // out. Notifications keeps it, with the count under it; Overview
+        // draws its own, the phone and how it's doing.
+        .toolbar(removing: showsTitle ? nil : .title)
         // No band behind the toolbar: content runs up under it on every page.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+    }
+
+    /// Whether the toolbar shows the page's name.
+    private var showsTitle: Bool {
+        device.isConnected && section == .notifications
     }
 
     private var connectedContent: some View {
@@ -44,7 +50,7 @@ struct DeviceDetailView: View {
             switch section {
             case .overview: OverviewPane(device: device, onSelectSection: onSelectSection)
             case .messages: MessagesPane(device: device)
-            case .notifications: NotificationsPane(device: device)
+            case .notifications: NotificationsPane(device: device, onSelectSection: onSelectSection)
             case .files: FilesPane(device: device)
             case .photos: PhotosPane(device: device)
             case .commands: CommandsPane(device: device)

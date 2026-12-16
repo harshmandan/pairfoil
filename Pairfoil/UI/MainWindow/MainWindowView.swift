@@ -301,7 +301,8 @@ private struct DeviceSidebarRow: View {
     /// What's waiting in a section: unread texts, notifications, files on the move.
     private func badgeCount(for section: DeviceSection) -> Int {
         switch section {
-        case .notifications: device.notifications.count
+        // Texts are counted under Messages, not twice.
+        case .notifications: device.windowNotifications.count
         case .messages: device.unreadMessageCount
         case .files: device.activeTransferCount
         case .overview, .photos, .commands: 0

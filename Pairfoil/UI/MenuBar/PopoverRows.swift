@@ -2,81 +2,262 @@
 //  PopoverRows.swift
 //  Pairfoil
 //
-//  The popover's notification and message rows: menu items (PopoverMenu)
-//  with who it's from on the first line and what it says under it.
+//  The popover's message and notification rows: who it's from with the
+//  time beside it, what it says under it, and a sign-in code's Copy
+//  button under that. A row is a code's only place: there's no card of
+//  its own for it.
 //
 
 import SwiftUI
 
-/// One notification: who it's from and what it says. A sign-in code can
-/// be copied without leaving the popover.
-struct PopoverNotificationRow: View {
-    let item: PhoneNotification
-    /// The app's glyph, as the window shows beside the app's name.
-    var glyph: Data?
-    let open: () -> Void
+/// The first line of a row: the name in bold, then the phone's chip when
+/// several phones share the list, then the time.
+private struct RowTitleLine: View {
+    let title: String
+    let date: Date
+    var chip: PhoneChip.Info?
 
     var body: some View {
-        MenuRow(title: item.displayTitle,
-                subtitle: [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
-                    .compactMap { $0 }.joined(separator: " – "),
-                icon: .glyph(glyph.flatMap(NotificationAppIcon.image), placeholder: "app.badge"),
-                detail: item.code == nil ? item.date.formatted(.dateTime.hour().minute()) : nil,
-                focusID: "notification-\(item.id)",
-                action: open) {
-            if let code = item.code {
-                CopyCodeButton(code: code, isCompact: true)
+        HStack(spacing: 6) {
+            Text(title)
+                .font(PopoverMetrics.titleFont)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if let chip {
+                PhoneChip(info: chip)
+            }
+            ShortTimeText(date: date)
+                .font(PopoverMetrics.detailFont)
+                .foregroundStyle(.secondary)
+                .layoutPriority(2)
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// One row under Messages: who and what, a dot while unread, a code to
+/// copy, and a reply field that opens under it.
+struct PopoverMessageRow: View {
+    let item: MenuBarFeed.MessageItem
+    var chip: PhoneChip.Info?
+    /// Nil when the row can't be answered from here (a text known only by
+    /// its notification).
+    var isReplying: Binding<Bool>?
+    var draft: Binding<String>?
+    let open: () -> Void
+    var send: () -> Void = {}
+
+    @State private var isHovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            PopoverRow(focusID: "message-\(item.id)",
+                       accessibilityLabel: ThreadSummary.spokenLabel(title: item.title,
+                                                                     unreadCount: item.isUnread ? 1 : 0,
+                                                                     snippet: item.snippet),
+                       accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
+                       alignment: .top,
+                       action: open) {
+                HStack(alignment: .top, spacing: 10) {
+                    InitialsAvatar(name: item.title, size: PopoverMetrics.iconSize, photo: item.photo,
+                                   isSenderID: item.isSenderID)
+                    VStack(alignment: .leading, spacing: 1) {
+                        RowTitleLine(title: item.title, date: item.date, chip: chip)
+                        HStack(spacing: 6) {
+                            Text(item.snippet)
+                                .font(PopoverMetrics.bodyFont)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            if item.isUnread {
+                                Circle()
+                                    .fill(.blue)
+                                    .frame(width: 7, height: 7)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        if let code = item.code {
+                            PopoverCopyCodeButton(code: code)
+                                .padding(.top, 5)
+                        }
+                    }
+                }
+            } trailing: {
+                replyButton
+            }
+            .onHover { isHovering = $0 }
+
+            if let isReplying, isReplying.wrappedValue, let draft {
+                // The model sends its own copy of the draft, so the text
+                // passed back isn't needed.
+                InlineReplyField(placeholder: "Text Message", text: draft, isCompact: true) { _ in
+                    send()
+                } onCancel: {
+                    isReplying.wrappedValue = false
+                }
+                .padding(.leading, PopoverMetrics.textInset + PopoverMetrics.iconSize + 10)
+                .padding(.trailing, PopoverMetrics.textInset)
+                .padding(.bottom, 4)
+            }
+        }
+    }
+
+    /// Shown while the pointer is on the row or a reply is open, so the
+    /// list reads as the design draws it and the button is there when
+    /// it's reached for.
+    @ViewBuilder private var replyButton: some View {
+        if let isReplying {
+            if isReplying.wrappedValue {
+                Button("Cancel", systemImage: "xmark") { isReplying.wrappedValue = false }
+                    .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .font(PopoverMetrics.detailFont)
-                    .fixedSize()
+                    .help("Cancel reply")
+                    .accessibilityLabel("Cancel reply")
+            } else {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { isReplying.wrappedValue = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Reply")
+                    // Several rows each have one; the name says which.
+                    .accessibilityLabel("Reply to \(item.title)")
+                    .opacity(isHovering ? 1 : 0)
             }
         }
     }
 }
 
-/// An unread conversation: who and what, with a reply field that opens
-/// under it.
-struct PopoverMessageRow: View {
-    let preview: MenuBarMessages.Preview
-    let threadId: Int64
-    let date: Date
-    @Binding var isReplying: Bool
-    @Binding var draft: String
+/// One notification: the app's glyph, who it's from or what it's about,
+/// and the app with what it says. A code in it can be copied from here.
+struct PopoverNotificationRow: View {
+    let item: PhoneNotification
+    /// The app's glyph, as the window shows beside the app's name.
+    var glyph: Data?
+    var chip: PhoneChip.Info?
     let open: () -> Void
-    let send: () -> Void
+
+    private var subtitle: String {
+        [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            MenuRow(title: preview.title, subtitle: preview.snippet,
-                    detail: isReplying ? nil : date.formatted(.dateTime.hour().minute()),
-                    focusID: "thread-\(threadId)", action: open) {
-                if isReplying {
-                    Button("Cancel", systemImage: "xmark") { isReplying = false }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Cancel reply")
-                        .accessibilityLabel("Cancel reply")
-                } else {
-                    Button("Reply", systemImage: "arrowshape.turn.up.left") { isReplying = true }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .help("Reply")
-                        // Several rows each have one; the name says which.
-                        .accessibilityLabel("Reply to \(preview.title)")
+        PopoverRow(focusID: "notification-\(item.id)",
+                   accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
+                   accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
+                   alignment: .top,
+                   action: open) {
+            HStack(alignment: .top, spacing: 10) {
+                AppGlyphIcon(appName: item.appName, glyph: glyph)
+                VStack(alignment: .leading, spacing: 1) {
+                    RowTitleLine(title: item.displayTitle, date: item.date, chip: chip)
+                    Text(subtitle)
+                        .font(PopoverMetrics.bodyFont)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let code = item.code {
+                        PopoverCopyCodeButton(code: code)
+                            .padding(.top, 5)
+                    }
                 }
             }
+        }
+    }
+}
 
-            if isReplying {
-                // The model sends its own copy of the draft, so the text
-                // passed back isn't needed.
-                InlineReplyField(placeholder: "Text Message", text: $draft, isCompact: true) { _ in
-                    send()
-                } onCancel: {
-                    isReplying = false
-                }
-                .padding(.horizontal, PopoverMetrics.textInset)
-                .padding(.bottom, 4)
+/// An app's one-colour glyph, as Android sends it, in a rounded square.
+/// Android sends no app colours, so the square is the system's grey.
+struct AppGlyphIcon: View {
+    let appName: String
+    let glyph: Data?
+
+    var body: some View {
+        Group {
+            if let image = glyph.flatMap(NotificationAppIcon.image) {
+                Image(nsImage: image)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .padding(PopoverMetrics.iconSize * 0.22)
+            } else if let initial = appName.first(where: \.isLetter) {
+                // Until the phone sends the app's glyph.
+                Text(String(initial).uppercased())
+                    .font(.system(size: 14, weight: .bold))
+            } else {
+                Image(systemName: "app.badge")
+                    .font(.system(size: 13, weight: .medium))
             }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: PopoverMetrics.iconSize, height: PopoverMetrics.iconSize)
+        .background(.primary.opacity(0.1), in: .rect(cornerRadius: 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// "Copy 739104": copies a one-time code without opening anything, and
+/// says so for a moment.
+struct PopoverCopyCodeButton: View {
+    let code: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NotificationPlugin.copyToPasteboard(code)
+            copied = true
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                copied = false
+            }
+        } label: {
+            Label(copied ? String(localized: "Copied") : String(localized: "Copy \(code)"),
+                  systemImage: copied ? "checkmark" : "doc.on.doc")
+                .monospacedDigit()
+                .foregroundStyle(.tint)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(copied ? "Copied" : "Copy code \(code.map(String.init).joined(separator: " "))")
+        .help("Copy the code \(code)")
+    }
+}
+
+/// Which phone a row came from, on the All tab: the phone's symbol and the
+/// first word of its name, in its colour.
+struct PhoneChip: View {
+    struct Info: Equatable {
+        let name: String
+        let systemImage: String
+        let tint: Color
+    }
+
+    let info: Info
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: info.systemImage)
+                .font(.system(size: 9, weight: .semibold))
+            Text(info.name)
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .foregroundStyle(info.tint)
+        .padding(.leading, 4)
+        .padding(.trailing, 6)
+        .padding(.vertical, 1)
+        .background(info.tint.opacity(0.1), in: .rect(cornerRadius: 6, style: .continuous))
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityLabel(Text("From \(info.name)"))
+    }
+}
+
+/// "now", "2m", "6:58 PM": kept up to date as the row ages.
+struct ShortTimeText: View {
+    let date: Date
+
+    var body: some View {
+        TimelineView(RelativeTimeSchedule(date: date, cadence: .relative)) { context in
+            Text(MenuBarFeed.shortTime(date, now: context.date))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
         }
     }
 }

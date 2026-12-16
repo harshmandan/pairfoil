@@ -20,18 +20,15 @@ struct PopoverRecentPhotos: View {
     /// The photo shown large in place of the strip, if any.
     @State private var previewing: PhonePhoto?
 
-    /// Up to ten in a row that scrolls sideways, sized so four fill the
-    /// menu's width; Show All has the rest.
-    static let photosShown = 10
-    static let photosInView = 4
+    /// Up to fifteen in a row that scrolls sideways; Show All has the rest.
+    static let photosShown = PhotoScan.limit
     static let thumbnailSpacing: CGFloat = 6
-    static let thumbnailSize: CGFloat =
-        (Metrics.popoverWidth - 2 * PopoverMetrics.textInset - CGFloat(photosInView - 1) * thumbnailSpacing) / CGFloat(photosInView)
+    static let thumbnailSize: CGFloat = 72
 
     var body: some View {
         if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
             let feed = photos.feed(for: device.id)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 header(feed)
                 if photos.waitsForLocalNetwork(device) {
                     HStack {
@@ -44,10 +41,12 @@ struct PopoverRecentPhotos: View {
                             .font(PopoverMetrics.detailFont)
                             .help("Load photos over Tailscale, which may use your phone's mobile data")
                     }
+                    .padding(.horizontal, PopoverMetrics.textInset)
                 } else if let photo = previewing, feed.photos.contains(photo) {
                     PhotoPreview(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
                         previewing = nil
                     }
+                    .padding(.horizontal, PopoverMetrics.textInset)
                 } else if feed.photos.isEmpty {
                     Text(feed.isRefreshing ? "Looking for photos…" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
                         .font(.callout)
@@ -62,35 +61,28 @@ struct PopoverRecentPhotos: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .padding(.horizontal, PopoverMetrics.textInset)
                 }
             }
-            .padding(.horizontal, PopoverMetrics.textInset)
             .task(id: device.id) { photos.refreshIfStale(device) }
         }
     }
 
     private func header(_ feed: RecentPhotos.Feed) -> some View {
-        HStack {
-            // Set as the menu's other section labels, with its two small
-            // text buttons where they put a count.
-            Text("Recent Photos")
-                .font(PopoverMetrics.labelFont)
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button("Show All", action: showAll)
-                .buttonStyle(.borderless)
-                .font(PopoverMetrics.labelFont)
-                .help("Open the phone's photos in the Pairfoil window")
+        PopoverSectionHeader(String(localized: "Recent Photos"),
+                             link: String(localized: "Show All"),
+                             linkHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
+                             action: showAll) {
+            // When the strip was last looked for, or a spinner while it is.
+            // Opening the popover looks again once it's half a minute old.
             if feed.isRefreshing {
                 ProgressView()
                     .controlSize(.mini)
-            } else if !photos.waitsForLocalNetwork(device) {
-                Button("Refresh", systemImage: "arrow.clockwise") { photos.refresh(device) }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(PopoverMetrics.labelFont)
-                    .help("Look for new photos")
+                    .accessibilityLabel(Text("Looking for photos"))
+            } else if let last = feed.lastRefresh {
+                RelativeTimeText(last) { String(localized: "Updated \($0)") }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -105,6 +97,9 @@ struct PopoverRecentPhotos: View {
                 }
             }
         }
+        // Thumbnails start where the rows' text does, and scroll to the
+        // popover's edge.
+        .contentMargins(.horizontal, PopoverMetrics.textInset, for: .scrollContent)
         .frame(height: Self.thumbnailSize)
     }
 }

@@ -421,6 +421,27 @@ final class DeviceViewModel: Identifiable, Hashable {
 // MARK: - Mocks for Previews
 
 extension DeviceViewModel {
+    /// A white symbol on a clear background, as a phone's app glyph is.
+    static func mockGlyph(_ symbol: String) -> Data? {
+        guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 64, weight: .regular)) else { return nil }
+        let side = 96
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        let fit = base.size.width > base.size.height
+            ? NSSize(width: 80, height: 80 * base.size.height / base.size.width)
+            : NSSize(width: 80 * base.size.width / base.size.height, height: 80)
+        let rect = NSRect(x: (96 - fit.width) / 2, y: (96 - fit.height) / 2, width: fit.width, height: fit.height)
+        base.draw(in: rect)
+        NSColor.white.set()
+        rect.fill(using: .sourceAtop)
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
     static func mockConnectedPhone() -> DeviceViewModel {
         let now = Date()
         let earlier = (0..<12).map { index in
@@ -467,6 +488,9 @@ extension DeviceViewModel {
             PhoneNotification(id: "n1", deviceId: "mock_phone", appName: "WhatsApp", title: "Alex Smith", text: "Are we meeting at 4 PM today?", date: now.addingTimeInterval(-120), replyId: "r1", isDismissable: true, actions: ["Mark as read", "Mute"]),
             PhoneNotification(id: "n2", deviceId: "mock_phone", appName: "Gmail", title: "Your order has shipped", text: "Arriving Thursday. Track your package for live updates.", date: now.addingTimeInterval(-1800), replyId: nil, isDismissable: true)
         ]
+        // WhatsApp's glyph, as Android sends one: white on clear. Gmail has
+        // none yet, so it shows its initial.
+        phone.appGlyphs["WhatsApp"] = mockGlyph("message.fill")
         phone.canSetVolume = true
         phone.sims = [PhoneSIM(id: 1, number: 1, networkType: "5G"), PhoneSIM(id: 2, number: 2, networkType: "4G")]
         phone.receivedClipboard = ["Gate B14, boarding 18:40", "https://maps.example.com/trailhead"]

@@ -92,7 +92,8 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
     /// a copy of the app and must never read or change the real one.
     struct Storage {
         let directory: URL
-        /// nil keeps the passphrase in a file next to the bundle only.
+        /// Where earlier builds kept the passphrase: read once, to move
+        /// it into identity.pass. nil when there's nothing to move from.
         let passphraseStore: (any IdentityPassphraseStore)?
         let defaults: UserDefaults
 
@@ -169,7 +170,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         }
 
         if identity == nil {
-            let created = try Self.generateIdentity(paths: paths, store: store)
+            let created = try Self.generateIdentity(paths: paths)
             identity = created.identity
             id = created.deviceId
             defaults.set(created.deviceId, forKey: Self.deviceIdKey)
@@ -199,55 +200,44 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         case keychainUnavailable(OSStatus)
     }
 
-    /// Where the passphrase that opened the bundle came from.
-    private enum PassphraseSource {
-        case keychain, file, legacy
-    }
-
-    /// Imports the PKCS#12 bundle and moves its passphrase to where it should
-    /// live now: the keychain if it'll take it, otherwise the file.
+    /// Imports the PKCS#12 bundle with its passphrase, from the file beside it.
     ///
-    /// Existing installs keep their bundle, and with it their certificate and
-    /// device ID, so phones stay paired. Only the passphrase moves, and the
-    /// file is deleted only once the keychain's copy has opened the bundle.
+    /// The passphrase lives in identity.pass, readable only by this user. It
+    /// used to live in the login keychain, but Pairfoil has no Apple team ID,
+    /// so the keychain trusts each build by its code hash: every update, and
+    /// every development build, asked for the login password again. A copy
+    /// still in the keychain is moved to the file once and the item deleted,
+    /// so existing installs keep their certificate and phones stay paired.
     private static func openIdentity(paths: Paths, store: (any IdentityPassphraseStore)?) -> Result<SecIdentity, OpenFailure> {
         guard let p12Data = try? Data(contentsOf: paths.p12) else { return .failure(.unreadable) }
 
-        let keychain = store?.read() ?? .notFound
-        var candidates: [(String, PassphraseSource)] = []
-        if case .found(let passphrase) = keychain { candidates.append((passphrase, .keychain)) }
-        if let file = try? String(contentsOf: paths.passphrase, encoding: .utf8) { candidates.append((file, .file)) }
-        candidates += legacyPassphrases.map { ($0, .legacy) }
-
-        for (passphrase, source) in candidates {
-            guard let identity = importPKCS12(p12Data, passphrase: passphrase) else { continue }
-
-            switch source {
-            case .keychain:
-                // An earlier launch moved the passphrase but couldn't delete
-                // the file; the keychain copy has just proved itself.
-                if FileManager.default.fileExists(atPath: paths.passphrase.path) {
-                    removePassphraseFile(paths: paths)
-                }
-                removePlaintextKey(paths: paths)
-            case .file:
-                // Builds up to 1.9 kept the passphrase in identity.pass.
-                if storePassphrase(passphrase, p12: p12Data, paths: paths, store: store) {
-                    removePlaintextKey(paths: paths)
-                }
-            case .legacy:
-                rewrapLegacyBundle(p12Data, identity: identity, paths: paths, store: store)
-            }
+        // The file first: reading it never prompts.
+        if let file = try? String(contentsOf: paths.passphrase, encoding: .utf8),
+           let identity = importPKCS12(p12Data, passphrase: file) {
+            removePlaintextKey(paths: paths)
+            return .success(identity)
+        }
+        for legacy in legacyPassphrases {
+            guard let identity = importPKCS12(p12Data, passphrase: legacy) else { continue }
+            rewrapLegacyBundle(p12Data, identity: identity, paths: paths)
             return .success(identity)
         }
 
+        // Builds that kept the passphrase in the keychain: the one prompt left.
+        let keychain = store?.read() ?? .notFound
+        if case .found(let passphrase) = keychain, let identity = importPKCS12(p12Data, passphrase: passphrase) {
+            // The keychain copy goes only once the file's copy is known good.
+            if storePassphrase(passphrase, p12: p12Data, paths: paths) { _ = store?.delete() }
+            removePlaintextKey(paths: paths)
+            return .success(identity)
+        }
         if case .unavailable(let status) = keychain { return .failure(.keychainUnavailable(status)) }
         return .failure(.unreadable)
     }
 
     /// Re-wraps a bundle protected by a password shared by every install with
     /// a random passphrase. Same key and certificate, so peers see no change.
-    private static func rewrapLegacyBundle(_ p12Data: Data, identity: SecIdentity, paths: Paths, store: (any IdentityPassphraseStore)?) {
+    private static func rewrapLegacyBundle(_ p12Data: Data, identity: SecIdentity, paths: Paths) {
         let fresh = newPassphrase()
         guard let parts = try? SelfSignedIdentity.keyAndCertificate(of: identity),
               let rewrapped = try? SelfSignedIdentity.makePKCS12(key: parts.key, certificate: parts.certificate,
@@ -259,7 +249,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         // The bundle and its passphrase change together, or not at all: a new
         // bundle without its passphrase couldn't be opened at the next launch.
         guard (try? rewrapped.write(to: paths.p12, options: .atomic)) != nil,
-              storePassphrase(fresh, p12: rewrapped, paths: paths, store: store) else {
+              storePassphrase(fresh, p12: rewrapped, paths: paths) else {
             PairfoilLog("[DeviceIdentity] Couldn't re-wrap the identity; keeping the old one")
             try? p12Data.write(to: paths.p12, options: .atomic)
             restrictPermissions(paths: paths)
@@ -269,27 +259,14 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         removePlaintextKey(paths: paths)
     }
 
-    /// Saves the passphrase of `p12` in the keychain and deletes the file
-    /// copy, but only after the keychain's copy opens the bundle. If the
-    /// keychain won't take it, the file stays (or is written) so the identity
-    /// still opens. Returns whether the passphrase is stored somewhere.
+    /// Writes the passphrase of `p12` to identity.pass and checks the written
+    /// copy opens the bundle. Returns whether it did.
     @discardableResult
-    static func storePassphrase(_ passphrase: String, p12: Data, paths: Paths, store: (any IdentityPassphraseStore)?) -> Bool {
-        if let store {
-            let status = store.save(passphrase)
-            if status == errSecSuccess,
-               case .found(let stored) = store.read(),
-               stored == passphrase,
-               importPKCS12(p12, passphrase: stored) != nil {
-                removePassphraseFile(paths: paths)
-                return true
-            }
-            PairfoilLog("[DeviceIdentity] Keychain didn't keep the identity passphrase (\(status)); using the file instead")
-        }
-        if let existing = try? String(contentsOf: paths.passphrase, encoding: .utf8), existing == passphrase {
-            return true
-        }
-        return writePassphrase(passphrase, paths: paths)
+    static func storePassphrase(_ passphrase: String, p12: Data, paths: Paths) -> Bool {
+        guard writePassphrase(passphrase, paths: paths),
+              let written = try? String(contentsOf: paths.passphrase, encoding: .utf8),
+              importPKCS12(p12, passphrase: written) != nil else { return false }
+        return true
     }
 
     static func importPKCS12(_ data: Data, passphrase: String) -> SecIdentity? {
@@ -319,7 +296,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
 
     /// Creates a fresh key, certificate and bundle, and returns the new device
     /// ID. All in-process: nothing to launch, so nothing that can be missing.
-    private static func generateIdentity(paths: Paths, store: (any IdentityPassphraseStore)?) throws -> (identity: SecIdentity, deviceId: String) {
+    private static func generateIdentity(paths: Paths) throws -> (identity: SecIdentity, deviceId: String) {
         let newId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let passphrase = newPassphrase()
         let key = P256.Signing.PrivateKey()
@@ -342,7 +319,7 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
             throw IdentityError.cannotCreate("couldn't save the identity: \(error.localizedDescription)")
         }
         restrictPermissions(paths: paths)
-        guard storePassphrase(passphrase, p12: p12, paths: paths, store: store) else {
+        guard storePassphrase(passphrase, p12: p12, paths: paths) else {
             throw IdentityError.cannotCreate("couldn't store the identity's passphrase")
         }
         // Left over from an earlier identity made with openssl.
@@ -370,16 +347,6 @@ nonisolated final class DeviceIdentity: @unchecked Sendable {
         }
         restrictPermissions(paths: paths)
         return true
-    }
-
-    private static func removePassphraseFile(paths: Paths) {
-        do {
-            try FileManager.default.removeItem(at: paths.passphrase)
-        } catch CocoaError.fileNoSuchFile {
-        } catch {
-            // Harmless: the keychain copy wins next launch and we try again.
-            PairfoilLog("[DeviceIdentity] Couldn't delete the old passphrase file: \(error.localizedDescription)")
-        }
     }
 
     /// Deletes the unencrypted key and certificate that builds using openssl

@@ -151,7 +151,8 @@ struct SelfSignedIdentityTests {
 
         #expect(identity.deviceId == Self.commonName)
         #expect(identity.certificateData == made.der)
-        let fresh = try #require(store.value)
+        let fresh = try #require(try? String(contentsOf: sandbox.file("identity.pass"), encoding: .utf8))
+        #expect(store.value == nil)
         #expect(fresh != "pairfoil")
         let rewrapped = try Data(contentsOf: sandbox.file("identity.p12"))
         #expect(DeviceIdentity.importPKCS12(rewrapped, passphrase: "pairfoil") == nil)

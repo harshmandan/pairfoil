@@ -2,8 +2,9 @@
 //  IdentityPassphraseStore.swift
 //  Pairfoil
 //
-//  Keeps the passphrase of our PKCS#12 identity in the login keychain, so the
-//  bundle in Application Support is no longer next to the secret that opens it.
+//  Where earlier builds kept the passphrase of our PKCS#12 identity: the
+//  login keychain. It's now read only once, to move the passphrase into
+//  identity.pass beside the bundle, and the item is then deleted.
 //
 
 import Foundation
@@ -28,13 +29,10 @@ nonisolated enum PassphraseReadResult: Equatable, Sendable {
 
 /// One generic password in the login keychain.
 ///
-/// It is the file-based login keychain on purpose, not the data protection
-/// keychain: that one needs a keychain access group, and Pairfoil is signed
-/// with a self-signed certificate that has no team ID. The item's access list
-/// trusts the app that created it by its designated requirement, which for a
-/// release build is tied to that certificate, so updates read it without a
-/// prompt. A build signed ad hoc gets a new requirement on every rebuild, and
-/// macOS asks once per build whether it may read the item.
+/// Why it was given up: Pairfoil has no Apple team ID, so the login keychain
+/// files the item under each build's code hash (its partition list holds
+/// "cdhash:…" entries), not under the signing certificate. Every update, and
+/// every development build, asked for the login password again.
 nonisolated struct KeychainPassphraseStore: IdentityPassphraseStore {
     /// The keychain service name. It's what Keychain Access shows, and what a
     /// prompt names, so it reads as words.

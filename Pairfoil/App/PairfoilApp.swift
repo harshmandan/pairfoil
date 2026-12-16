@@ -10,6 +10,12 @@ struct PairfoilApp: App {
     @NSApplicationDelegateAdaptor(PairfoilAppDelegate.self) private var appDelegate
     @State private var appModel: PairfoilAppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    /// `defaults write <bundle id> PairfoilClassicMenu -bool YES` brings
+    /// back the popover (MenuBarExtra) in place of the glass menu, to
+    /// compare the two while the glass menu is being explored.
+    private static let usesClassicMenu = UserDefaults.standard.bool(forKey: "PairfoilClassicMenu")
 
     init() {
         // AppKit adds Enter Full Screen to the View menu on its own, which
@@ -64,12 +70,22 @@ struct PairfoilApp: App {
         PhoneFilesController.shared.start()
     }
 
-    /// Lets a notification click open the main window: only a view or the
-    /// app can call `openWindow`.
+    /// Lets a notification click open the main window, and the glass menu
+    /// open the main window and Settings: only a view or the app can call
+    /// `openWindow` and `openSettings`. Starts the glass menu too.
     private func installWindowOpener() {
         guard appModel.openMainWindowAction == nil else { return }
         let openWindow = openWindow
+        let openSettings = openSettings
         appModel.openMainWindowAction = { openWindow(id: "main") }
+        appModel.openSettingsAction = { openSettings() }
+        // Unit tests run inside a copy of the app, which needs no menu.
+        guard !Self.usesClassicMenu, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
+            return
+        }
+        // After the body: the status bar is ready once the app has launched.
+        let appModel = appModel
+        DispatchQueue.main.async { GlassMenuController.install(appModel: appModel) }
     }
 
     /// Demo data opens the main window at `-PairfoilDemoSection <section>`
@@ -88,7 +104,7 @@ struct PairfoilApp: App {
         // guarded, and the body reads nothing that changes often.
         let _ = installWindowOpener()
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: .constant(Self.usesClassicMenu)) {
             MenuBarView(appModel: appModel)
                 .pairfoilMotionPreference()
         } label: {

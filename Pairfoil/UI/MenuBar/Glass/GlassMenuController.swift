@@ -1,0 +1,275 @@
+//
+//  GlassMenuController.swift
+//  Pairfoil
+//
+//  The status item and the window the glass menu opens in. MenuBarExtra
+//  draws its own popover panel round its content, which can't hold cards
+//  that float on their own, so the menu is a borderless, clear panel of
+//  its own under the icon. It behaves as a menu: it opens on a click on
+//  the icon, closes on a click anywhere else or on Escape, and doesn't
+//  make Pairfoil the active app.
+//
+
+import AppKit
+import Observation
+import SwiftUI
+
+/// Where the menu's window goes, worked out apart from AppKit so tests
+/// can reach it.
+enum GlassMenuLayout {
+    /// The stack's gap from the screen's side when the icon is near it.
+    static let screenMargin: CGFloat = 8
+
+    /// The window's frame: centred on the icon, under the menu bar, moved
+    /// in so the stack (not its halo) stays `screenMargin` from the sides.
+    static func frame(iconMidX: CGFloat, visibleFrame: CGRect, height: CGFloat,
+                      width: CGFloat = GlassMenuRoot.width, halo: CGFloat = GlassMenuRoot.haloMargin) -> CGRect {
+        let height = min(height, visibleFrame.height)
+        var x = iconMidX - width / 2
+        let lowest = visibleFrame.minX + screenMargin - halo
+        let highest = visibleFrame.maxX - screenMargin - (width - halo)
+        x = min(max(x, lowest), max(lowest, highest))
+        return CGRect(x: x.rounded(), y: visibleFrame.maxY - height, width: width, height: height)
+    }
+}
+
+/// A panel that can take typing (a reply) without activating the app, and
+/// closes on Escape.
+final class GlassMenuPanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isFloatingPanel = true
+        // Over other windows, under real menus (the More menu opens over it).
+        level = .statusBar
+        backgroundColor = .clear
+        isOpaque = false
+        // Each card draws its own glass edge; a window shadow would outline
+        // the clear halo.
+        hasShadow = false
+        hidesOnDeactivate = false
+        isMovable = false
+        isReleasedWhenClosed = false
+        animationBehavior = .none
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+
+@MainActor
+final class GlassMenuController: NSObject {
+    private(set) static var shared: GlassMenuController?
+
+    /// Starts the status item and the menu. Once; later calls do nothing.
+    static func install(appModel: PairfoilAppModel) {
+        guard shared == nil else { return }
+        shared = GlassMenuController(appModel: appModel)
+    }
+
+    private let appModel: PairfoilAppModel
+    private let statusItem: NSStatusItem
+    private let state = GlassMenuState()
+    private lazy var panel = makePanel()
+    private var monitors: [Any] = []
+    private var observers: [NSObjectProtocol] = []
+    /// When the menu last closed: a click on the icon that closed it by
+    /// taking focus away shouldn't open it again straight after.
+    private var closedAt = Date.distantPast
+
+    private init(appModel: PairfoilAppModel) {
+        self.appModel = appModel
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        super.init()
+        statusItem.autosaveName = "PairfoilGlassMenu"
+        if let button = statusItem.button {
+            button.target = self
+            button.action = #selector(toggle)
+            // A menu opens on the press, not the release.
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+            button.imagePosition = .imageLeading
+        }
+        observeIcon()
+        // The battery setting lives in UserDefaults, which Observation
+        // doesn't see.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.renderIcon() }
+            })
+        // Files dropped on the icon go to the phone, as before.
+        _ = MenuBarDropView.install(appModel: appModel)
+        // The panel is kept, so the stack is laid out and measured before
+        // the first opening.
+        _ = panel
+    }
+
+    // MARK: - Icon
+
+    /// Draws the icon and draws it again whenever what it shows changes.
+    private func observeIcon() {
+        withObservationTracking {
+            renderIcon()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeIcon() }
+        }
+    }
+
+    private func renderIcon() {
+        guard let button = statusItem.button else { return }
+        let showsBattery = UserDefaults.standard.bool(forKey: MenuBarIcon.batterySettingKey)
+        let image = MenuBarIcon.cachedImage(count: appModel.waitingCount,
+                                            isConnected: !appModel.connectedDevices.isEmpty,
+                                            battery: showsBattery ? appModel.primaryDevice?.batteryPercent : nil,
+                                            isPaused: PairfoilPause.shared.isPaused)
+        if button.image !== image { button.image = image }
+        // Says where a drop on the icon will go.
+        let title = MenuBarDropState.shared.targetName.map { String(localized: "Send to \($0)") } ?? ""
+        if button.title != title { button.title = title }
+    }
+
+    // MARK: - Opening and closing
+
+    private func makePanel() -> GlassMenuPanel {
+        let panel = GlassMenuPanel()
+        let actions = GlassMenuActions(
+            close: { [weak self] in self?.close() },
+            openMainWindow: { [weak self] in self?.openMainWindow() },
+            openSettings: { [weak self] in self?.openSettings() })
+        let root = GlassMenuRoot(appModel: appModel, state: state, actions: actions)
+            .pairfoilMotionPreference()
+        let host = NSHostingView(rootView: root)
+        // The controller sizes the window; the stack only reports its height.
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.onCancel = { [weak self] in self?.close() }
+        observeHeight()
+        return panel
+    }
+
+    /// Keeps the open window as tall as the stack as cards come and go.
+    private func observeHeight() {
+        withObservationTracking {
+            _ = state.contentHeight
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.panel.isVisible { self.place() }
+                self.observeHeight()
+            }
+        }
+    }
+
+    @objc private func toggle() {
+        if panel.isVisible {
+            close()
+        } else if Date.now.timeIntervalSince(closedAt) > 0.25 {
+            open()
+        }
+    }
+
+    private var screen: NSScreen? { statusItem.button?.window?.screen ?? NSScreen.main }
+
+    private func place() {
+        guard let button = statusItem.button, let buttonWindow = button.window, let screen else { return }
+        let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let visible = screen.visibleFrame
+        // A stack taller than the screen scrolls.
+        state.maxHeight = visible.height
+        let height = state.contentHeight > 0 ? state.contentHeight : visible.height
+        let frame = GlassMenuLayout.frame(iconMidX: icon.midX, visibleFrame: visible, height: height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    private func open() {
+        place()
+        state.openings += 1
+        panel.alphaValue = 0
+        // Key, so the arrow keys, Escape and a reply's typing reach it; a
+        // non-activating panel leaves the app in front as it was.
+        panel.makeKeyAndOrderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.15
+            panel.animator().alphaValue = 1
+        }
+        statusItem.button?.highlight(true)
+        watchForOutsideClicks()
+    }
+
+    func close() {
+        guard panel.isVisible else { return }
+        stopWatching()
+        closedAt = .now
+        statusItem.button?.highlight(false)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.panel.alphaValue == 0 else { return }
+                self.panel.orderOut(nil)
+            }
+        }
+    }
+
+    /// A click in another app or on another of Pairfoil's windows closes
+    /// the menu, as does Pairfoil's panel losing focus to another window.
+    private func watchForOutsideClicks() {
+        stopWatching()
+        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        }) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
+            MainActor.assumeIsolated {
+                // Only Pairfoil's titled windows: the icon toggles the menu
+                // itself, and menus and popovers opened from it are part of it.
+                if let self, let window = event.window, window.styleMask.contains(.titled) { self.close() }
+            }
+            return event
+        }) {
+            monitors.append(local)
+        }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.close() }
+            })
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+                // Asked once the new key window is set: the Pointer popover
+                // is the panel's child and keeps it open.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let key = NSApp.keyWindow, key !== self.panel else { return }
+                        if key.parent !== self.panel { self.close() }
+                    }
+                }
+            })
+    }
+
+    private func stopWatching() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors = []
+        // The first observer is the icon's, kept for the app's life.
+        while observers.count > 1 {
+            NotificationCenter.default.removeObserver(observers.removeLast())
+        }
+    }
+
+    private func openMainWindow() {
+        close()
+        appModel.openMainWindowAction?()
+        NSApp.activate()
+    }
+
+    private func openSettings() {
+        close()
+        appModel.openSettingsAction?()
+        NSApp.activate()
+    }
+}

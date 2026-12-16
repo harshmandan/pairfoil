@@ -91,6 +91,9 @@ final class PairfoilAppModel {
     /// Opens or brings forward the main window, from outside a view (a
     /// notification click). Set by the app, which holds `openWindow`.
     @ObservationIgnored var openMainWindowAction: (() -> Void)?
+    /// Opens Settings from outside a view (the glass menu's window), set
+    /// by the app as `openMainWindowAction` is.
+    @ObservationIgnored var openSettingsAction: (() -> Void)?
     /// Replies being written in the menu bar, by device and thread; kept
     /// while the popover closes and opens again.
     private var quickReplyDrafts: [String: String] = [:]

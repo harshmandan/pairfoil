@@ -30,21 +30,77 @@ struct PhotoImage: View {
     }
 }
 
+/// A video's length on its thumbnail, as Photos shows it: small white
+/// digits in the bottom-trailing corner. Nothing until the thumbnail is
+/// made, as the placeholder already says it's a video.
+struct VideoDurationBadge: View {
+    let url: URL?
+
+    var body: some View {
+        if let url, let seconds = ThumbnailImages.videoDuration(at: url) {
+            Text(verbatim: VideoDuration.text(seconds))
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .accessibilityHidden(true)
+        } else if let url, ThumbnailImages.image(at: url) != nil {
+            // A frame came but no length: still say it's a video.
+            Image(systemName: "video.fill")
+                .font(.caption2)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
+                .padding(5)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+enum PhotoLabels {
+    /// What VoiceOver says for a thumbnail: "Video, 0:42, <date>" or
+    /// "Photo, <date>".
+    static func accessibility(_ photo: PhonePhoto, thumbnail: URL?) -> Text {
+        let date = photo.modified.formatted(date: .abbreviated, time: .shortened)
+        guard photo.isVideo else { return Text("Photo, \(date)") }
+        if let thumbnail, let seconds = ThumbnailImages.videoDuration(at: thumbnail) {
+            return Text("Video, \(VideoDuration.text(seconds)), \(date)")
+        }
+        return Text("Video, \(date)")
+    }
+}
+
 /// Thumbnails read from the cache once, not on every redraw. Capped, as a
 /// long scroll through the gallery passes thousands; the files stay on
 /// disk and are read again if needed.
 enum ThumbnailImages {
-    private static let cache: NSCache<NSURL, NSImage> = {
-        let cache = NSCache<NSURL, NSImage>()
+    private final class Entry {
+        let image: NSImage
+        /// A video's length, kept in its thumbnail.
+        let duration: Double?
+        init(image: NSImage, duration: Double?) {
+            self.image = image
+            self.duration = duration
+        }
+    }
+
+    private static let cache: NSCache<NSURL, Entry> = {
+        let cache = NSCache<NSURL, Entry>()
         cache.countLimit = 800
         return cache
     }()
 
-    static func image(at url: URL) -> NSImage? {
-        if let image = cache.object(forKey: url as NSURL) { return image }
-        guard let image = NSImage(contentsOf: url) else { return nil }
-        cache.setObject(image, forKey: url as NSURL)
-        return image
+    static func image(at url: URL) -> NSImage? { entry(at: url)?.image }
+
+    static func videoDuration(at url: URL) -> Double? { entry(at: url)?.duration }
+
+    private static func entry(at url: URL) -> Entry? {
+        if let entry = cache.object(forKey: url as NSURL) { return entry }
+        guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return nil }
+        let entry = Entry(image: image, duration: PhotoThumbnailer.videoDuration(inThumbnail: data))
+        cache.setObject(entry, forKey: url as NSURL)
+        return entry
     }
 }
 

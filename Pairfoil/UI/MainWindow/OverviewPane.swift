@@ -566,13 +566,15 @@ private struct RecentPhotosPanel: View {
             PhotoImage(url: url, isVideo: photo.isVideo)
                 .frame(width: Self.size, height: Self.size)
                 .clipShape(.rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                .overlay(alignment: .bottomTrailing) {
+                    if photo.isVideo { VideoDurationBadge(url: url) }
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .onDrag { photos.itemProvider(for: photo, on: device.id) }
         .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
-        .accessibilityLabel(Text(photo.isVideo ? "Video, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"
-                                               : "Photo, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
+        .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: url))
     }
 }
 

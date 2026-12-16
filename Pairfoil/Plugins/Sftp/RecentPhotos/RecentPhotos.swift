@@ -12,6 +12,7 @@
 
 import AppKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 @MainActor
@@ -76,12 +77,20 @@ final class RecentPhotos {
         var photos: [PhonePhoto] = []
         var thumbnails: [PhonePhoto: URL] = [:]
         for index in 0..<count {
-            let photo = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/PXL_\(20261208 - index / 6)_\(index).jpg",
+            // Some are videos, with a length, as a camera roll has.
+            let isVideo = index % 7 == 2
+            let photo = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/PXL_\(20261208 - index / 6)_\(index).\(isVideo ? "mp4" : "jpg")",
                                    size: 3_000_000, modified: now.addingTimeInterval(-Double(index) * 5400))
             let url = cache.thumbnailURL(for: photo)
             if !FileManager.default.fileExists(atPath: url.path) {
                 try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? DemoPhoto.jpeg(seed: index).write(to: url)
+                var data = DemoPhoto.jpeg(seed: index)
+                if isVideo, let source = CGImageSourceCreateWithData(data as CFData, nil),
+                   let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                   let video = PhotoThumbnailer.jpegData(image, videoDuration: Double(7 + index * 23)) {
+                    data = video
+                }
+                try? data.write(to: url)
             }
             photos.append(photo)
             thumbnails[photo] = url

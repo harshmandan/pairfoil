@@ -18,7 +18,6 @@ struct DevicesSettings: View {
     /// Nearby phones and pairing, for Pair a Phone. The live model unless
     /// demo data is given.
     var appModel: PairfoilAppModel = .shared
-    @State private var isPairing = false
 
     var body: some View {
         // Read each time, not kept: the page must see the stored device as
@@ -27,7 +26,6 @@ struct DevicesSettings: View {
             DeviceSettingsPage(viewModel: viewModel, device: device) { self.page = nil }
         } else {
             list
-                .sheet(isPresented: $isPairing) { PairPhoneSheet(appModel: appModel) }
         }
     }
 
@@ -69,7 +67,11 @@ struct DevicesSettings: View {
                 // window: Settings is where people look for it.
                 HStack {
                     Spacer()
-                    Button(viewModel.pairedDevices.isEmpty ? "Pair a Phone…" : "Pair Another Phone…") { isPairing = true }
+                    Button(viewModel.pairedDevices.isEmpty ? "Pair a Phone…" : "Pair Another Phone…") {
+                        // Pairing happens in the main window's Add Phone sheet.
+                        appModel.isShowingAddPhone = true
+                        appModel.openMainWindowAction?()
+                    }
                 }
             } footer: {
                 Text("Each phone has its own switches: what it shows on this Mac, and what it may do here.")
@@ -77,6 +79,15 @@ struct DevicesSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// "None", or how many filters and muted apps the phone has.
+    static func filtersSummary(filters: Int, muted: Int) -> String {
+        if filters == 0, muted == 0 { return String(localized: "None") }
+        var parts: [String] = []
+        if filters > 0 { parts.append(String(AttributedString(localized: "^[\(filters) filter](inflect: true)").characters)) }
+        if muted > 0 { parts.append(String(AttributedString(localized: "^[\(muted) muted app](inflect: true)").characters)) }
+        return parts.formatted(.list(type: .and))
     }
 
     /// "All features on", or which are off.
@@ -90,84 +101,79 @@ struct DevicesSettings: View {
 
 // MARK: - A phone's page
 
+/// The two halves of a phone's page: what the phone brings to this Mac,
+/// and what it may do here.
+enum DeviceSettingsSide: Hashable, CaseIterable {
+    case fromPhone
+    case onThisMac
+}
+
+/// A headed group of plugins on a phone's page.
+struct DeviceSettingsGroup: Identifiable {
+    let title: LocalizedStringResource
+    let plugins: [PluginID]
+    var id: String { plugins.map(\.rawValue).joined(separator: ",") }
+
+    /// Each half's groups, in page order. Every plugin is in exactly one
+    /// group of one half; a test checks it.
+    static func groups(_ side: DeviceSettingsSide) -> [DeviceSettingsGroup] {
+        switch side {
+        case .fromPhone:
+            [DeviceSettingsGroup(title: "Status", plugins: [.battery, .connectivityReport, .ping]),
+             DeviceSettingsGroup(title: "Communication", plugins: [.notifications, .sms, .telephony, .contacts, .dnd]),
+             DeviceSettingsGroup(title: "Sharing", plugins: [.clipboard, .share, .sftp]),
+             DeviceSettingsGroup(title: "Media and Control", plugins: [.mprisremote, .findmyphone, .remotekeyboard, .remotecontrol])]
+        case .onThisMac:
+            [DeviceSettingsGroup(title: "Media and Sound", plugins: [.mpriscontrol, .systemvolume, .findthisdevice]),
+             DeviceSettingsGroup(title: "Pointer and Keyboard", plugins: [.mousepad, .presenter]),
+             DeviceSettingsGroup(title: "Commands", plugins: [.runcommand, .lockdevice])]
+        }
+    }
+}
+
 struct DeviceSettingsPage: View {
     @Bindable var viewModel: SettingsViewModel
     let device: PairedDevice
     let back: () -> Void
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
+    @State private var side: DeviceSettingsSide = .fromPhone
     @State private var deviceToUnpair: PairedDevice?
     @State private var choosingPhotoFolders = false
 
-    /// What the device brings to this Mac, then what it may do here, which
-    /// is where turning something off matters most.
-    private static let features = PluginCatalog.all.filter { !$0.isPhoneActingOnMac }
-    private static let permissions = PluginCatalog.all.filter(\.isPhoneActingOnMac)
-
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button(action: back) {
-                    Label("Devices", systemImage: "chevron.left")
-                }
-                .buttonStyle(.borderless)
-                .keyboardShortcut("[", modifiers: .command)
-                .accessibilityLabel("Back to all devices")
-                Spacer()
-                DeviceSymbol(type: device.deviceType)
-                Text(device.deviceName)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                // Balances the back button, so the name sits in the middle.
-                Label("Devices", systemImage: "chevron.left").hidden()
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
-            // The soft edge, not a rule: the form scrolled under the bare
-            // header and showed through it, cut in half.
-            .background {
-                EdgeBlurBar(edge: .top) { Color.clear }
-            }
-
+            titleBar
             Form {
-                Section {
-                    LabeledContent("Paired", value: device.pairedDate.formatted(date: .abbreviated, time: .omitted))
-                    // Said as the sidebar and the menu bar say it.
-                    LabeledContent("Status") { DeviceStatusLine(viewModel.statusItems(for: device)) }
-                    if let version = viewModel.tlsVersion(for: device) {
-                        // The TLS version the connection settled on.
-                        LabeledContent("Encryption") { Text(verbatim: version) }
+                ForEach(DeviceSettingsGroup.groups(side)) { group in
+                    Section {
+                        ForEach(group.plugins) { row($0.info) }
+                    } header: {
+                        // The phone's header rides on the first group's, so
+                        // the form doesn't put an empty card's gap under it.
+                        if group.id == DeviceSettingsGroup.groups(side).first?.id {
+                            VStack(alignment: .leading, spacing: 20) {
+                                header
+                                Text(group.title)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                            }
+                        } else {
+                            Text(group.title)
+                        }
+                    } footer: {
+                        if group.id == DeviceSettingsGroup.groups(side).last?.id {
+                            Text("Switches apply right away. Turning a feature off here stops it on this Mac only.")
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    HStack {
-                        Spacer()
-                        Button("Unpair…", role: .destructive) { deviceToUnpair = device }
-                            .accessibilityLabel("Unpair \(device.deviceName)…")
-                    }
-                }
-
-                Section {
-                    ForEach(Self.features) { plugin in
-                        row(plugin)
-                    }
-                } header: {
-                    Text("Features")
-                }
-
-                Section {
-                    ForEach(Self.permissions) { plugin in
-                        row(plugin)
-                    }
-                } header: {
-                    Text("Allow \(device.deviceName) to")
-                } footer: {
-                    Text("Switches apply at once. \(device.deviceName) may keep offering a feature that's off until it next connects; this Mac ignores it.")
-                        .foregroundStyle(.secondary)
                 }
 
                 RestoreDefaultsSection("Restore the defaults for \(device.deviceName)?",
                                        message: "Every feature is turned back on and its options go back to how they came. \(device.deviceName) stays paired, and its own commands, filters, muted apps and chats stay.") {
                     SettingsReset.restore(deviceId: device.deviceId)
                     viewModel.refresh()
+                } leading: {
+                    Button("Unpair \(device.deviceName)…", role: .destructive) { deviceToUnpair = device }
                 }
             }
             .formStyle(.grouped)
@@ -181,97 +187,176 @@ struct DeviceSettingsPage: View {
         }
     }
 
+    // MARK: Top
+
+    /// Back and the phone's name. The Settings toolbar holds the pane tabs,
+    /// so they sit in a bar of their own just under it.
+    private var titleBar: some View {
+        HStack(spacing: 10) {
+            Button(action: back) {
+                Image(systemName: "chevron.left")
+                    .fontWeight(.semibold)
+                    .frame(width: 16, height: 16)
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back to Devices")
+            .accessibilityLabel("Back to Devices")
+            Text(device.deviceName)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+        // The soft edge, not a rule: the form scrolled under the bare
+        // header and showed through it, cut in half.
+        .background {
+            EdgeBlurBar(edge: .top) { Color.clear }
+        }
+    }
+
+    /// The phone's tile, name and status, then the switch between halves.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                SettingIcon(systemImage: device.deviceType.systemImageName, color: .accentColor, size: 44, radius: 11)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(device.deviceName)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    HStack(spacing: 0) {
+                        Text("Paired \(device.pairedDate.formatted(date: .abbreviated, time: .omitted)) · ")
+                        // Said as the sidebar and the menu bar say it.
+                        DeviceStatusLine(viewModel.statusItems(for: device))
+                        if let version = viewModel.tlsVersion(for: device) {
+                            // The TLS version the connection settled on.
+                            Text(verbatim: " · \(version)")
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 2)
+
+            Picker("Show", selection: $side) {
+                Text("From \(device.deviceName)").tag(DeviceSettingsSide.fromPhone)
+                Text("Allowed on This Mac").tag(DeviceSettingsSide.onThisMac)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+        .textCase(nil)
+    }
+
     // MARK: Rows
 
     @ViewBuilder
     private func row(_ plugin: PluginInfo) -> some View {
-        Toggle(isOn: viewModel.binding(\.[plugin: plugin.id], for: device)) {
-            Text(plugin.name)
-            if plugin.isCore {
-                Text("\(Text(plugin.summary)) Always on.")
-            } else {
-                Text(plugin.summary)
-            }
-        }
-        .disabled(plugin.isCore)
+        let info = infoText(for: plugin)
+        SettingSwitchRow(icon: plugin.id.settingsIcon, color: plugin.id.settingsColor,
+                         text: SettingRowText(title: Text(plugin.name),
+                                              description: plugin.summary.map { Text($0) },
+                                              info: info.text, infoAction: info.action),
+                         isOn: viewModel.binding(\.[plugin: plugin.id], for: device))
+            .disabled(plugin.isCore)
 
+        // Sub-options show only while their parent is on.
         if device.isPluginEnabled(plugin.id) {
             options(for: plugin.id)
-                .padding(.leading, 20)
         }
+    }
+
+    /// The ⓘ text: the plugin's longer story, and where its settings for
+    /// all phones live, with a way there.
+    private func infoText(for plugin: PluginInfo) -> (text: Text?, action: (title: LocalizedStringKey, action: () -> Void)?) {
+        let elsewhere: LocalizedStringKey? = switch plugin.id {
+        case .battery: "Low-battery and charge alerts, and the battery in the menu bar, are for all your phones, in General."
+        case .telephony: "The call card and pausing media for calls are for all your phones, in General."
+        case .mprisremote: "Showing your phone's media in Now Playing is for all your phones, in General."
+        case .findthisdevice: "The ringtone is for all your phones, in General."
+        default: nil
+        }
+        let detail = plugin.detail.map { Text($0) }
+        guard let elsewhere else { return (detail, nil) }
+        let text = detail.map { Text("\($0) \(Text(elsewhere))") } ?? Text(elsewhere)
+        return (text, ("Open General", { navigation?.show(.general) }))
     }
 
     /// A plugin's own options, shown while it's on.
     @ViewBuilder
     private func options(for plugin: PluginID) -> some View {
         switch plugin {
-        case .battery:
-            ElsewhereRow("Low-battery and charge alerts, and the battery in the menu bar, are for all your phones.",
-                         button: "General…") { navigation?.show(.general) }
         case .clipboard:
             ClipboardOptions(viewModel: viewModel, device: device)
         case .notifications:
             NotificationOptions(device: device)
-        case .telephony:
-            ElsewhereRow("The call card and pausing media for calls are for all your phones.",
-                         button: "General…") { navigation?.show(.general) }
+        case .sms:
+            RCSChatsOption(device: device)
         case .share:
             ShareOptions(viewModel: viewModel, device: device)
         case .sftp:
             PhoneFilesOptions(device: device) { choosingPhotoFolders = true }
-        case .mprisremote:
-            ElsewhereRow("Showing your phone's media in Now Playing is for all your phones.",
-                         button: "General…") { navigation?.show(.general) }
-        case .findthisdevice:
-            ElsewhereRow("The ringtone is for all your phones.", button: "General…") { navigation?.show(.general) }
         case .presenter:
-            HStack {
-                Text("Laser pointer")
-                Spacer()
+            LabeledContent("Laser Pointer") {
                 Button("Show Test Pointer") {
                     PresenterOverlayWindowController.shared.update(xPos: 0.5, yPos: 0.5)
                 }
             }
+            .settingSubRow()
         case .runcommand:
             RunCommandOptions(device: device)
-        case .lockdevice:
-            Text("Locks at once, as Control-Command-Q does. Unlocking still needs your password. Lock Mac in Run Command follows this switch.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        case .systemvolume:
-            Text("The volume and mute commands in Run Command follow this switch.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        case .mpriscontrol:
-            Text("Play/pause in Run Command follows this switch.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
         default:
             EmptyView()
         }
     }
 }
 
-/// An option kept for all phones, shown where it belongs with a way there.
-private struct ElsewhereRow: View {
-    let text: LocalizedStringKey
-    let button: LocalizedStringKey
-    let action: () -> Void
-
-    init(_ text: LocalizedStringKey, button: LocalizedStringKey, action: @escaping () -> Void) {
-        self.text = text
-        self.button = button
-        self.action = action
+extension PluginID {
+    /// The symbol on the plugin's icon tile in Settings.
+    var settingsIcon: String {
+        switch self {
+        case .ping: "dot.radiowaves.left.and.right"
+        case .battery: "battery.75percent"
+        case .connectivityReport: "antenna.radiowaves.left.and.right"
+        case .notifications: "bell.badge.fill"
+        case .sms: "message.fill"
+        case .telephony: "phone.fill"
+        case .contacts: "person.crop.circle.fill"
+        case .dnd: "moon.fill"
+        case .clipboard: "doc.on.clipboard.fill"
+        case .share: "square.and.arrow.up.fill"
+        case .sftp: "folder.fill"
+        case .mprisremote: "play.fill"
+        case .findmyphone: "iphone.radiowaves.left.and.right"
+        case .remotekeyboard: "keyboard.fill"
+        case .remotecontrol: "cursorarrow"
+        case .mpriscontrol: "play.rectangle.fill"
+        case .systemvolume: "speaker.wave.2.fill"
+        case .findthisdevice: "bell.and.waves.left.and.right.fill"
+        case .mousepad: "cursorarrow.motionlines"
+        case .presenter: "rectangle.inset.filled.and.person.filled"
+        case .runcommand: "terminal.fill"
+        case .lockdevice: "lock.fill"
+        }
     }
 
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer()
-            Button(button, action: action)
+    /// The tile's colour, by kind as System Settings colours its panes:
+    /// green for the phone itself, red for alerts, blue for sharing, pink
+    /// for media, grey for plumbing and control.
+    var settingsColor: Color {
+        switch self {
+        case .battery, .connectivityReport, .sms, .telephony, .findmyphone: .green
+        case .notifications: .red
+        case .dnd: .indigo
+        case .clipboard, .share, .sftp: .blue
+        case .mprisremote, .mpriscontrol, .systemvolume: .pink
+        case .findthisdevice, .presenter: .orange
+        case .ping, .contacts, .remotekeyboard, .remotecontrol, .mousepad, .runcommand, .lockdevice: .gray
         }
     }
 }
@@ -284,31 +369,35 @@ private struct ClipboardOptions: View {
     @ObservedObject private var clipboard = PairfoilService.shared.clipboardPlugin
 
     var body: some View {
-        Toggle(isOn: viewModel.binding(\.sendsClipboardAutomatically, for: device)) {
-            Text("Send copies to \(device.deviceName) automatically")
-            Text("When off, use Send Clipboard to send what you copied. What your phone sends always arrives.")
+        SettingSubSwitch(text: SettingRowText(
+            title: Text("Send Copies Automatically"),
+            info: Text("When off, use Send Clipboard to send what you copied to \(device.deviceName). What your phone sends always arrives.")),
+                         isOn: viewModel.binding(\.sendsClipboardAutomatically, for: device))
+        if device.sendsClipboardAutomatically {
+            SettingSubSwitch(text: SettingRowText(
+                title: Text("Include Passwords"),
+                description: device.sendsPasswordManagerCopies
+                    ? Text("Other apps on \(device.deviceName) can read them")
+                    : Text("From 1Password and other managers"),
+                info: device.sendsPasswordManagerCopies
+                    ? Text("Passwords you copy reach \(device.deviceName)'s clipboard, where its other apps can read them.")
+                    : Text("What 1Password and other password managers copy stays on this Mac.")),
+                             isOn: viewModel.binding(\.sendsPasswordManagerCopies, for: device))
         }
-        Toggle(isOn: viewModel.binding(\.sendsPasswordManagerCopies, for: device)) {
-            Text("Include passwords from password managers")
-            if device.sendsPasswordManagerCopies {
-                Label("Passwords you copy reach \(device.deviceName)'s clipboard, where its other apps can read them.",
-                      systemImage: "exclamationmark.triangle")
-            } else {
-                Text("What 1Password and other password managers copy stays on this Mac.")
-            }
-        }
-        .disabled(!device.sendsClipboardAutomatically)
-        Toggle(isOn: viewModel.binding(\.keepsClipboardHistory, for: device)) {
-            Text("Keep recent copies from \(device.deviceName)")
-            Text("The last three things it copied or shared, to copy again from its Overview. Off forgets them.")
-        }
-        if !(clipboard.received[device.deviceId]?.isEmpty ?? true) {
-            HStack {
-                Spacer()
-                Button("Clear Recent Copies") { clipboard.clearHistory(of: device.deviceId) }
+        LabeledContent {
+            if !(clipboard.received[device.deviceId]?.isEmpty ?? true) {
+                Button("Clear") { clipboard.clearHistory(of: device.deviceId) }
                     .accessibilityLabel("Clear recent copies from \(device.deviceName)")
             }
+            Toggle("Keep Recent Copies", isOn: viewModel.binding(\.keepsClipboardHistory, for: device))
+                .toggleStyle(.switch)
+                .labelsHidden()
+        } label: {
+            SettingRowLabel(text: SettingRowText(
+                title: Text("Keep Recent Copies"),
+                info: Text("The last three things \(device.deviceName) copied or shared, to copy again from its Overview. Off forgets them.")))
         }
+        .settingSubRow()
     }
 }
 
@@ -318,29 +407,39 @@ private struct NotificationOptions: View {
     let device: PairedDevice
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     private let preferences = NotificationPreferences.shared
-    /// The store isn't observable, so the switch keeps its own copy.
-    @State private var showsRCSChats = false
 
     var body: some View {
         let filters = preferences.filters[device.deviceId]?.count ?? 0
         let muted = preferences.muted[device.deviceId]?.count ?? 0
-        LabeledContent {
-            Button("Notifications…") { navigation?.show(.notifications) }
-        } label: {
-            Text("Filters and muted apps")
-            Text("^[\(filters) filter](inflect: true), ^[\(muted) muted app](inflect: true)")
+        SettingLinkRow(title: "Filters and Muted Apps",
+                       value: Text(verbatim: DevicesSettings.filtersSummary(filters: filters, muted: muted))) {
+            navigation?.show(.notifications)
         }
-        Toggle(isOn: Binding(
-            get: { showsRCSChats },
-            set: { enabled in
-                PairfoilService.shared.smsPlugin.rcsChats.setEnabled(enabled, deviceId: device.deviceId)
-                showsRCSChats = enabled
-            }
-        )) {
-            Text("Show RCS chats from notifications")
-            Text("Adds Google Messages and Samsung Messages RCS chats, including groups, to Messages from their notifications. Only messages that arrive while \(device.deviceName) is connected show, with no earlier history. Turning this off deletes the chats kept on this Mac.")
-        }
-        .onAppear { showsRCSChats = PairfoilService.shared.smsPlugin.rcsChats.isEnabled(device.deviceId) }
+    }
+}
+
+// MARK: - Messages
+
+/// RCS chats come from the phone's notifications, but show in Messages,
+/// so the switch sits under Messages and needs Notifications on.
+private struct RCSChatsOption: View {
+    let device: PairedDevice
+    /// The store isn't observable, so the switch keeps its own copy.
+    @State private var showsRCSChats = false
+
+    var body: some View {
+        SettingSubSwitch(text: SettingRowText(
+            title: Text("Include RCS Chats"),
+            description: Text("Only chats that arrive while connected"),
+            info: Text("Adds Google Messages and Samsung Messages RCS chats, including groups, to Messages from their notifications. Only messages that arrive while \(device.deviceName) is connected show, with no earlier history. Turning this off deletes the chats kept on this Mac."),
+            disabledReason: device.isPluginEnabled(.notifications) ? nil : String(localized: "Needs Notifications on")),
+                         isOn: Binding(
+                            get: { showsRCSChats },
+                            set: { enabled in
+                                PairfoilService.shared.smsPlugin.rcsChats.setEnabled(enabled, deviceId: device.deviceId)
+                                showsRCSChats = enabled
+                            }))
+            .onAppear { showsRCSChats = PairfoilService.shared.smsPlugin.rcsChats.isEnabled(device.deviceId) }
     }
 }
 
@@ -352,32 +451,39 @@ private struct ShareOptions: View {
     private let folders = DownloadFolder.shared
 
     var body: some View {
-        Toggle(isOn: viewModel.binding(\.opensLinksAutomatically, for: device)) {
-            Text("Open links from \(device.deviceName) automatically")
-            Text("Web and email links open as they arrive. Off, they only show in a notification.")
-        }
+        SettingSubSwitch(text: SettingRowText(
+            title: Text("Open Links Automatically"),
+            info: Text("Web and email links from \(device.deviceName) open as they arrive. Off, they only show in a notification.")),
+                         isOn: viewModel.binding(\.opensLinksAutomatically, for: device))
         // Read through `changes`, so a new choice redraws the row.
         let chosen = folders.changes >= 0 ? folders.chosen(for: device.deviceId) : nil
         LabeledContent {
-            HStack(spacing: 6) {
-                if chosen != nil {
-                    Button("Use Folder for All Phones") { folders.useSharedFolder(for: device.deviceId) }
-                }
+            Menu {
                 Button("Choose…") { folders.chooseWithPanel(for: device.deviceId, deviceName: device.deviceName) }
                     .accessibilityLabel("Choose a folder for files from \(device.deviceName)…")
+                if chosen != nil {
+                    Button("Use \(folders.displayName), the Folder for All Phones") {
+                        folders.useSharedFolder(for: device.deviceId)
+                    }
+                }
+            } label: {
+                if let chosen {
+                    Text(verbatim: FileManager.default.displayName(atPath: chosen.path))
+                } else {
+                    Text(verbatim: folders.displayName)
+                }
             }
+            .fixedSize()
         } label: {
-            Text("Save received files to")
-            if let chosen {
-                Text(verbatim: FileManager.default.displayName(atPath: chosen.path))
-            } else {
-                Text("\(folders.displayName), the folder for all phones")
-            }
+            SettingRowLabel(text: SettingRowText(
+                title: Text("Save Received Files To"),
+                description: chosen == nil ? Text("The folder for all phones") : nil))
         }
-        Toggle(isOn: viewModel.binding(\.savesInDeviceFolder, for: device)) {
-            Text("Put them in a folder named “\(SafeFilename.sanitize(device.deviceName, fallback: "Phone"))”")
-            Text("Inside the folder above, made when the first file arrives.")
-        }
+        .settingSubRow()
+        SettingSubSwitch(text: SettingRowText(
+            title: Text("Put Them in a Folder Named “\(SafeFilename.sanitize(device.deviceName, fallback: "Phone"))”"),
+            info: Text("Inside the folder above, made when the first file arrives.")),
+                         isOn: viewModel.binding(\.savesInDeviceFolder, for: device))
     }
 }
 
@@ -393,27 +499,25 @@ private struct PhoneFilesOptions: View {
     var body: some View {
         if files.isEnabled {
             // Its own switch: a phone can share photos without a drive.
-            Toggle(isOn: Binding(get: { files.showsInFinder(device.deviceId) },
-                                 set: { files.setShowsInFinder($0, for: device.deviceId) })) {
-                Text("Show in Finder")
-                Text("Mounts \(device.deviceName) as a drive while it's connected.")
-            }
+            SettingSubSwitch(text: SettingRowText(
+                title: Text("Show in Finder"),
+                info: Text("Mounts \(device.deviceName) as a drive while it's connected.")),
+                             isOn: Binding(get: { files.showsInFinder(device.deviceId) },
+                                           set: { files.setShowsInFinder($0, for: device.deviceId) }))
             if files.showsInFinder(device.deviceId) {
                 PhoneDriveOptions(deviceId: device.deviceId, name: device.deviceName)
+                    .settingSubRow()
             }
         } else {
-            ElsewhereRow("Show phones in Finder is off for all your phones.", button: "Files…") { navigation?.show(.files) }
+            SettingLinkRow(title: "Show in Finder", value: Text("Off for All Phones")) { navigation?.show(.files) }
         }
         if showsPhotos {
             // Per phone: each maker files photos in its own folders.
-            LabeledContent {
-                Button("Choose…", action: choosePhotoFolders)
-                    .accessibilityLabel("Choose photo folders for \(device.deviceName)…")
-            } label: {
-                Text("Photo folders")
-                Text(RecentPhotos.shared.folders(for: device.deviceId).folders
-                    .map(PhotoFolderChoice.displayName).formatted(.list(type: .and)))
-            }
+            SettingLinkRow(title: "Photo Folders",
+                           value: Text(verbatim: RecentPhotos.shared.folders(for: device.deviceId).folders
+                               .map(PhotoFolderChoice.displayName).formatted(.list(type: .and))),
+                           action: choosePhotoFolders)
+                .accessibilityLabel("Choose photo folders for \(device.deviceName)…")
         }
     }
 }
@@ -427,24 +531,12 @@ private struct RunCommandOptions: View {
     var body: some View {
         let own = commands.commands(for: device.deviceId).count
         let builtIns = BuiltInCommand.allCases.filter { commands.isAvailable($0, for: device.deviceId) }.count
-        LabeledContent {
-            Button("Edit Commands…") {
-                // The list is edited in the main window, beside the log of what ran.
-                PairfoilAppModel.shared.show(.commands, of: device.deviceId)
-                PairfoilAppModel.shared.openMainWindowAction?()
-            }
-        } label: {
-            Text("Commands")
-            Text("^[\(own) command](inflect: true) of your own, ^[\(builtIns) built-in](inflect: true)")
+        SettingLinkRow(title: "Commands",
+                       value: Text("^[\(own) command](inflect: true) of your own, ^[\(builtIns) built-in](inflect: true)")) {
+            // The list is edited in the main window, beside the log of what ran.
+            PairfoilAppModel.shared.show(.commands, of: device.deviceId)
+            PairfoilAppModel.shared.openMainWindowAction?()
         }
-    }
-}
-
-private extension PluginInfo {
-    /// The phone acts on this Mac: it moves the pointer, runs commands,
-    /// rings it, sets its volume or controls its media.
-    var isPhoneActingOnMac: Bool {
-        [.mpriscontrol, .systemvolume, .findthisdevice, .mousepad, .presenter, .runcommand, .lockdevice].contains(id)
     }
 }
 

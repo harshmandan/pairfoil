@@ -7,6 +7,7 @@
 //  as KDE Connect's per-device plugin list.
 //
 
+import AppKit
 import SwiftUI
 import UserNotifications
 
@@ -22,27 +23,27 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var navigation = navigation
         TabView(selection: $navigation.tab) {
-            Tab("General", systemImage: "gear", value: SettingsTab.general) {
+            Tab(value: SettingsTab.general) {
                 GeneralSettings(viewModel: viewModel)
-            }
-            Tab("Devices", systemImage: "iphone.gen3", value: SettingsTab.devices) {
+            } label: { SettingsPaneLabel("General", systemImage: "gear", color: .systemGray) }
+            Tab(value: SettingsTab.devices) {
                 DevicesSettings(viewModel: viewModel, page: $navigation.devicePage)
-            }
-            Tab("Notifications", systemImage: "bell.badge", value: SettingsTab.notifications) {
+            } label: { SettingsPaneLabel("Devices", systemImage: "iphone.gen3", color: .systemBlue) }
+            Tab(value: SettingsTab.notifications) {
                 NotificationsSettings(viewModel: viewModel)
-            }
-            Tab("Files", systemImage: "folder", value: SettingsTab.files) {
+            } label: { SettingsPaneLabel("Notifications", systemImage: "bell.badge.fill", color: .systemRed) }
+            Tab(value: SettingsTab.files) {
                 FilesSettings(viewModel: viewModel)
-            }
-            Tab("Network", systemImage: "network", value: SettingsTab.network) {
+            } label: { SettingsPaneLabel("Files", systemImage: "folder.fill", color: .systemBlue) }
+            Tab(value: SettingsTab.network) {
                 NetworkSettings(viewModel: viewModel)
-            }
-            Tab("Permissions", systemImage: "hand.raised", value: SettingsTab.permissions) {
+            } label: { SettingsPaneLabel("Network", systemImage: "network", color: .systemBlue) }
+            Tab(value: SettingsTab.permissions) {
                 PermissionsSettings(viewModel: viewModel)
-            }
-            Tab("About", systemImage: "info.circle", value: SettingsTab.about) {
+            } label: { SettingsPaneLabel("Permissions", systemImage: "hand.raised.fill", color: .systemBlue) }
+            Tab(value: SettingsTab.about) {
                 AboutSettings()
-            }
+            } label: { SettingsPaneLabel("About", systemImage: "info.circle", color: .systemGray) }
         }
         .environment(navigation)
         .frame(width: 600, height: 540)
@@ -51,6 +52,31 @@ struct SettingsView: View {
             DockPresence.windowOpened()
         }
         .onDisappear { DockPresence.windowClosed() }
+    }
+}
+
+/// A pane's tab in the toolbar, its symbol in colour as System Settings'
+/// panes are. The toolbar draws a SwiftUI symbol as a template, in the
+/// text colour, so the colour is baked into a non-template image.
+private struct SettingsPaneLabel: View {
+    let title: LocalizedStringKey
+    let image: NSImage?
+
+    init(_ title: LocalizedStringKey, systemImage: String, color: NSColor) {
+        self.title = title
+        let configuration = NSImage.SymbolConfiguration(paletteColors: [color])
+        let image = NSImage(systemSymbolName: systemImage, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration)
+        image?.isTemplate = false
+        self.image = image
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            if let image { Image(nsImage: image) }
+        }
     }
 }
 
@@ -73,24 +99,29 @@ final class SettingsNavigation {
 
 /// "Restore Defaults…" at the foot of a tab, asking first. It never touches
 /// pairings, this Mac's name or identity, or what's kept from phones.
-struct RestoreDefaultsSection: View {
+/// `leading` goes at the other end of the same line, such as Unpair.
+struct RestoreDefaultsSection<Leading: View>: View {
     let title: LocalizedStringKey
     let message: LocalizedStringKey
     let restore: () -> Void
+    let leading: Leading
     @State private var isAsking = false
 
     init(_ title: LocalizedStringKey = "Restore the defaults of this tab?",
-         message: LocalizedStringKey, restore: @escaping () -> Void) {
+         message: LocalizedStringKey, restore: @escaping () -> Void,
+         @ViewBuilder leading: () -> Leading) {
         self.title = title
         self.message = message
         self.restore = restore
+        self.leading = leading()
     }
 
     var body: some View {
-        // In a footer, not a section of its own: a plain button at the
-        // foot of the tab, without a card around it.
+        // In a footer, not a section of its own: plain buttons at the
+        // foot of the tab, without a card around them.
         Section {} footer: {
             HStack {
+                leading
                 Spacer()
                 Button("Restore Defaults…") { isAsking = true }
             }
@@ -100,6 +131,13 @@ struct RestoreDefaultsSection: View {
         } message: {
             Text(message)
         }
+    }
+}
+
+extension RestoreDefaultsSection where Leading == EmptyView {
+    init(_ title: LocalizedStringKey = "Restore the defaults of this tab?",
+         message: LocalizedStringKey, restore: @escaping () -> Void) {
+        self.init(title, message: message, restore: restore) { EmptyView() }
     }
 }
 

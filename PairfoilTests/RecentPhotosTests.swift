@@ -238,13 +238,15 @@ struct RecentPhotosTests {
         #expect(await source.downloads.count == 2)
     }
 
-    @Test func videosGetNoThumbnailAndNoDownload() async throws {
+    @Test func videosAVFoundationCantOpenGetNoThumbnailAndNoRead() async throws {
         let source = FakePhotoSource()
-        let video = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/v.mp4", size: 50_000_000, modified: Date())
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let library = PhotoLibrary(source: source, cache: PhotoCache(root: root, deviceId: "phone"))
-        #expect(try await library.thumbnail(for: video) == nil)
+        for name in ["v.webm", "v.mkv"] {
+            let video = PhonePhoto(path: "/storage/emulated/0/DCIM/Camera/\(name)", size: 50_000_000, modified: Date())
+            #expect(try await library.thumbnail(for: video) == nil)
+        }
         #expect(await source.reads.isEmpty)
         #expect(await source.downloads.isEmpty)
     }

@@ -411,14 +411,8 @@ private struct GalleryCell: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay { PhotoImage(url: thumbnail, isVideo: photo.isVideo) }
             .clipShape(.rect(cornerRadius: 3, style: .continuous))
-            .overlay(alignment: .bottomLeading) {
-                if photo.isVideo {
-                    Image(systemName: "play.fill")
-                        .font(.caption)
-                        .foregroundStyle(.white)
-                        .shadow(radius: 2)
-                        .padding(5)
-                }
+            .overlay(alignment: .bottomTrailing) {
+                if photo.isVideo { VideoDurationBadge(url: thumbnail) }
             }
             .overlay {
                 if isSelected {
@@ -445,13 +439,8 @@ private struct GalleryCell: View {
             }
             .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
             .accessibilityElement()
-            .accessibilityLabel(label)
+            .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
             .accessibilityAddTraits(isSelected ? [.isImage, .isSelected] : .isImage)
-    }
-
-    private var label: Text {
-        let date = photo.modified.formatted(date: .abbreviated, time: .shortened)
-        return photo.isVideo ? Text("Video, \(date)") : Text("Photo, \(date)")
     }
 }
 

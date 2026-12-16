@@ -112,7 +112,7 @@ struct PopoverRecentPhotos: View {
 }
 
 /// One thumbnail: the picture, or a placeholder until it comes, with a
-/// play badge on videos and the progress of a fetch on top.
+/// video's length and the progress of a fetch on top.
 private struct PhotoThumb: View {
     let photo: PhonePhoto
     let deviceId: String
@@ -134,8 +134,7 @@ private struct PhotoThumb: View {
         .onDrag { photos.itemProvider(for: photo, on: deviceId) }
         .contextMenu { PhotoMenu(photo: photo, deviceId: deviceId, show: show) }
         .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
-        .accessibilityLabel(Text(photo.isVideo ? "Video, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"
-                                               : "Photo, \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
+        .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
     }
 
     @ViewBuilder private var badge: some View {
@@ -147,11 +146,7 @@ private struct PhotoThumb: View {
                 .background(.black.opacity(0.45), in: .circle)
                 .padding(4)
         } else if photo.isVideo {
-            Image(systemName: "play.circle.fill")
-                .font(.callout)
-                .foregroundStyle(.white)
-                .shadow(radius: 2)
-                .padding(4)
+            VideoDurationBadge(url: thumbnail)
         }
     }
 }

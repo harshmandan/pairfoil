@@ -63,12 +63,25 @@ nonisolated enum PhotoThumbnailer {
         ] as CFDictionary)
     }
 
-    /// A thumbnail as the JPEG kept in the cache.
-    static func jpegData(_ image: CGImage) -> Data? {
+    /// A thumbnail as the JPEG kept in the cache. A video's length goes in
+    /// its EXIF user comment, so it lives and dies with the thumbnail.
+    static func jpegData(_ image: CGImage, videoDuration: Double? = nil) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.8]
+        if let videoDuration {
+            properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: VideoDuration.tag(videoDuration)]
+        }
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
+    }
+
+    /// The video length written into a thumbnail by `jpegData`, if any.
+    static func videoDuration(inThumbnail data: Data) -> Double? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return nil }
+        return VideoDuration.seconds(fromTag: exif[kCGImagePropertyExifUserComment] as? String)
     }
 
     // MARK: - EXIF

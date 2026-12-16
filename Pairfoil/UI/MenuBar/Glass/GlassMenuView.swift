@@ -25,6 +25,9 @@ final class GlassMenuState {
     var contentHeight: CGFloat = 0
     /// Where the cards are, for the blur behind them.
     var cardShapes: [GlassCardShape] = []
+    /// Debug builds: goes up to scroll to the end, for checking the sticky
+    /// buttons on screen from a script.
+    var scrollToEndRequests = 0
 }
 
 /// What only the menu's window can do.
@@ -39,6 +42,8 @@ struct GlassMenuActions {
 struct GlassMenuRoot: View {
     /// Back to the top each time the menu opens, as Notification Center.
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    /// The end of a scrolling stack is in view: its own buttons show.
+    @State private var reachedEnd = false
     let appModel: PairfoilAppModel
     let state: GlassMenuState
     var actions = GlassMenuActions()
@@ -58,13 +63,19 @@ struct GlassMenuRoot: View {
     /// How far the cards fade at the top and bottom once the stack scrolls.
     static let topFade: CGFloat = 20
     static let bottomFade: CGFloat = 100
+    /// The pinned buttons' gap to the window's bottom.
+    static let pinnedFooterInset: CGFloat = 18
+    /// How far from the content's end the stack's own buttons reach the
+    /// pinned ones' place: the room under them (the stack's bottom margin
+    /// and the fade's padding) less the pinned inset.
+    static var footerHandover: CGFloat { haloMargin + bottomFade - pinnedFooterInset }
 
     var body: some View {
         Group {
             if scrolls {
                 let overflows = state.contentHeight > state.maxHeight
                 ScrollView(.vertical) {
-                    stack(showsFooter: !overflows)
+                    stack(showsFooter: !overflows || reachedEnd)
                         // Room for the last cards to scroll clear of the fade.
                         .padding(.bottom, overflows ? Self.bottomFade : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -72,7 +83,16 @@ struct GlassMenuRoot: View {
                         }
                 }
                 .scrollPosition($scrollPosition)
+                // Sticky, as Notification Center's: the buttons stay at the
+                // bottom while cards pass under them, and once the stack's
+                // end is in view they're the stack's own, moving with it.
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.visibleRect.maxY >= geometry.contentSize.height - Self.footerHandover
+                } action: { _, atEnd in
+                    reachedEnd = atEnd
+                }
                 .onChange(of: state.openings) { scrollPosition.scrollTo(edge: .top) }
+                .onChange(of: state.scrollToEndRequests) { scrollPosition.scrollTo(edge: .bottom) }
                 .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: state.contentHeight > 0 ? min(state.contentHeight, state.maxHeight) : state.maxHeight)
@@ -94,8 +114,8 @@ struct GlassMenuRoot: View {
                 }
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
-                    if overflows {
-                        GlassMenuFooter(actions: actions).padding(.bottom, 18)
+                    if overflows && !reachedEnd {
+                        GlassMenuFooter(actions: actions).padding(.bottom, Self.pinnedFooterInset)
                     }
                 }
             } else {
@@ -149,8 +169,9 @@ struct GlassMenuStack: View {
     @State private var clipboardPreview: String?
     @State private var clipboardChangeCount: Int?
 
-    /// Off while the stack scrolls: the buttons are then pinned at the
-    /// bottom of the window instead, as Notification Center's Edit Widgets.
+    /// Off while the end of a scrolling stack is out of sight: a pinned copy
+    /// then stands in at the bottom, as Notification Center's Edit Widgets,
+    /// and hands back to these as the end scrolls into view.
     var showsFooter = true
 
     init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all,
@@ -197,7 +218,11 @@ struct GlassMenuStack: View {
                 GlassTitleRow(String(localized: "Pairfoil")) { EmptyView() }
                 noPhoneCard
             }
-            if showsFooter { GlassMenuFooter(actions: actions).padding(.top, 6) }
+            // Always laid out, so the stack's height doesn't jump; hidden
+            // while a pinned copy stands in at the bottom of the window.
+            GlassMenuFooter(actions: actions).padding(.top, 6)
+                .opacity(showsFooter ? 1 : 0)
+                .allowsHitTesting(showsFooter)
         }
         // The More menu's key equivalents only work while it's open; these
         // keep ⌘, and ⌘Q working whenever the menu has focus.

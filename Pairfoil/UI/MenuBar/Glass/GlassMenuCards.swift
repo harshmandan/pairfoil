@@ -27,8 +27,6 @@ enum GlassMetrics {
     static let bodyFont = Font.system(size: 13)
     static let timeFont = Font.system(size: 11)
     static let sectionFont = Font.system(size: 13, weight: .bold)
-    /// The hover actions' column: wide enough for "Copy 739104".
-    static let actionsWidth: CGFloat = 96
 }
 
 extension EnvironmentValues {

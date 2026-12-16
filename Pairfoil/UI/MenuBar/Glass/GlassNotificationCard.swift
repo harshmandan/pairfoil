@@ -108,8 +108,15 @@ struct GlassNotificationCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Over the card's bottom right on hover, as Notification
+            // Center's Reply: the text keeps its width, so nothing rewraps.
+            .overlay(alignment: .bottomTrailing) {
                 if showsHover && !expanded && !actions.isEmpty {
+                    // Partly in the card's bottom padding, so the pills cover
+                    // only the end of the last line, never the title or time.
                     hoverActions
+                        .offset(y: 6)
                 }
             }
             if expanded {
@@ -126,8 +133,10 @@ struct GlassNotificationCard: View {
         .glassMenuCard()
         .overlay(alignment: .topLeading) {
             if let dismiss, showsHover || expanded {
+                // On the rounded corner itself, as Notification Center's ×:
+                // its middle a few points in from both edges.
                 GlassDismissButton(action: dismiss)
-                    .offset(x: -8, y: -8)
+                    .offset(x: -6, y: -6)
             }
         }
         .onHover { isHovering = $0 }
@@ -150,8 +159,7 @@ struct GlassNotificationCard: View {
             Spacer(minLength: 4)
             if expanded {
                 expandedControls
-            } else if !(showsHover && !actions.isEmpty) {
-                // The time, top right; hover puts the actions there.
+            } else {
                 ShortTimeText(date: date)
                     .font(GlassMetrics.timeFont)
                     .foregroundStyle(.secondary)
@@ -184,10 +192,10 @@ struct GlassNotificationCard: View {
 
     // MARK: - Hover
 
-    /// Up to two actions, stacked as a macOS alert's; with more, the first
-    /// and a More menu with the rest.
+    /// In a row of matching glass pills: up to two actions, or the first
+    /// and More with the rest.
     private var hoverActions: some View {
-        VStack(spacing: 6) {
+        HStack(spacing: 6) {
             if actions.count <= 2 {
                 ForEach(actions) { action in
                     actionButton(action)
@@ -199,44 +207,48 @@ struct GlassNotificationCard: View {
                         Button(action.title) { run(action) }
                     }
                 } label: {
-                    Text("More")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 3) {
+                        Text("More")
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    }
+                    .glassPill()
                 }
                 .menuStyle(.button)
-                .glassMenuButton()
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
                 .accessibilityLabel("More actions")
             }
         }
-        .frame(width: GlassMetrics.actionsWidth)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
         // No focus rectangle round them when the panel opens or a card
         // is hovered: Notification Center draws none.
         .focusEffectDisabled()
-        .controlSize(.small)
     }
 
     private func actionButton(_ action: GlassCardAction) -> some View {
         Button { run(action) } label: {
             label(for: action)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
+                .glassPill()
         }
-        .glassMenuButton()
+        .buttonStyle(.plain)
+        .fixedSize()
         .help(action.title)
     }
 
     @ViewBuilder private func label(for action: GlassCardAction) -> some View {
         if case .copyCode = action.kind {
-            // The code is the point of the card, so it's blue, as the board
-            // draws it, and says Copied once it is.
+            // The code, with a copy symbol, as any other pill; it says
+            // Copied once it is.
             Group {
                 if copied {
                     Label("Copied", systemImage: "checkmark")
                 } else {
-                    Text(action.title).monospacedDigit()
+                    Label(action.title, systemImage: "doc.on.doc").monospacedDigit()
                 }
             }
-            .foregroundStyle(.tint)
         } else {
             Text(action.title)
         }
@@ -397,6 +409,31 @@ struct GlassAppBadge: View {
             AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: size * 0.27)
                 .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: size * 0.27, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
+        }
+    }
+}
+
+extension View {
+    /// A hover action's pill. Drawn the same for a button and for More's
+    /// menu, which the glass button style draws differently: a native glass
+    /// capsule, with a solid layer under it so the card's text it sits over
+    /// doesn't show through.
+    func glassPill() -> some View {
+        font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .frame(height: 22)
+            .contentShape(.capsule)
+            .background(.regularMaterial, in: .capsule)
+            .modifier(GlassPillEffect())
+    }
+}
+
+private struct GlassPillEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
         }
     }
 }

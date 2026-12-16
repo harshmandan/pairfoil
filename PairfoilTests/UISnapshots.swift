@@ -341,6 +341,17 @@ import ScreenCaptureKit
             ("11-recent-photos", onePhone, .all, nil, nil, true),
             ("12-keychain-problem", identityProblem, .all, nil, nil, false),
         ]
+        // A stack taller than its window: the pinned buttons over the fade.
+        do {
+            let state = GlassMenuState()
+            state.maxHeight = 600
+            let menu = GlassMenuRoot(appModel: onePhone(), state: state, initialTab: .all,
+                                     blending: .withinWindow, scrolls: true)
+            let size = CGSize(width: GlassMenuRoot.width + GlassMenuCapture<GlassMenuRoot>.margin * 2,
+                              height: 600 + GlassMenuCapture<GlassMenuRoot>.menuBar)
+            try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-glass-13-scrolling-\(look).png"))
+        }
         for (name, make, tab, hovered, expanded, photos) in states {
             defaults.set(photos, forKey: RecentPhotos.settingKey)
             if photos { RecentPhotos.shared.showDemo(for: "mock_phone") }

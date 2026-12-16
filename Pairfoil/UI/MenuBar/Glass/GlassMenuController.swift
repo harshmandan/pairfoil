@@ -116,7 +116,9 @@ final class GlassMenuController: NSObject {
                 let command = note.object as? String
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if command == "open" {
+                    if command == "end" {
+                        self.state.scrollToEndRequests += 1
+                    } else if command == "open" {
                         // The same path as a click on the icon.
                         self.open()
                     } else if command == "show" {

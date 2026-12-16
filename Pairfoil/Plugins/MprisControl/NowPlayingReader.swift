@@ -103,7 +103,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     /// The reader's standard input. Nothing is written to it; it reaches end
     /// of file when Pairfoil exits, however it exits, which stops the reader.
     /// Without it a reader outlived a force-quit or crash, one per launch.
-    private let lifeline = Pipe()
+    private let lifeline = Lifeline()
     private var buffer = Data()
     private var wanted = false
     private var failures = 0
@@ -210,7 +210,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         let process = Self.perl(["-e", Self.lifelineWrapper,
                                  script.path, framework.path, "stream", "--no-diff", "--no-artwork", "--debounce=200"],
                                 output: pipe)
-        process.standardInput = lifeline
+        process.standardInput = lifeline.input
         let started = Date()
 
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in

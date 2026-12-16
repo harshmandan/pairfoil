@@ -44,7 +44,7 @@ final class PhoneMount {
 
     /// Read by every drive's watcher. Nothing is written; it reaches end of
     /// file when Pairfoil exits, however it exits.
-    private static let lifeline = Pipe()
+    private static let lifeline = Lifeline()
 
     /// Unmounts the drive once Pairfoil has gone. After a crash or force-quit
     /// its server is gone with it, and macOS would show "Server connections
@@ -116,7 +116,7 @@ final class PhoneMount {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", Self.watcherScript, "sh", mountPoint.standardizedFileURL.path]
-        process.standardInput = Self.lifeline
+        process.standardInput = Self.lifeline.input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do {

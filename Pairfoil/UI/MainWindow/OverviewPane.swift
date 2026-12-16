@@ -217,10 +217,9 @@ private struct OverviewTitle: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: device.deviceType.systemImageName)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(.tint, in: .rect(cornerRadius: 8, style: .continuous))
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(device.isConnected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                .frame(width: 28, height: 32)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)

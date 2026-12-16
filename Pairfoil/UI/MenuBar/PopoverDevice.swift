@@ -10,8 +10,8 @@
 
 import SwiftUI
 
-/// A phone's tile: a rounded square in the phone's colour with its symbol
-/// in white, grey while it's away.
+/// A phone's symbol in the phone's colour, grey while it's away. No tile
+/// behind it: the system's own menus draw device symbols bare.
 struct PhoneTile: View {
     let type: DeviceType
     let tint: Color
@@ -20,11 +20,9 @@ struct PhoneTile: View {
 
     var body: some View {
         Image(systemName: type.systemImageName)
-            .font(.system(size: size * 0.5, weight: .medium))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.62, weight: .regular))
+            .foregroundStyle(isConnected ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary))
             .frame(width: size, height: size)
-            .background(isConnected ? AnyShapeStyle(tint) : AnyShapeStyle(Color.gray),
-                        in: .rect(cornerRadius: size * 0.26, style: .continuous))
             .accessibilityHidden(true)
     }
 }

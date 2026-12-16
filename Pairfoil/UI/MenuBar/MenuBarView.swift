@@ -97,8 +97,17 @@ struct MenuBarView: View {
                 .staggeredEntrance(1)
             } else {
                 Group {
-                    PopoverNoPhoneHeader { more }
-                    MenuRow(title: String(localized: "Pair a Phone…"), systemImage: "plus", action: pairPhone)
+                    // No ⋯ menu here: with no phone it held only these,
+                    // and one of them twice.
+                    PopoverNoPhoneHeader { EmptyView() }
+                    VStack(alignment: .leading, spacing: 0) {
+                        MenuRow(title: String(localized: "Pair a Phone…"), systemImage: "plus", action: pairPhone)
+                        PopoverSeparator().padding(.vertical, 5)
+                        MenuRow(title: String(localized: "Open Pairfoil"), action: openMainWindow)
+                        MenuRow(title: String(localized: "Pairfoil Settings…"), detail: "⌘,", action: openSettings)
+                        PopoverSeparator().padding(.vertical, 5)
+                        MenuRow(title: String(localized: "Quit Pairfoil"), detail: "⌘Q") { NSApp.terminate(nil) }
+                    }
                 }
                 .staggeredEntrance(1)
             }

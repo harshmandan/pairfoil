@@ -139,16 +139,23 @@ struct InlineReplyField: View {
             // A macOS banner's reply: the field, and a wide Send under it.
             VStack(spacing: 8) {
                 field
-                Button(action: send) {
-                    Text("Send").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!canSend)
+                sendButton
+                    .disabled(!canSend)
             }
             .controlSize(.large)
             .onAppear { isFocused = true }
         } else {
             row
+        }
+    }
+
+    /// Wide, in Liquid Glass where macOS has it.
+    @ViewBuilder private var sendButton: some View {
+        let label = Text("Send").frame(maxWidth: .infinity)
+        if #available(macOS 26.0, *) {
+            Button(action: send) { label }.buttonStyle(.glass)
+        } else {
+            Button(action: send) { label }.buttonStyle(.bordered)
         }
     }
 

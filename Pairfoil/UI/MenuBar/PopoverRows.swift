@@ -202,6 +202,14 @@ struct PopoverNotificationRow: View {
                         .padding(.bottom, 4)
                 }
             }
+            // Dismiss as a macOS banner's ×, in the top trailing corner.
+            .overlay(alignment: .topTrailing) {
+                if isHovering, item.isDismissable {
+                    PopoverDismissButton(action: dismiss)
+                        .padding(.trailing, PopoverMetrics.contentInset - 2)
+                        .padding(.top, 2)
+                }
+            }
             .onHover { isHovering = $0 }
             // As the message row: still highlighted with the pointer on a capsule.
             .environment(\.forcedHighlight, isHovering ? "notification-\(item.id)" : inheritedHighlight)
@@ -239,10 +247,6 @@ struct PopoverNotificationRow: View {
             ForEach(item.actions, id: \.self) { action in
                 PopoverHoverButton(title: action) { perform(action) }
             }
-            if item.isDismissable {
-                PopoverHoverButton(title: String(localized: "Dismiss"), action: dismiss)
-                    .help("Dismiss on the phone")
-            }
         }
     }
 
@@ -263,20 +267,49 @@ struct PopoverNotificationRow: View {
     }
 }
 
-/// The one action a row shows while the pointer is on it, as a macOS
-/// banner shows its button: a small capsule over the row's corner.
+/// An action a row shows while the pointer is on it, as a macOS banner
+/// shows its button: a small capsule over the row, in Liquid Glass.
 struct PopoverHoverButton: View {
     let title: String
     let action: () -> Void
 
     var body: some View {
-        Button(title, action: action)
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
-            .controlSize(.small)
-            // Solid under the glass, so the text it covers doesn't show
-            // through.
-            .background(.regularMaterial, in: .capsule)
+        if #available(macOS 26.0, *) {
+            Button(title, action: action)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
+                // Solid under it, so the text it covers doesn't show through.
+                .background(.regularMaterial, in: .capsule)
+        }
+    }
+}
+
+/// Dismiss on the phone, as the × a macOS banner shows on hover.
+struct PopoverDismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if #available(macOS 26.0, *) {
+                Button("Dismiss", systemImage: "xmark", action: action)
+                    .buttonStyle(.glass)
+            } else {
+                Button("Dismiss", systemImage: "xmark", action: action)
+                    .buttonStyle(.bordered)
+                    .background(.regularMaterial, in: .circle)
+            }
+        }
+        .labelStyle(.iconOnly)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .help("Dismiss on the phone")
+        .accessibilityLabel("Dismiss on the phone")
     }
 }
 

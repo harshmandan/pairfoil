@@ -227,33 +227,13 @@ struct OfflineDeviceView: View {
 
 // MARK: - First run
 
-/// Where to get KDE Connect for Android.
-nonisolated enum KDEConnectStore: String, CaseIterable, Identifiable {
-    case googlePlay, fDroid
-
-    var id: Self { self }
-
-    var name: String {
-        switch self {
-        case .googlePlay: "Google Play"
-        case .fDroid: "F-Droid"
-        }
-    }
-
-    var url: URL {
-        switch self {
-        case .googlePlay: URL(string: "https://play.google.com/store/apps/details?id=org.kde.kdeconnect_tp")!
-        case .fDroid: URL(string: "https://f-droid.org/packages/org.kde.kdeconnect_tp/")!
-        }
-    }
-}
-
+/// A welcome, not a second pairing screen: Add Phone… opens the same sheet
+/// as the window's + button, so pairing has one place and one way.
 struct OnboardingView: View {
     let appModel: PairfoilAppModel
 
-    @State private var store = KDEConnectStore.googlePlay
     /// Held by the page itself, which draws no ring, so the window doesn't
-    /// open with the first control (a store link) ringed as if chosen.
+    /// open with Can't Find Your Phone? ringed as if chosen.
     @FocusState private var isPageFocused: Bool
 
     var body: some View {
@@ -270,7 +250,7 @@ struct OnboardingView: View {
     }
 
     private var content: some View {
-        VStack(spacing: 24) {
+        VStack(spacing: 28) {
             VStack(spacing: 10) {
                 // The app icon carries its own shape and shadow.
                 Image(nsImage: NSApp.applicationIconImage)
@@ -285,45 +265,23 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
             }
 
-            VStack(alignment: .leading, spacing: 16) {
-                step(1, "Install KDE Connect on your phone", detail: {
-                    HStack(alignment: .top, spacing: 14) {
-                        QRCodeImage(url: store.url)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Scan with your phone’s camera.")
-                                .foregroundStyle(.secondary)
-                            Picker("Store", selection: $store) {
-                                ForEach(KDEConnectStore.allCases) { Text($0.name).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            .labelsHidden()
-                            .fixedSize()
-                            Link("Open in Browser", destination: store.url)
-                                .font(.callout)
-                        }
-                        .padding(.top, 4)
-                    }
-                    .padding(.top, 4)
-                })
-                step(2, "Join the same Wi-Fi network as this Mac", detail: { EmptyView() })
-                step(3, "In KDE Connect, tap “\(DeviceIdentity.current?.deviceName ?? String(localized: "this Mac"))” and request pairing", detail: { EmptyView() })
-            }
-            .frame(width: 400, alignment: .leading)
-
-            VStack(spacing: 10) {
-                NearbyPhonesSection(appModel: appModel)
+            VStack(spacing: 12) {
+                Button {
+                    appModel.isShowingAddPhone = true
+                } label: {
+                    Text("Add Phone…")
+                        .frame(minWidth: 120)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 // Connect by Address is one step inside, with the checks
                 // that say whether it's needed.
                 Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
                     .buttonStyle(.link)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
             }
-            .frame(width: 460)
 
             // macOS asks for Local Network on its own as Pairfoil starts
-            // looking; this says why, and what's on. Under the nearby
-            // phones, so pairing stays in view without scrolling.
+            // looking; this says why, and what's on.
             GroupBox {
                 VStack(alignment: .leading, spacing: 12) {
                     MacPermissionRows()
@@ -340,22 +298,6 @@ struct OnboardingView: View {
         .focused($isPageFocused)
         .focusEffectDisabled()
         .defaultFocus($isPageFocused, true)
-    }
-
-    private func step(_ number: Int, _ title: LocalizedStringKey, @ViewBuilder detail: () -> some View) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Image(systemName: "\(number).circle.fill")
-                .font(.title3)
-                .foregroundStyle(.tint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                // "Step 1, Install KDE Connect…" in one stop; the store
-                // links under it stay links.
-                Text(title)
-                    .accessibilityLabel(Text("Step \(number), \(Text(title))"))
-                detail()
-            }
-        }
     }
 }
 

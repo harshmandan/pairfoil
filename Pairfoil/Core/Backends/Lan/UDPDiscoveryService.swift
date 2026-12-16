@@ -364,10 +364,14 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         }
     }
 
+    private static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     /// Returns false when the send buffer is full, so a round can stop early.
     @discardableResult
     private func sendDatagram(data: Data, toIP ip: String) -> Bool {
-        guard socketFD >= 0 else { return false }
+        // A test run hosts the app with throwaway identities: sending would
+        // show the phones on this Wi-Fi a new "Mac" each run.
+        guard socketFD >= 0, !Self.isTesting else { return false }
         var targetAddr = sockaddr_in()
         targetAddr.sin_family = sa_family_t(AF_INET)
         targetAddr.sin_port = in_port_t(UDPDiscoveryService.defaultPort).bigEndian

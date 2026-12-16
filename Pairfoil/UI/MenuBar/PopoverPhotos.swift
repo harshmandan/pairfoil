@@ -101,6 +101,13 @@ struct PopoverRecentPhotos: View {
         // popover's edge.
         .contentMargins(.horizontal, PopoverMetrics.textInset, for: .scrollContent)
         .frame(height: Self.thumbnailSize)
+        // Fades out at the trailing edge, so the row reads as one that
+        // scrolls on.
+        .mask {
+            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.82),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
     }
 }
 

@@ -26,11 +26,12 @@ private struct RowTitleLine: View {
             if let chip {
                 PhoneChip(info: chip)
             }
+            // The time at the trailing edge, as the design has it.
+            Spacer(minLength: 6)
             ShortTimeText(date: date)
                 .font(PopoverMetrics.detailFont)
                 .foregroundStyle(.secondary)
                 .layoutPriority(2)
-            Spacer(minLength: 0)
         }
     }
 }

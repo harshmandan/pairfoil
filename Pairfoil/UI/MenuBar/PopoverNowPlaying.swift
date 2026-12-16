@@ -4,7 +4,7 @@
 //
 //  What the phone is playing: the album art, the track and its artist with
 //  a thin progress bar under them, and previous, play/pause and next at the
-//  trailing edge. The phone's media volume follows, while it can be set.
+//  trailing edge. No volume slider: the design leaves it to the window.
 //
 
 import SwiftUI
@@ -64,7 +64,6 @@ struct PopoverNowPlaying: View {
                 .buttonStyle(.borderless)
                 .font(.system(size: 13))
             }
-            PopoverVolume(device: device)
                 .padding(.top, 6)
         }
     }

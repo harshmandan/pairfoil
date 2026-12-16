@@ -550,9 +550,13 @@ private struct RecentPhotosPanel: View {
                     }
                 }
                 .frame(height: Self.size)
-                // Thumbnails scroll to the window's edge rather than
-                // stopping short at the column's.
-                .scrollClipDisabled()
+                // One leading and trailing edge with the cards, as the
+                // design has it; the strip fades where it's cut.
+                .mask {
+                    LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9),
+                                           .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
             }
         }
         .task(id: device.id) { photos.refreshIfStale(device) }

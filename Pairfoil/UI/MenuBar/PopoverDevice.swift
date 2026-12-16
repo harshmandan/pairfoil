@@ -173,52 +173,6 @@ struct PopoverPhoneListRow: View {
     }
 }
 
-/// The phone's media volume, as Control Center's Sound slider: a speaker
-/// at each end. Only while a media app on the phone has a session, which
-/// is what Android lets KDE Connect set.
-struct PopoverVolume: View {
-    let device: DeviceViewModel
-    @State private var draft: Float = 0.5
-    @State private var isEditing = false
-    @State private var lastSent = Date.distantPast
-
-    var body: some View {
-        if device.canSetVolume {
-            HStack(spacing: 8) {
-                Image(systemName: "speaker.fill")
-                    .accessibilityHidden(true)
-                Slider(value: $draft, in: 0...1) { Text("Volume on \(device.name)") } onEditingChanged: { editing in
-                    isEditing = editing
-                    // Where the drag ended, whatever was sent on the way.
-                    if !editing { send() }
-                }
-                .labelsHidden()
-                .controlSize(.small)
-                Image(systemName: "speaker.wave.3.fill")
-                    .accessibilityHidden(true)
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, PopoverMetrics.textInset)
-            .onAppear { draft = device.volume }
-            .onChange(of: device.volume) {
-                if !isEditing { draft = device.volume }
-            }
-            // Arrow keys and VoiceOver move it without a drag; a drag is
-            // sent as it goes, at most every so often.
-            .onChange(of: draft) {
-                if !isEditing || Date.now.timeIntervalSince(lastSent) >= 0.15 { send() }
-            }
-        }
-    }
-
-    private func send() {
-        guard abs(draft - device.volume) > 0.005 else { return }
-        lastSent = .now
-        device.setVolume(draft)
-    }
-}
-
 /// What's done to the phone most, as Control Center's round buttons, four
 /// to a row: Ring, Send Files, Clipboard and Pointer, each with its state
 /// under it. Ring and the sends are momentary and only light up while

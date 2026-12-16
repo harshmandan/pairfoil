@@ -64,20 +64,24 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private func setupNotificationCategories() {
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "Reply"), options: [],
                                                   textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
-        let dismiss = UNNotificationAction(identifier: Self.dismissAction, title: String(localized: "Dismiss on Phone"), options: [.destructive])
         let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
-        // Last, after the actions on the notification itself.
-        let mute = UNNotificationAction(identifier: Self.muteAppAction, title: String(localized: "Mute This App on This Mac"), options: [])
-        func category(_ id: String, _ actions: [UNNotificationAction]) -> UNNotificationCategory {
-            UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
+        func category(_ id: String, _ actions: [UNNotificationAction],
+                      options: UNNotificationCategoryOptions = []) -> UNNotificationCategory {
+            UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: options)
         }
-        // Reply is offered only where the phone offered it; typing into a
-        // field that goes nowhere loses the text.
+        // macOS shows a banner's action as a button only when it has one;
+        // two or more fold under Options. So each phone notification gets
+        // its one most useful action, and closing the banner dismisses it on
+        // the phone (customDismissAction), as KDE Connect on Linux does.
+        // Muting an app is in the window's Notifications page. Reply is
+        // offered only where the phone offered it; typing into a field that
+        // goes nowhere loses the text.
         UNUserNotificationCenter.current().setNotificationCategories([
-            category(Self.plainCategory, [dismiss, mute]),
-            category(Self.replyCategory, [reply, dismiss, mute]),
-            category(Self.codeCategory, [copyCode, dismiss, mute]),
-            category(Self.codeReplyCategory, [copyCode, reply, dismiss, mute]),
+            category(Self.plainCategory, [], options: .customDismissAction),
+            category(Self.replyCategory, [reply], options: .customDismissAction),
+            category(Self.codeCategory, [copyCode], options: .customDismissAction),
+            // A code is what's wanted from a text that has one.
+            category(Self.codeReplyCategory, [copyCode], options: .customDismissAction),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
                 UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
                 UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
@@ -806,7 +810,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if let textResponse = response as? UNTextInputNotificationResponse,
            let replyId = userInfo["replyId"] as? String, !replyId.isEmpty {
             sendReply(replyId: replyId, text: textResponse.userText, deviceId: deviceId, over: connection)
-        } else if response.actionIdentifier == Self.dismissAction,
+        } else if response.actionIdentifier == Self.dismissAction
+                    || response.actionIdentifier == UNNotificationDismissActionIdentifier,
                   let notifId = userInfo["notifId"] as? String {
             dismiss(id: notifId, deviceId: deviceId, over: connection)
             PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")

@@ -320,7 +320,10 @@ struct GlassMenuStack: View {
             GlassNowPlayingCard(device: playing, chip: scope.chip(for: playing.id)) { open(.overview, on: playing) }
         }
         if let photosDevice {
-            PopoverRecentPhotos(device: photosDevice, showAll: { open(.photos, on: photosDevice) }, isGlass: true)
+            // In a section, so Show All shows on hover, as the others.
+            GlassMenuSection {
+                PopoverRecentPhotos(device: photosDevice, showAll: { open(.photos, on: photosDevice) }, isGlass: true)
+            }
         }
     }
 

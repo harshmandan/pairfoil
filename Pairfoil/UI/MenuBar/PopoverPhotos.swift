@@ -89,9 +89,13 @@ struct PopoverRecentPhotos: View {
                     .controlSize(.mini)
                     .accessibilityLabel(Text("Looking for photos"))
             } else if let last = feed.lastRefresh {
-                RelativeTimeText(last) { String(localized: "Updated \($0)") }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                // Short, as the cards' times: "Updated now", "Updated 2m".
+                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
+                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
             }
         }
     }
@@ -108,9 +112,13 @@ struct PopoverRecentPhotos: View {
                     .controlSize(.mini)
                     .accessibilityLabel(Text("Looking for photos"))
             } else if let last = feed.lastRefresh {
-                RelativeTimeText(last) { String(localized: "Updated \($0)") }
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                // Short, as the cards' times: "Updated now", "Updated 2m".
+                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
+                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
             }
         }
     }

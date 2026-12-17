@@ -287,6 +287,11 @@ private struct PhotoSlide: View {
             .onDisappear {
                 player?.pause()
                 fetchingVideo?.cancel()
+                // The lazy stack keeps a page's state once it's off screen:
+                // at up to 30 MB each, every photo paged past stayed in
+                // memory. `load` gets it from the cache on disk if it's back.
+                player = nil
+                image = nil
             }
     }
 

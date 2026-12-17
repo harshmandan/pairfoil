@@ -143,10 +143,20 @@ struct GlassSectionHeader<Accessory: View>: View {
     var action: String?
     var actionHelp: String?
     var perform: (() -> Void)?
+    /// The action is a clear: a small × that grows into its words under
+    /// the pointer, as Notification Center's.
+    var isClear = false
+    /// Opens the section's page from its title.
+    var openTitle: (() -> Void)?
+    var openHelp: String?
     let accessory: Accessory
 
     init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
-         actionHelp: String? = nil, perform: (() -> Void)? = nil, @ViewBuilder accessory: () -> Accessory) {
+         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false,
+         openTitle: (() -> Void)? = nil, openHelp: String? = nil, @ViewBuilder accessory: () -> Accessory) {
+        self.isClear = isClear
+        self.openTitle = openTitle
+        self.openHelp = openHelp
         self.title = title
         self.count = count
         self.countLabel = countLabel
@@ -158,10 +168,7 @@ struct GlassSectionHeader<Accessory: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title)
-                .font(GlassMetrics.sectionFont)
-                .onBackdrop()
-                .accessibilityAddTraits(.isHeader)
+            titleView
             if let count, count > 0 {
                 GlassCountBadge(count: count, label: countLabel)
             }
@@ -175,12 +182,18 @@ struct GlassSectionHeader<Accessory: View>: View {
                 if let action, let perform {
                     // Only while the pointer is on the section, as Notification
                     // Center's Clear All; VoiceOver still finds it.
-                    Button(action, action: perform)
-                        .glassMenuButton()
-                        .buttonBorderShape(.capsule)
-                        .help(actionHelp ?? action)
-                        .opacity(showsAction ? 1 : 0)
-                        .allowsHitTesting(showsAction)
+                    Group {
+                        if isClear {
+                            GlassClearButton(title: action, perform: perform)
+                        } else {
+                            Button(action, action: perform)
+                                .glassMenuButton()
+                                .buttonBorderShape(.capsule)
+                        }
+                    }
+                    .help(actionHelp ?? action)
+                    .opacity(showsAction ? 1 : 0)
+                    .allowsHitTesting(showsAction)
                 }
             }
             .animation(.easeOut(duration: 0.15), value: showsAction)
@@ -190,13 +203,79 @@ struct GlassSectionHeader<Accessory: View>: View {
         .padding(.leading, 6)
         .padding(.trailing, 2)
     }
+
+    @ViewBuilder private var titleView: some View {
+        let text = Text(title)
+            .font(GlassMetrics.sectionFont)
+            .onBackdrop()
+            .accessibilityAddTraits(.isHeader)
+        if let openTitle {
+            // The title opens its page, as a widget's title does; a small
+            // chevron says so.
+            Button(action: openTitle) {
+                HStack(spacing: 4) {
+                    text
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .onBackdrop()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(openHelp ?? title)
+        } else {
+            text
+        }
+    }
 }
 
 extension GlassSectionHeader where Accessory == EmptyView {
     init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
-         actionHelp: String? = nil, perform: (() -> Void)? = nil) {
+         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false,
+         openTitle: (() -> Void)? = nil, openHelp: String? = nil) {
         self.init(title, count: count, countLabel: countLabel, action: action, actionHelp: actionHelp,
-                  perform: perform) { EmptyView() }
+                  perform: perform, isClear: isClear, openTitle: openTitle, openHelp: openHelp) { EmptyView() }
+    }
+}
+
+/// Notification Center's clear: a small round glass × that widens into
+/// "Clear All" under the pointer, and clears on a click.
+struct GlassClearButton: View {
+    let title: String
+    let perform: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: perform) {
+            ZStack {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .opacity(isHovering ? 0 : 1)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .fixedSize()
+                    .opacity(isHovering ? 1 : 0)
+            }
+            .padding(.horizontal, isHovering ? 12 : 0)
+            .frame(width: isHovering ? nil : 24, height: 24)
+            .contentShape(.capsule)
+            .modifier(GlassClearShape())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .animation(.spring(duration: 0.25, bounce: 0.1), value: isHovering)
+        .accessibilityLabel(Text(title))
+    }
+}
+
+private struct GlassClearShape: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            content.background(.regularMaterial, in: .capsule)
+        }
     }
 }
 

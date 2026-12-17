@@ -556,7 +556,10 @@ struct GlassNotificationsSection: View {
                            countLabel: String(localized: "\(all.count) new"),
                            action: all.contains(where: \.item.isDismissable) ? String(localized: "Clear All") : nil,
                            actionHelp: String(localized: "Dismiss these notifications on the phone"),
-                           perform: { for (device, item) in all where item.isDismissable { device.dismiss(item) } })
+                           perform: { for (device, item) in all where item.isDismissable { device.dismiss(item) } },
+                           isClear: true,
+                           openTitle: { if let device = devices.first { open(device, .notifications) } },
+                           openHelp: String(localized: "Open notifications in the Pairfoil window"))
         if all.isEmpty {
             // Shown even when empty, so it's clear nothing is waiting rather
             // than that notifications aren't coming through.

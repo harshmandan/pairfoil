@@ -51,13 +51,36 @@ final class ShareInbox {
         ) { _ in
             Task { @MainActor in ShareInbox.shared.drain() }
         }
-        // The extension launches Pairfoil when it isn't running; pick up what it left.
-        // Give discovery a moment so a known phone has reconnected first.
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            drain()
-        }
+        Task { await sendWhatLaunchedPairfoil() }
     }
+
+    /// The extension launches Pairfoil when it isn't running; this picks up
+    /// what it left, once the phone it's for has reconnected. Asking too
+    /// early would refuse the items and lose them.
+    private func sendWhatLaunchedPairfoil() async {
+        let launched = ContinuousClock.now
+        // With no phone paired there's none to wait for.
+        while !TrustStore.shared.pairedDevices.isEmpty,
+              let items = Self.pasteboard.pasteboardItems, !items.isEmpty {
+            let chosen = items.lazy.compactMap { $0.string(forType: Key.device) }.first
+            let connected = PairfoilAppModel.shared.connectedDevices.map(\.id)
+            guard Self.waits(for: chosen, connected: connected, elapsed: ContinuousClock.now - launched) else { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        drain()
+    }
+
+    /// Whether to keep waiting, at launch, for the device something was
+    /// shared to. With none chosen, the first few seconds are waited out
+    /// anyway, so that of several phones the main one has time to connect.
+    nonisolated static func waits(for chosen: String?, connected: [String], elapsed: Duration) -> Bool {
+        if elapsed >= launchWait { return false }
+        if let chosen { return !connected.contains(chosen) }
+        return connected.isEmpty || elapsed < .seconds(4)
+    }
+
+    /// A phone asleep in a pocket can take this long to answer.
+    nonisolated static let launchWait: Duration = .seconds(30)
 
     private func drain() {
         let pasteboard = Self.pasteboard

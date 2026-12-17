@@ -146,7 +146,8 @@ nonisolated enum PhotoThumbnailer {
         guard u16(2) == 42, let first = u32(4), let ifd0 = readIFD(first), ifd0.next > 0,
               let ifd1 = readIFD(ifd0.next),
               let offset = value(ifd1.tags[0x0201]), let length = value(ifd1.tags[0x0202]),
-              length > 0, offset + length <= tiff.count,
+              // Two bytes at least: the JPEG marker read next.
+              length >= 2, offset + length <= tiff.count,
               tiff[offset] == 0xFF, tiff[offset + 1] == 0xD8 else { return nil }
         let orientation = value(ifd0.tags[0x0112]).flatMap { CGImagePropertyOrientation(rawValue: UInt32($0)) } ?? .up
         return (Data(tiff[offset..<(offset + length)]), orientation)
@@ -160,11 +161,15 @@ nonisolated enum PhotoThumbnailer {
         ] as CFDictionary)
     }
 
+    /// Costly to make, and safe to share between threads: kept for every
+    /// turned thumbnail.
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
     /// Turns the thumbnail the way the photo is shown: phones store photos
     /// as the sensor saw them and say in EXIF how to turn them.
     private static func upright(_ image: CGImage, _ orientation: CGImagePropertyOrientation) -> CGImage? {
         guard orientation != .up else { return image }
         let turned = CIImage(cgImage: image).oriented(orientation)
-        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(turned, from: turned.extent)
+        return context.createCGImage(turned, from: turned.extent)
     }
 }

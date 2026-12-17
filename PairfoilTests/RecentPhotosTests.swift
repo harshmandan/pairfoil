@@ -192,6 +192,28 @@ struct RecentPhotosTests {
         #expect(PhotoThumbnailer.embeddedThumbnail(in: Data()) == nil)
     }
 
+    /// A thumbnail said to be one byte long, that byte being the last: the
+    /// two-byte JPEG marker was read past the end.
+    @Test func aThumbnailOfOneByteIsNoThumbnail() {
+        func u16(_ value: Int) -> [UInt8] { [UInt8(value & 0xFF), UInt8(value >> 8)] }
+        func u32(_ value: Int) -> [UInt8] { u16(value) + [0, 0] }
+        // Little-endian TIFF: an empty IFD0, then IFD1 at 14 with the
+        // thumbnail's place and length, and the one byte at 44.
+        var tiff: [UInt8] = [0x49, 0x49] + u16(42) + u32(8)
+        tiff += u16(0) + u32(14)
+        tiff += u16(2)
+        tiff += u16(0x0201) + u16(4) + u32(1) + u32(44)
+        tiff += u16(0x0202) + u16(4) + u32(1) + u32(1)
+        tiff += u32(0)
+        #expect(tiff.count == 44)
+        tiff.append(0xFF)
+        let exif = Array("Exif".utf8) + [0, 0] + tiff
+        let length = exif.count + 2
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)] + exif)
+        #expect(PhotoThumbnailer.exifThumbnail(in: jpeg) == nil)
+        #expect(PhotoThumbnailer.embeddedThumbnail(in: jpeg) == nil)
+    }
+
     @Test func makesAThumbnailFromTheStartOfAJPEGOnly() async throws {
         let source = FakePhotoSource()
         let camera = "/storage/emulated/0/DCIM/Camera"

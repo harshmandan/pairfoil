@@ -63,16 +63,21 @@ private struct PhotoGalleryView: View {
         max(1, Int((gridWidth - 2 * Self.margin + Self.spacing) / (CGFloat(cellSize) + Self.spacing)))
     }
 
+    /// Where each photo shown in the grid is, for the viewer to grow from.
+    @State private var cellFrames = CellFrames()
+    static let page = "photosPage"
+
     var body: some View {
         ZStack {
             content
             if let photo = viewing {
                 PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
                             select: { viewing = $0; gallery.selection.focus(on: $0); gallery.reveal($0) },
-                            close: { viewing = nil; isGridFocused = true })
-                    .transition(.opacity)
+                            close: { viewing = nil; isGridFocused = true },
+                            gridFrame: { cellFrames.frames[$0] })
             }
         }
+        .coordinateSpace(.named(Self.page))
         // An inset, not a stack: in a stack the scroll view wasn't the
         // page's top, and macOS drew the bar's backing all the time.
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
@@ -168,7 +173,7 @@ private struct PhotoGalleryView: View {
             }
             .onKeyPress(.space) {
                 guard let photo = gallery.selection.focus ?? gallery.selection.ordered(in: gallery.photos).first else { return .ignored }
-                viewing = photo
+                openPhoto(photo)
                 return .handled
             }
             .onKeyPress(.escape) {
@@ -183,7 +188,7 @@ private struct PhotoGalleryView: View {
     }
 
     private func cell(_ photo: PhonePhoto) -> some View {
-        GalleryCell(photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
+        GalleryCell(frames: cellFrames, photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
                     isSelecting: !gallery.selection.isEmpty,
                     isFocused: isGridFocused && gallery.selection.focus == photo,
                     toggle: { gallery.selection.toggle(photo); isGridFocused = true })
@@ -192,23 +197,37 @@ private struct PhotoGalleryView: View {
             .onTapGesture { click(photo) }
             .modifier(PhotoDragSource(photo: photo, deviceId: device.id, space: dragSpace))
             .contextMenu { menu(for: photo) }
-            .accessibilityAction { viewing = photo }
+            .accessibilityAction { openPhoto(photo) }
             .accessibilityAction(named: "Select") { gallery.selection.toggle(photo) }
     }
 
     /// A plain click shows the photo large, or while selecting adds or
     /// removes it. ⌘ adds or removes and shift selects the run, as in Finder.
+    /// As Photos and Finder: a click selects the photo alone, ⌘ adds or
+    /// removes it, shift selects the run to it, and a double-click shows it
+    /// large, keeping the selection.
     private func click(_ photo: PhonePhoto) {
+        isGridFocused = true
+        // The second click of a double-click: read from the event, as a
+        // separate double-tap gesture delays every single click.
+        if NSApp.currentEvent?.clickCount == 2 {
+            gallery.selection.focus(on: photo)
+            openPhoto(photo)
+            return
+        }
         let flags = NSEvent.modifierFlags
-        if flags.contains(.command) || (!gallery.selection.isEmpty && !flags.contains(.shift)) {
+        if flags.contains(.command) {
             gallery.selection.toggle(photo)
         } else if flags.contains(.shift) {
             gallery.selection.extend(to: photo, in: gallery.photos)
         } else {
-            gallery.selection.focus(on: photo)
-            viewing = photo
+            gallery.selection.click(photo)
         }
-        isGridFocused = true
+    }
+
+    /// Shows the photo large, grown from its place in the grid.
+    private func openPhoto(_ photo: PhonePhoto) {
+        viewing = photo
     }
 
     private func selectAll() {
@@ -265,6 +284,8 @@ private struct PhotoGalleryView: View {
             } label: {
                 Label(gallery.album.name, systemImage: "rectangle.stack")
                     .labelStyle(.titleAndIcon)
+                    // Room at the ends, as the system's text buttons have.
+                    .padding(.horizontal, 6)
             }
             .help("Choose an album")
 
@@ -350,11 +371,16 @@ private struct PhotoGalleryView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
             } else if let problem = gallery.problem, !gallery.photos.isEmpty {
+                // The photos shown are the list saved from last time; the
+                // phone couldn't be read just now.
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .accessibilityHidden(true)
-                Text(problem)
+                Text("Showing photos from the last look. \(problem)")
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                Button("Try Again") { gallery.refresh() }
+                    .controlSize(.small)
             } else {
                 if let listing = listingText {
                     Text(listing)
@@ -424,7 +450,14 @@ private struct SectionHeading: View {
 
 /// One thumbnail. It asks for its picture when it comes into view, and
 /// the ask is dropped if it scrolls away first.
+/// Each grid photo's place, written as cells lay out and read when one
+/// opens. A plain box: writing it as the grid scrolls redraws nothing.
+final class CellFrames {
+    var frames: [PhonePhoto: CGRect] = [:]
+}
+
 private struct GalleryCell: View {
+    let frames: CellFrames
     let photo: PhonePhoto
     let gallery: PhotoGallery
     let isSelected: Bool
@@ -454,50 +487,23 @@ private struct GalleryCell: View {
 
     private var picture: some View {
         PhotoImage(url: thumbnail, isVideo: photo.isVideo, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 3, style: .continuous))
+            .clipShape(.rect(cornerRadius: 4, style: .continuous))
             .overlay {
                 if photo.isVideo { VideoDurationBadge(url: thumbnail) }
             }
+            // As Photos marks a selected photo: a blue rounded border a
+            // little outside it, with a gap, and no tint over the picture.
             .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.25))
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                } else if isFocused {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 2)
+                if isSelected || isFocused {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(isSelected ? 1 : 0.5), lineWidth: 3.5)
+                        .padding(-6)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if isSelected || isSelecting || isHovering {
-                    SelectRing(isSelected: isSelected, toggle: toggle)
-                        .transition(.opacity)
-                }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PhotoGalleryView.page)) } action: {
+                frames.frames[photo] = $0
             }
-            // The ring fades in and out with the pointer.
-            .animation(.easeOut(duration: 0.15), value: isHovering)
-    }
-}
 
-/// The ring on a photo's top-left corner: empty to select it, a check
-/// once it is. Its own click, so the photo's click still shows it large.
-private struct SelectRing: View {
-    let isSelected: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 18))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, isSelected ? Color.accentColor : .clear)
-                .shadow(color: .black.opacity(0.4), radius: 2)
-                .padding(6)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .help(isSelected ? "Deselect" : "Select")
-        .accessibilityHidden(true)
     }
 }
 

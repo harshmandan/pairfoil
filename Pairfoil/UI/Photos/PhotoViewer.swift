@@ -19,13 +19,14 @@ struct PhotoViewer: View {
     let deviceId: String
     let select: (PhonePhoto) -> Void
     let close: () -> Void
+    /// Where a photo sits in the grid, in the page's space: it grows from
+    /// there on opening and shrinks back on closing, as in Photos.
+    var gridFrame: (PhonePhoto) -> CGRect? = { _ in nil }
     var library = RecentPhotos.shared
+    /// Grown to full size; false while opening or closing.
+    @State private var isPresented = false
+    @State private var size: CGSize = .zero
 
-    @State private var image: NSImage?
-    @State private var player: AVPlayer?
-    @State private var problem: String?
-    /// The video being fetched to play, stopped if the viewer moves on.
-    @State private var fetchingVideo: Task<Void, Never>?
     @FocusState private var isFocused: Bool
 
     private var index: Int? { photos.firstIndex(of: photo) }
@@ -45,7 +46,7 @@ struct PhotoViewer: View {
 
     var body: some View {
         ZStack {
-            picture
+            PhotoSlide(photo: photo, deviceId: deviceId, library: library)
                 .scaleEffect(zoom, anchor: zoomAnchor)
                 .offset(pan)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -69,12 +70,17 @@ struct PhotoViewer: View {
         }
         // The pages' neutral grey: the window's own colour takes a tint
         // from the wallpaper, which showed blue around the photo.
-        .background(Color.pageBackground)
+        // Grows from the photo's place in the grid, the page dimming in
+        // behind it, and shrinks back there on closing.
+        .modifier(GrowFrom(rect: gridFrame(photo), size: size, isPresented: isPresented))
+        .background(Color.pageBackground.opacity(isPresented ? 1 : 0))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .toolbar { toolbar }
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
         .onAppear {
+            withAnimation(.spring(duration: 0.35, bounce: 0.1)) { isPresented = true }
             isFocused = true
             swipe.start { offset in _ = step(offset) }
         }
@@ -85,16 +91,12 @@ struct PhotoViewer: View {
         .onChange(of: zoom) { swipe.isZoomed = zoom > 1 }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
-        .onKeyPress(.space) { close(); return .handled }
-        .onKeyPress(.escape) { close(); return .handled }
+        .onKeyPress(.space) { dismiss(); return .handled }
+        .onKeyPress(.escape) { dismiss(); return .handled }
         // Escape reaches here whatever holds the focus.
-        .onExitCommand(perform: close)
-        .task(id: photo) { await load() }
-        .onDisappear {
-            swipe.stop()
-            player?.pause()
-            fetchingVideo?.cancel()
-        }
+        .onExitCommand(perform: dismiss)
+        .onChange(of: photo) { resetZoom() }
+        .onDisappear { swipe.stop() }
     }
 
     /// The photo's name and when it was taken in the middle of the toolbar,
@@ -125,7 +127,7 @@ struct PhotoViewer: View {
             ToolbarSpacer(.fixed, placement: .primaryAction)
         }
         ToolbarItem(placement: .primaryAction) {
-            Button("Close", systemImage: "xmark", action: close)
+            Button("Close", systemImage: "xmark", action: dismiss)
                 .keyboardShortcut(.cancelAction)
                 .help("Back to Photos (Esc)")
         }
@@ -177,6 +179,16 @@ struct PhotoViewer: View {
             .onEnded { _ in panAtStart = pan }
     }
 
+    /// Shrinks back into the grid, then closes.
+    private func dismiss() {
+        resetZoom()
+        withAnimation(.spring(duration: 0.3, bounce: 0)) {
+            isPresented = false
+        } completion: {
+            close()
+        }
+    }
+
     private func toggleZoom() {
         withAnimation(.easeOut(duration: 0.2)) {
             if zoom > 1 { resetZoom() } else { zoom = 2.5; zoomAtStart = 2.5 }
@@ -189,6 +201,61 @@ struct PhotoViewer: View {
         zoomAtStart = 1
         pan = .zero
         panAtStart = .zero
+    }
+
+    private func stepButton(_ offset: Int, systemImage: String, label: LocalizedStringKey) -> some View {
+        Button {
+            _ = step(offset)
+        } label: {
+            Image(systemName: systemImage)
+                .font(.title2.weight(.semibold))
+                .frame(width: 36, height: 56)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(.regularMaterial, in: .rect(cornerRadius: 8))
+        .disabled(target(offset) == nil)
+        .opacity(target(offset) == nil ? 0 : 1)
+        .accessibilityLabel(Text(label))
+    }
+
+    private func target(_ offset: Int) -> PhonePhoto? {
+        guard let index, photos.indices.contains(index + offset) else { return nil }
+        return photos[index + offset]
+    }
+
+    private func step(_ offset: Int) -> KeyPress.Result {
+        guard let next = target(offset) else { return .ignored }
+        // The next photo slides in from its side, as a carousel.
+        slideFrom = offset > 0 ? .trailing : .leading
+        withAnimation(.easeInOut(duration: 0.28)) { select(next) }
+        return .handled
+    }
+
+}
+
+
+/// One photo, fetched whole when shown, with its thumbnail meanwhile. Its
+/// own view, keyed by the photo, so as the next one slides in this one
+/// keeps its own picture on the way out.
+private struct PhotoSlide: View {
+    let photo: PhonePhoto
+    let deviceId: String
+    let library: RecentPhotos
+
+    @State private var image: NSImage?
+    @State private var player: AVPlayer?
+    @State private var problem: String?
+    /// The video being fetched to play, stopped if the viewer moves on.
+    @State private var fetchingVideo: Task<Void, Never>?
+
+    var body: some View {
+        picture
+            .task(id: photo) { await load() }
+            .onDisappear {
+                player?.pause()
+                fetchingVideo?.cancel()
+            }
     }
 
     @ViewBuilder
@@ -235,39 +302,9 @@ struct PhotoViewer: View {
         return photo.isVideo ? Text("Video, \(date)") : Text("Photo, \(date)")
     }
 
-    private func stepButton(_ offset: Int, systemImage: String, label: LocalizedStringKey) -> some View {
-        Button {
-            _ = step(offset)
-        } label: {
-            Image(systemName: systemImage)
-                .font(.title2.weight(.semibold))
-                .frame(width: 36, height: 56)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .background(.regularMaterial, in: .rect(cornerRadius: 8))
-        .disabled(target(offset) == nil)
-        .opacity(target(offset) == nil ? 0 : 1)
-        .accessibilityLabel(Text(label))
-    }
-
-    private func target(_ offset: Int) -> PhonePhoto? {
-        guard let index, photos.indices.contains(index + offset) else { return nil }
-        return photos[index + offset]
-    }
-
-    private func step(_ offset: Int) -> KeyPress.Result {
-        guard let next = target(offset) else { return .ignored }
-        // The next photo slides in from its side, as a carousel.
-        slideFrom = offset > 0 ? .trailing : .leading
-        withAnimation(.easeInOut(duration: 0.28)) { select(next) }
-        return .handled
-    }
-
     /// Fetches the whole photo and shrinks it to screen size, off the main
     /// thread. Videos wait for Play.
     private func load() async {
-        resetZoom()
         image = nil
         fetchingVideo?.cancel()
         fetchingVideo = nil
@@ -307,6 +344,25 @@ struct PhotoViewer: View {
         } catch is CancellationError {
         } catch {
             problem = error.localizedDescription
+        }
+    }
+}
+
+/// Scaled and moved onto a grid cell until presented.
+private struct GrowFrom: ViewModifier {
+    let rect: CGRect?
+    let size: CGSize
+    let isPresented: Bool
+
+    func body(content: Content) -> some View {
+        if let rect, size.width > 0, size.height > 0, !isPresented {
+            let scale = max(rect.width / size.width, rect.height / size.height)
+            content
+                .scaleEffect(scale)
+                .offset(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
+                .opacity(0.4)
+        } else {
+            content.opacity(isPresented || rect == nil ? 1 : 0)
         }
     }
 }

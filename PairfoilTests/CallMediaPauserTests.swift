@@ -20,7 +20,8 @@ final class FakeMedia {
     var ignoresCommands = false
     var isEnabled = true
     var options = CallMediaPauser.Options()
-    var muted: Bool? = false
+    var output = "speakers"
+    var muted = ["speakers": false, "headphones": true]
 
     init(_ status: NowPlayingStatus) { self.status = status }
 
@@ -39,8 +40,12 @@ final class FakeMedia {
             },
             isEnabled: { self.isEnabled },
             options: { self.options },
-            isMuted: { self.muted },
-            setMuted: { self.muted = $0 }
+            mute: {
+                let output = self.output
+                guard self.muted[output] == false else { return nil }
+                self.muted[output] = true
+                return { self.muted[output] = false }
+            }
         )
     }
 
@@ -220,22 +225,25 @@ final class FakeMedia {
         media.options.mutes = true
         let pauser = media.pauser()
         pauser.callStarted("phone")
-        #expect(media.muted == true)
+        #expect(media.muted["speakers"] == true)
         #expect(media.sent.isEmpty)
+        // Headphones the user keeps muted, connected during the call: only
+        // what was muted for it is unmuted.
+        media.output = "headphones"
         pauser.callEnded("phone")
         try await settle()
-        #expect(media.muted == false)
+        #expect(media.muted == ["speakers": false, "headphones": true])
     }
 
     @Test func aMacMutedByTheUserStaysMuted() async throws {
         let media = FakeMedia(.playing(app: "Music"))
         media.options.mutes = true
-        media.muted = true
+        media.muted["speakers"] = true
         let pauser = media.pauser()
         pauser.callStarted("phone")
         pauser.callEnded("phone")
         try await settle()
-        #expect(media.muted == true)
+        #expect(media.muted["speakers"] == true)
         #expect(!pauser.mutedForCall)
     }
 
@@ -248,5 +256,17 @@ final class FakeMedia {
         try await settle()
         #expect(media.sent == [.pause])
         #expect(pauser.pausedApp == nil)
+    }
+}
+
+struct AudioOutputTests {
+    @Test func findsTheSameOutputOrNone() {
+        let speakers = AudioOutput(id: 10, uid: "speakers")
+        #expect(speakers.find(uid: { [10: "speakers", 11: "headphones"][$0] }, outputs: { [11, 10] }) == 10)
+        // Plugged in again under a new number, its old one now another's.
+        #expect(speakers.find(uid: { [10: "headphones", 12: "speakers"][$0] }, outputs: { [10, 12] }) == 12)
+        // Gone: no other output is touched.
+        #expect(speakers.find(uid: { [10: "headphones"][$0] }, outputs: { [10] }) == nil)
+        #expect(AudioOutput(id: 10, uid: nil).find(uid: { _ in nil }, outputs: { [10] }) == nil)
     }
 }

@@ -49,9 +49,10 @@ final class CallMediaPauser {
         var pressPlayPause: () -> Bool
         var isEnabled: () -> Bool
         var options: () -> Options = { Options() }
-        /// This Mac's output: nil when it can't be muted.
-        var isMuted: () -> Bool? = { nil }
-        var setMuted: (Bool) -> Void = { _ in }
+        /// Mutes this Mac's output and returns what unmutes that same one,
+        /// as the default can change during the call. Nil when it's muted
+        /// already or can't be.
+        var mute: () -> (() -> Void)? = { nil }
 
         static let system = Media(
             status: { NowPlayingReader.shared.status() },
@@ -61,9 +62,10 @@ final class CallMediaPauser {
             pressPlayPause: { InputSynthesizer.shared.pressMediaKey(.playPause) },
             isEnabled: { UserDefaults.standard.object(forKey: CallMediaPauser.settingKey) as? Bool ?? true },
             options: { Options.load(from: .standard) },
-            isMuted: { SystemAudio.defaultOutputDevice().flatMap { SystemAudio.isMuted($0) } },
-            setMuted: { muted in
-                if let output = SystemAudio.defaultOutputDevice() { SystemAudio.setMuted(muted, on: output) }
+            mute: {
+                guard let output = AudioOutput.current(), SystemAudio.isMuted(output.id) == false else { return nil }
+                SystemAudio.setMuted(true, on: output.id)
+                return { if let device = output.find() { SystemAudio.setMuted(false, on: device) } }
             }
         )
     }
@@ -79,7 +81,8 @@ final class CallMediaPauser {
     /// The app Pairfoil paused, so it resumes that one and nothing else.
     private(set) var pausedApp: String?
     /// Pairfoil muted this Mac for the call, so it unmutes only then.
-    private(set) var mutedForCall = false
+    var mutedForCall: Bool { unmute != nil }
+    private var unmute: (() -> Void)?
     private var resumeTask: Task<Void, Never>?
     private var checkTask: Task<Void, Never>?
 
@@ -101,9 +104,8 @@ final class CallMediaPauser {
         if options.mutes {
             // Muted already (by the user, or by Pairfoil for another call):
             // leave it, and don't unmute it afterwards.
-            guard !mutedForCall, media.isMuted() == false else { return }
-            media.setMuted(true)
-            mutedForCall = true
+            guard !mutedForCall, let unmute = media.mute() else { return }
+            self.unmute = unmute
             PairfoilLog("[Calls] Muted this Mac for a call")
             return
         }
@@ -129,10 +131,10 @@ final class CallMediaPauser {
             try? await Task.sleep(for: resumeDelay)
             guard !Task.isCancelled, activeCalls.isEmpty else { return }
             let resumes = media.options().resumes
-            if mutedForCall {
-                mutedForCall = false
+            if let unmute {
+                self.unmute = nil
                 if resumes {
-                    media.setMuted(false)
+                    unmute()
                     PairfoilLog("[Calls] Unmuted this Mac after the call")
                 }
             }

@@ -25,7 +25,7 @@ struct PhotosPane: View {
             ContentUnavailableView(
                 "Photos Are Off",
                 systemImage: "photo.on.rectangle",
-                description: Text("Turn on “Show your phone’s photos in the menu bar and window” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
+                description: Text("Turn on “Show Recent Photos” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
             )
         } else if photos.waitsForLocalNetwork(device) {
             ContentUnavailableView {

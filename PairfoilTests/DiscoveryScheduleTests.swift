@@ -64,6 +64,34 @@ struct DiscoveryScheduleTests {
         #expect(!search([], [], looking: true, idle: true))
     }
 
+    @Test func redialsWhereThePhoneWasVerifiedBeforeWhereItWasHeard() {
+        typealias Endpoint = (host: String, port: Int)
+        func hosts(_ verified: (host: String, port: Int?)?, _ heard: Endpoint?) -> [String] {
+            PairfoilService.redialEndpoints(verified: verified, heard: heard).map { "\($0.host):\($0.port)" }
+        }
+        #expect(hosts(("10.0.0.5", nil), ("10.0.0.9", 1720)) == ["10.0.0.5:1716", "10.0.0.9:1720"])
+        #expect(hosts(("10.0.0.5", 1717), ("10.0.0.9", 1720)) == ["10.0.0.5:1717", "10.0.0.9:1720"])
+        // The same address: the port it says it listens on.
+        #expect(hosts(("10.0.0.5", nil), ("10.0.0.5", 1720)) == ["10.0.0.5:1720"])
+        #expect(hosts(nil, ("10.0.0.9", 1720)) == ["10.0.0.9:1720"])
+        #expect(hosts(("10.0.0.5", nil), nil) == ["10.0.0.5:1716"])
+        #expect(hosts(nil, nil).isEmpty)
+    }
+
+    @Test func bindingIsRetriedLessAndLessOften() {
+        let retry = BindRetry(queue: DispatchQueue(label: "BindRetryTests"))
+        #expect(retry.delay == 10)
+        retry.schedule {}
+        #expect(retry.delay == 20)
+        // One is waiting already.
+        retry.schedule {}
+        #expect(retry.delay == 20)
+        for _ in 0..<8 { retry.reset(); retry.schedule {} }
+        #expect(retry.delay == 20)
+        retry.reset()
+        #expect(retry.delay == BindRetry.firstDelay)
+    }
+
     @Test func activityIsLoggedOnceAnHourWithTheNextEvent() {
         let start = Date(timeIntervalSince1970: 0)
         var lines: [String] = []

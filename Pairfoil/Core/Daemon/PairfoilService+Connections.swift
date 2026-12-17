@@ -41,11 +41,13 @@ extension PairfoilService {
     }
 
     // MARK: - Connection Management
-    func connect(to deviceId: String, host: String, port: Int) {
-        guard connectedDevices[deviceId] == nil else { return }
-        guard pendingConnections["out_\(deviceId)"] == nil else { return }
+    /// False when there's nothing to dial: it's connected, or being dialled.
+    @discardableResult
+    func connect(to deviceId: String, host: String, port: Int) -> Bool {
+        guard !isDeviceConnected(deviceId: deviceId), pendingConnections["out_\(deviceId)"] == nil else { return false }
         PairfoilLog("[PairfoilService] Connecting to \(deviceId) at \(host):\(port)")
         dial(deviceId, host: host, port: port)
+        return true
     }
 
     /// Opens an outgoing connection and files it as pending under
@@ -168,7 +170,7 @@ extension PairfoilService {
                     if connection.pairState == .paired {
                         // "Last seen" is when it left, not when it last connected.
                         self.trustStore.updateLastSeen(deviceId: id)
-                        self.redial(id, lastHost: connection.host)
+                        self.redial(id)
                     }
                 }
             }

@@ -11,8 +11,22 @@ import Combine
 
 extension PairfoilService {
     // MARK: - UDP Discovery Delegate
+
+    /// Whether there's no need to look for the device. Anyone can connect
+    /// with a paired phone's ID, so for a paired one only a verified
+    /// connection counts: otherwise the real phone would never be looked
+    /// for. A device that isn't paired has nothing to verify yet.
     nonisolated func isDeviceConnected(deviceId: String) -> Bool {
-        connectionLock.withLock { activeConnections[deviceId] != nil }
+        connection(for: deviceId).map { countsAsConnected($0, deviceId: deviceId) } ?? false
+    }
+
+    nonisolated private func countsAsConnected(_ connection: DeviceConnection, deviceId: String) -> Bool {
+        switch connection.pairState {
+        case .paired: true
+        // This Mac's user asked it to pair again, as after a reinstall.
+        case .requested: true
+        case .requestedByPeer, .notPaired: !trustStore.isTrusted(deviceId: deviceId)
+        }
     }
 
     nonisolated func isDevicePaired(deviceId: String) -> Bool { trustStore.isTrusted(deviceId: deviceId) }
@@ -25,7 +39,8 @@ extension PairfoilService {
     }
 
     nonisolated func connectedHosts() -> Set<String> {
-        connectionLock.withLock { Set(activeConnections.values.map(\.host)) }
+        let connections = connectionLock.withLock { activeConnections }
+        return Set(connections.filter { countsAsConnected($0.value, deviceId: $0.key) }.map(\.value.host))
     }
 
     nonisolated func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo) {
@@ -295,8 +310,7 @@ extension PairfoilService {
         // dialling then leaves the phone holding a socket that goes dead.
         guard isRunning, !isSystemAsleep else { return }
         for deviceId in trustStore.pairedDevices.keys {
-            guard let endpoint = discoveredDeviceEndpoints[deviceId] else { continue }
-            redial(deviceId, lastHost: endpoint.host, restart: true)
+            redial(deviceId, restart: true)
         }
     }
 
@@ -304,8 +318,8 @@ extension PairfoilService {
     /// invites the phone to connect, and a phone that never saw the old
     /// connection close (this Mac's Wi-Fi dropped, or it slept) ignores it
     /// until its own side times out. Its listener answers straight away.
-    func redial(_ deviceId: String, lastHost: String, restart: Bool = false) {
-        guard isRunning, trustStore.isTrusted(deviceId: deviceId) else { return }
+    func redial(_ deviceId: String, restart: Bool = false) {
+        guard isRunning, trustStore.isTrusted(deviceId: deviceId), !redialEndpoints(deviceId).isEmpty else { return }
         if restart {
             redialTasks[deviceId]?.cancel()
         } else if redialTasks[deviceId] != nil {
@@ -313,21 +327,44 @@ extension PairfoilService {
         }
         let task = Task {
             var elapsed = 0.0
+            var dials = 0
             for second in [0.0, 2, 5, 10, 20, 30, 45, 60] {
                 try? await Task.sleep(for: .seconds(second - elapsed))
                 elapsed = second
+                // Read each time: the phone may have announced a new address.
+                let endpoints = redialEndpoints(deviceId)
                 guard !Task.isCancelled, isRunning, !isSystemAsleep, trustStore.isTrusted(deviceId: deviceId),
-                      !isDeviceConnected(deviceId: deviceId),
+                      !isDeviceConnected(deviceId: deviceId), !endpoints.isEmpty,
                       // The phone is already connecting to us from there: a
                       // second handshake would only replace it.
-                      !pendingConnections.keys.contains(where: { $0.hasPrefix("in_\(lastHost):") }) else { break }
-                let endpoint = discoveredDeviceEndpoints[deviceId]
-                    ?? (host: lastHost, port: Int(UDPDiscoveryService.defaultPort))
-                connect(to: deviceId, host: endpoint.host, port: endpoint.port)
+                      !pendingConnections.keys.contains(where: { key in
+                          endpoints.contains { key.hasPrefix("in_\($0.host):") }
+                      }) else { break }
+                let endpoint = endpoints[dials % endpoints.count]
+                // Counted only when dialled: while one address is still
+                // being tried, the other keeps its turn.
+                if connect(to: deviceId, host: endpoint.host, port: endpoint.port) { dials += 1 }
             }
             if !Task.isCancelled { redialTasks[deviceId] = nil }
         }
         redialTasks[deviceId] = task
+    }
+
+    private func redialEndpoints(_ deviceId: String) -> [(host: String, port: Int)] {
+        Self.redialEndpoints(verified: lastVerifiedEndpoints[deviceId], heard: discoveredDeviceEndpoints[deviceId])
+    }
+
+    /// Where to dial a paired device, in turn: first where it was last
+    /// verified, then where it last announced itself. Anyone on the network
+    /// can announce with its ID, so that address alone could keep this Mac
+    /// dialling the wrong one.
+    nonisolated static func redialEndpoints(verified: (host: String, port: Int?)?,
+                                            heard: (host: String, port: Int)?) -> [(host: String, port: Int)] {
+        guard let verified else { return heard.map { [$0] } ?? [] }
+        let announcedPort = heard?.host == verified.host ? heard?.port : nil
+        let first = (host: verified.host, port: announcedPort ?? verified.port ?? Int(UDPDiscoveryService.defaultPort))
+        guard let heard, heard.host != verified.host else { return [first] }
+        return [first, heard]
     }
 
     func refreshAdvertisement() {

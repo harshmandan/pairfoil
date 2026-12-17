@@ -334,7 +334,34 @@ struct AppGlyphIcon: View {
     var size: CGFloat = PopoverMetrics.iconSize
     var cornerRadius: CGFloat = 7
 
+    /// Apps whose glyph from the phone draws badly, with their own logo
+    /// bundled instead.
+    static func brandLogo(for appName: String) -> String? {
+        switch appName.lowercased() {
+        case "whatsapp", "whatsapp business": "WhatsAppLogo"
+        case "gmail": "GmailLogo"
+        case "photos", "google photos": "PhotosPinwheel"
+        default: nil
+        }
+    }
+
     var body: some View {
+        if let logo = Self.brandLogo(for: appName) {
+            // In its own colours on white, as the app's icon is.
+            Image(logo)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .padding(size * 0.18)
+                .frame(width: size, height: size)
+                .background(.white, in: .rect(cornerRadius: cornerRadius, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            glyphIcon
+        }
+    }
+
+    private var glyphIcon: some View {
         Group {
             if let image = glyph.flatMap(NotificationAppIcon.image) {
                 Image(nsImage: image)

@@ -373,23 +373,24 @@ struct GlassStatusCard: View {
     let closeMenu: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // One compact row: the phone, its name and stats, and its quick
+        // actions as round buttons at the right.
+        HStack(spacing: 10) {
             Button(action: open) {
-                HStack(spacing: 12) {
-                    GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 32)
-                    // The phone's name, how it's doing under it, and its
-                    // signal and battery as small indicators at the right.
-                    VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 10) {
+                    if statusStyle == .ring, device.isConnected {
+                        GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
+                                        signal: device.signalStrength, size: 40)
+                    } else {
+                        GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 40)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(device.name)
                             .font(GlassMetrics.titleFont)
                             .foregroundStyle(.primary)
-                        statusTitle
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                        statusLine
                     }
                     .lineLimit(1)
-                    Spacer(minLength: 8)
-                    indicators
                 }
                 .contentShape(.rect)
             }
@@ -397,14 +398,28 @@ struct GlassStatusCard: View {
             .help(String(localized: "Open \(device.name) in Pairfoil"))
             .accessibilityLabel(Text(device.name))
             .accessibilityValue(Text(DeviceStatusItem.spokenSummary(device.statusItems)))
-
+            Spacer(minLength: 6)
             if device.isConnected {
-                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu)
+                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu,
+                                  isCompact: true)
             }
         }
         .padding(GlassMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .glassMenuCard(radius: GlassMetrics.panelRadius)
+    }
+
+    /// Under the name: the stats as small symbols, the battery with its
+    /// percentage; "Connected" beside the ring, which shows them; or when
+    /// it was last seen.
+    @ViewBuilder private var statusLine: some View {
+        if device.isConnected, statusStyle == .details {
+            indicators
+        } else {
+            statusTitle
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+        }
     }
 
     @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
@@ -422,38 +437,38 @@ struct GlassStatusCard: View {
     /// Wi-Fi, the mobile network and the battery, each a symbol with its
     /// word or percentage, small, as the menu bar shows them.
     @ViewBuilder private var indicators: some View {
-        if statusStyle == .ring, device.isConnected {
-            GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
-                            signal: device.signalStrength)
-        } else {
-            details
-        }
-    }
-
-    @ViewBuilder private var details: some View {
-        let items = device.statusItems.filter {
+        // Wi-Fi, signal, then battery, as a phone's status bar reads.
+        let order: (DeviceStatusItem) -> Int? = {
             switch $0 {
-            case .connection, .network, .battery, .doNotDisturb: true
-            default: false
+            case .connection: 0
+            case .network: 1
+            case .battery: 2
+            case .doNotDisturb: 3
+            default: nil
             }
         }
-        if device.isConnected, !items.isEmpty {
-            HStack(spacing: 8) {
-                ForEach(items, id: \.self) { item in
+        let items = device.statusItems.filter { order($0) != nil }.sorted { order($0)! < order($1)! }
+        HStack(spacing: 7) {
+            ForEach(items, id: \.self) { item in
+                if let symbol = item.systemImage {
                     HStack(spacing: 3) {
-                        if let symbol = item.systemImage {
-                            Image(systemName: symbol)
-                                .foregroundStyle(item.tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(item.tint))
+                        Image(systemName: symbol)
+                            .foregroundStyle(item.tint == .secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(item.tint))
+                        // Only the battery says its number; the rest read
+                        // from their symbols, with their words for VoiceOver.
+                        if case .battery = item {
+                            Text(item.text).monospacedDigit()
                         }
-                        Text(item.text).monospacedDigit()
                     }
+                    .help(item.text)
                 }
             }
-            .font(.system(size: 12))
-            .foregroundStyle(.secondary)
-            .fixedSize()
-            .accessibilityElement(children: .combine)
         }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(DeviceStatusItem.spokenSummary(items)))
     }
 }
 
@@ -464,6 +479,8 @@ struct GlassQuickActions: View {
     let device: DeviceViewModel
     let clipboardPreview: String?
     let closeMenu: () -> Void
+    /// Round buttons in a row without their names, for the compact card.
+    var isCompact = false
     @State private var isShowingPointer = false
     /// The phone rings until someone taps it, which it doesn't report,
     /// so "on" shows for a while after Ring is pressed.
@@ -472,7 +489,15 @@ struct GlassQuickActions: View {
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
 
     var body: some View {
-        LazyVGrid(columns: Self.columns, spacing: 4) {
+        if isCompact {
+            HStack(spacing: 6) { buttons }
+                .environment(\.glassRoundActionCompact, true)
+        } else {
+            LazyVGrid(columns: Self.columns, spacing: 4) { buttons }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
             if DeviceAction.findPhone.isAvailable(on: device) {
                 TimelineView(.periodic(from: rangAt ?? .now, by: 10)) { context in
                     let isRinging = rangAt.map { context.date.timeIntervalSince($0) < 10 } ?? false
@@ -512,8 +537,12 @@ struct GlassQuickActions: View {
                 }
                 .help(String(localized: "Move the pointer on \(device.name) from this Mac"))
             }
-        }
     }
+}
+
+extension EnvironmentValues {
+    /// Round actions drawn as circles alone, their names left to tooltips.
+    @Entry var glassRoundActionCompact = false
 }
 
 /// A round button with its name under it.
@@ -523,7 +552,19 @@ struct GlassRoundAction: View {
     var isOn = false
     let action: () -> Void
 
+    @Environment(\.glassRoundActionCompact) private var isCompact
+
     var body: some View {
+        if isCompact {
+            Button(action: action) { EmptyView() }
+                .buttonStyle(CompactRoundStyle(systemImage: systemImage, isOn: isOn))
+                .accessibilityLabel(Text(title))
+        } else {
+            labelled
+        }
+    }
+
+    private var labelled: some View {
         // The popover's flat round controls, as Control Center's: these
         // are content, not glass.
         Button(action: action) { Text(title) }
@@ -534,6 +575,43 @@ struct GlassRoundAction: View {
 }
 
 /// Inside the status card while notifications are paused: until when,
+/// A round button alone: grey, brighter under the pointer, darker while
+/// pressed, and filled with the accent colour when on.
+private struct CompactRoundStyle: ButtonStyle {
+    let systemImage: String
+    let isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        CompactRoundCircle(systemImage: systemImage, isOn: isOn || configuration.isPressed,
+                           isPressed: configuration.isPressed)
+    }
+}
+
+private struct CompactRoundCircle: View {
+    let systemImage: String
+    let isOn: Bool
+    let isPressed: Bool
+    @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .frame(width: 34, height: 34)
+            .background {
+                Circle().fill(isOn ? AnyShapeStyle(.tint)
+                                   : AnyShapeStyle(Color.primary.opacity(isHovering && isEnabled ? 0.16 : 0.1)))
+            }
+            .overlay { Circle().fill(.black.opacity(isPressed ? 0.15 : 0)) }
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
+            .opacity(isEnabled ? 1 : 0.45)
+            .contentShape(.circle)
+            .onHover { isHovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: isOn)
+    }
+}
+
 /// how long is left, and Resume.
 struct GlassPauseBanner: View {
     var pause = PairfoilPause.shared
@@ -561,7 +639,7 @@ struct GlassPauseBanner: View {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
-                Button { pause.resume() } label: { Text("Resume").foregroundStyle(Color.accentColor) }
+                Button("Resume") { pause.resume() }
                     .glassMenuButton()
                     .buttonBorderShape(.capsule)
                     .help("Show notifications again")

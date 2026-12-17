@@ -147,7 +147,7 @@ import Testing
         let media = FakeMedia(.playing(app: "com.apple.Music"))
         let pauser = media.pauser()
         let card = FakeCallCard()
-        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { _ in }, isPaused: { true })
+        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { _ in }, postBanner: { _ in }, isPaused: { true })
 
         plugin.handle(NetworkPacket(type: PacketType.telephony, body: ["event": "ringing", "phoneNumber": "+1555"]),
                       deviceId: "phone", deviceName: "Pixel")

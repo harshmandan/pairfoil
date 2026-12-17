@@ -25,7 +25,7 @@ import Testing
 
     private func plugin(_ ringer: CallRinger) -> TelephonyPlugin {
         TelephonyPlugin(pauser: FakeMedia(.unknown).pauser(), card: FakeCallCard(), ringer: ringer,
-                        removeBanners: { _ in }, isPaused: { false })
+                        removeBanners: { _ in }, postBanner: { _ in }, isPaused: { false })
     }
 
     private func packet(_ event: String, cancel: Bool = false) -> NetworkPacket {
@@ -84,7 +84,7 @@ import Testing
     @Test func pausedMacDoesNotRing() {
         let sound = Sound()
         let plugin = TelephonyPlugin(pauser: FakeMedia(.unknown).pauser(), card: FakeCallCard(), ringer: ringer(sound),
-                                     removeBanners: { _ in }, isPaused: { true })
+                                     removeBanners: { _ in }, postBanner: { _ in }, isPaused: { true })
 
         plugin.handle(packet("ringing"), deviceId: "phone", deviceName: "Pixel")
 

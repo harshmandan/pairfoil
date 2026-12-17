@@ -95,11 +95,25 @@ struct GlassCircleButton: View {
     let systemImage: String
     var size: CGFloat = 44
     var isProminent = false
+    /// A solid colour, as a call's red and yellow buttons; the glyph goes
+    /// white on it.
+    var color: Color?
+    /// The glyph on `color`: white, or dark on a light colour like yellow.
+    var glyphColor: Color = .white
     let action: () -> Void
 
     var body: some View {
         VStack(spacing: 6) {
-            button
+            if let color {
+                Button(action: action) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: size * 0.38, weight: .semibold))
+                        .accessibilityLabel(title)
+                }
+                .buttonStyle(ColorCircleStyle(color: color, glyph: glyphColor, size: size))
+            } else {
+                button
+            }
             Text(title)
                 .font(.caption)
                 .lineLimit(1)
@@ -142,6 +156,25 @@ struct GlassCircleButton: View {
                     .buttonBorderShape(.circle)
             }
         }
+    }
+}
+
+/// A filled circle with its glyph on it: darker while pressed, faded when
+/// disabled.
+private struct ColorCircleStyle: ButtonStyle {
+    let color: Color
+    let glyph: Color
+    let size: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(glyph)
+            .frame(width: size, height: size)
+            .background(Circle().fill(color.gradient))
+            .overlay(Circle().fill(.black.opacity(configuration.isPressed ? 0.18 : 0)))
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(.circle)
     }
 }
 

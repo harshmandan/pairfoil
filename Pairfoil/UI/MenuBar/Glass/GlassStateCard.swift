@@ -32,8 +32,7 @@ struct GlassStateCard<Icon: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let button, let perform {
-                // Blue words on glass, as the system's own "turn on" buttons.
-                Button(action: perform) { Text(button).foregroundStyle(Color.accentColor) }
+                Button(button, action: perform)
                     .glassMenuButton()
                     .buttonBorderShape(.capsule)
                     .help(buttonHelp ?? button)
@@ -76,7 +75,9 @@ struct GlassPhotosIcon: View {
             .saturation(isFaded ? 0 : 1)
             .opacity(isFaded ? 0.5 : 1)
             .frame(width: 44, height: 44)
-            .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 11, style: .continuous))
+            // White, as the app's icon is; the faded one keeps the quiet tile.
+            .background(isFaded ? AnyShapeStyle(Color.primary.opacity(0.08)) : AnyShapeStyle(Color.white),
+                        in: .rect(cornerRadius: 11, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)

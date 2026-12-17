@@ -29,9 +29,21 @@ final class TelephonyPlugin: PairfoilPlugin {
     /// Tests pass their own pauser, card, ringer, banner remover and pause. The
     /// defaults are resolved in the body because default arguments are
     /// evaluated outside the main actor, where the shared instances live.
+    /// Posts a banner; tests pass their own, so a test run shows none.
+    private let postBanner: (UNNotificationRequest) -> Void
+
     init(pauser: CallMediaPauser? = nil, card: (any CallCardShowing)? = nil, ringer: CallRinger? = nil,
-         removeBanners: (([String]) -> Void)? = nil, isPaused: (() -> Bool)? = nil) {
+         removeBanners: (([String]) -> Void)? = nil, postBanner: ((UNNotificationRequest) -> Void)? = nil,
+         isPaused: (() -> Bool)? = nil) {
         self.isPaused = isPaused ?? { PauseState.isPaused() }
+        self.postBanner = postBanner ?? { request in
+            // @Sendable: UserNotifications calls this on its own queue, not the main actor.
+            UNUserNotificationCenter.current().add(request) { @Sendable error in
+                if let error {
+                    PairfoilLog("[TelephonyPlugin] Failed to post notification: \(error)")
+                }
+            }
+        }
         self.pauser = pauser ?? .shared
         self.card = card ?? CallCard.shared
         self.ringer = ringer ?? .shared
@@ -159,13 +171,7 @@ final class TelephonyPlugin: PairfoilPlugin {
             content.attachments = [attachment]
         }
 
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
-        UNUserNotificationCenter.current().add(request) { @Sendable error in
-            if let error {
-                PairfoilLog("[TelephonyPlugin] Failed to post notification: \(error)")
-            }
-        }
+        postBanner(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
     }
 
     /// Who a call or text is from when the phone gives neither a name nor

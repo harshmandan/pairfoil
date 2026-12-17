@@ -347,16 +347,33 @@ struct CallCardView: View {
         .pairfoilMotionPreference()
     }
 
+    /// A number as it's read aloud: an Indian one as "+91 89528 15902".
+    /// Others keep the phone's own spacing, which is usually right.
+    static func spaced(_ number: String) -> String {
+        let digits = number.filter(\.isNumber)
+        let hasPlus = number.trimmingCharacters(in: .whitespaces).hasPrefix("+")
+        // Only a whole number, nothing else in it such as "Unknown number".
+        guard !digits.isEmpty,
+              number.allSatisfy({ $0.isNumber || " +-()".contains($0) }) else { return number }
+        if (hasPlus && digits.count == 12 && digits.hasPrefix("91"))
+            || (digits.count == 14 && digits.hasPrefix("0091")) {
+            let local = digits.suffix(10)
+            return "+91 \(local.prefix(5)) \(local.suffix(5))"
+        }
+        return number
+    }
+
     private func ringing(silenced: Bool) -> some View {
         VStack(spacing: 14) {
             CallerAvatar(caller: caller, size: 76, pulses: !silenced)
                 .padding(.top, 4)
             VStack(spacing: 3) {
-                Text(caller.name)
-                    .font(.title3.weight(.semibold))
+                Text(caller.isContact ? caller.name : Self.spaced(caller.name))
+                    .font(.title2.weight(.semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let number = caller.number {
-                    Text(number)
+                    Text(Self.spaced(number))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -371,10 +388,10 @@ struct CallCardView: View {
                 GlassCircleButton(
                     title: silenced ? "Silenced" : "Silence",
                     systemImage: silenced ? "bell.slash.fill" : "bell.slash",
-                    size: 50, action: silence
+                    size: 50, color: .yellow, glyphColor: .black.opacity(0.8), action: silence
                 )
                 .disabled(silenced)
-                GlassCircleButton(title: "Dismiss", systemImage: "xmark", size: 50, action: dismiss)
+                GlassCircleButton(title: "Dismiss", systemImage: "xmark", size: 50, color: .red, action: dismiss)
             }
         }
         .padding(.horizontal, 22)

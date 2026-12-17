@@ -80,6 +80,8 @@ struct GlassNotificationCard: View {
     @Binding var isExpanded: Bool
 
     @State private var isHovering = false
+    /// The hover actions' width: the text fades out under them.
+    @State private var actionsWidth: CGFloat = 0
     /// Copy 739104 says Copied for a moment after a click.
     @State private var copied = false
     @Environment(\.forcedHighlight) private var forcedHighlight
@@ -90,6 +92,7 @@ struct GlassNotificationCard: View {
 
     private var showsHover: Bool { isHovering || forcedHighlight == id }
     private var expanded: Bool { isExpanded || forcedExpansion == id }
+    private var showsActions: Bool { showsHover && !expanded && !actions.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -109,16 +112,37 @@ struct GlassNotificationCard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // Over the card's bottom right on hover, as Notification
-            // Center's Reply: the text keeps its width, so nothing rewraps.
+            // As Notification Center: the end of the last line fades out
+            // where the actions sit, so they read cleanly over the text,
+            // which keeps its width and doesn't rewrap.
+            .mask {
+                Rectangle()
+                    .overlay(alignment: .bottomTrailing) {
+                        if showsActions {
+                            HStack(spacing: 0) {
+                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 28)
+                                Rectangle()
+                            }
+                            .frame(width: actionsWidth + 28, height: 22)
+                            .offset(y: 6)
+                            .blendMode(.destinationOut)
+                            .transition(.opacity)
+                        }
+                    }
+                    .compositingGroup()
+            }
             .overlay(alignment: .bottomTrailing) {
-                if showsHover && !expanded && !actions.isEmpty {
+                if showsActions {
                     // Partly in the card's bottom padding, so the pills cover
                     // only the end of the last line, never the title or time.
                     hoverActions
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                         .offset(y: 6)
+                        .transition(.opacity)
                 }
             }
+            .animation(.easeOut(duration: 0.15), value: showsActions)
             if expanded {
                 expandedPart
                     .transition(.identity)
@@ -407,7 +431,7 @@ struct GlassAppBadge: View {
                 .scaledToFit()
                 .padding(size * 0.1)
                 .frame(width: size, height: size)
-                .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: size * 0.27, style: .continuous))
+                .background(.white, in: .rect(cornerRadius: size * 0.27, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         case .app(let name, let glyph):
             AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: size * 0.27)
@@ -418,26 +442,26 @@ struct GlassAppBadge: View {
 }
 
 extension View {
-    /// A hover action's pill. Drawn the same for a button and for More's
-    /// menu, which the glass button style draws differently: a native glass
-    /// capsule, with a solid layer under it so the card's text it sits over
-    /// doesn't show through.
+    /// A hover action's pill, as Notification Center's: a plain soft
+    /// fill, brighter under the pointer. Drawn the same for a button and
+    /// for More's menu. The text under it is faded out, so it needs no
+    /// glass to stand clear.
     func glassPill() -> some View {
-        font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 10)
-            .frame(height: 22)
-            .contentShape(.capsule)
-            .background(.regularMaterial, in: .capsule)
-            .modifier(GlassPillEffect())
+        modifier(ActionPill())
     }
 }
 
-private struct GlassPillEffect: ViewModifier {
+private struct ActionPill: ViewModifier {
+    @State private var isHovering = false
+
     func body(content: Content) -> some View {
-        if #available(macOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            content.overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
-        }
+        content
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 11)
+            .frame(height: 24)
+            .background(Color.primary.opacity(isHovering ? 0.2 : 0.13), in: .capsule)
+            .contentShape(.capsule)
+            .onHover { isHovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
     }
 }

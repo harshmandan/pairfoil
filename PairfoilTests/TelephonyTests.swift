@@ -25,7 +25,7 @@ final class FakeCallCard: CallCardShowing {
         let pauser = media.pauser()
         let card = FakeCallCard()
         var removed: [String] = []
-        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { removed += $0 })
+        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { removed += $0 }, postBanner: { _ in })
 
         // The phone rings: media pauses and the card opens.
         pauser.callStarted("phone")
@@ -72,7 +72,7 @@ final class FakeCallCard: CallCardShowing {
     @Test func aDropLeavesOtherPhonesCallsAlone() {
         let pauser = FakeMedia(.unknown).pauser()
         let card = FakeCallCard()
-        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { _ in })
+        let plugin = TelephonyPlugin(pauser: pauser, card: card, removeBanners: { _ in }, postBanner: { _ in })
         pauser.callStarted("a")
         pauser.callStarted("b")
         card.ringing(deviceId: "a", caller: Self.caller)

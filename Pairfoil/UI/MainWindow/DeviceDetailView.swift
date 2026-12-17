@@ -31,6 +31,7 @@ struct DeviceDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.pageBackground)
         .navigationTitle(device.isConnected ? section.title : device.name)
         // Every page's title is a PageHeader, so all look alike: the
         // window's own title is never shown. Overview's has the phone and

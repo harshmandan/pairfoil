@@ -511,6 +511,7 @@ struct GlassMessagesSection: View {
             GlassMenuSection {
             GlassSectionHeader(String(localized: "Messages"), count: unread,
                                countLabel: String(localized: "\(unread) unread"),
+                               countDot: true,
                                openTitle: {
                                    close()
                                    appModel.openMessages(deviceId: devices.first?.id)

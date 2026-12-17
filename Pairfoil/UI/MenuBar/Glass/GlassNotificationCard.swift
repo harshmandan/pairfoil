@@ -394,8 +394,8 @@ struct GlassDismissButton: View {
 struct GlassAvatarView: View {
     let avatar: GlassCardAvatar
     var badge: GlassCardBadge?
-
-    private let size = GlassMetrics.avatarSize
+    /// The menu's size by default; the window draws it a little larger.
+    var size: CGFloat = GlassMetrics.avatarSize
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -411,11 +411,11 @@ struct GlassAvatarView: View {
                         .clipShape(.circle)
                 }
             case .app(let name, let glyph, let picture):
-                AppGlyphIcon(appName: name, glyph: glyph, picture: picture, size: size, cornerRadius: 11)
+                AppGlyphIcon(appName: name, glyph: glyph, picture: picture, size: size, cornerRadius: size * 0.34)
             }
             if let badge, !isApp {
-                GlassAppBadge(badge: badge)
-                    .offset(x: 4, y: 4)
+                GlassAppBadge(badge: badge, size: size * 0.5)
+                    .offset(x: size / 8, y: size / 8)
             }
         }
         .frame(width: size, height: size)
@@ -429,7 +429,7 @@ struct GlassAvatarView: View {
 /// solid tile, so it reads over any photo.
 struct GlassAppBadge: View {
     let badge: GlassCardBadge
-    private let size = GlassMetrics.badgeSize
+    var size = GlassMetrics.badgeSize
 
     var body: some View {
         switch badge {

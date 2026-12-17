@@ -114,3 +114,13 @@ private struct PageScrollEdge: ViewModifier {
             }
     }
 }
+
+extension Color {
+    /// The window's pages: a neutral grey, not the wallpaper-tinted window
+    /// colour, which read as blue behind the cards.
+    static let pageBackground = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 0.12, alpha: 1)
+            : NSColor(white: 0.965, alpha: 1)
+    })
+}

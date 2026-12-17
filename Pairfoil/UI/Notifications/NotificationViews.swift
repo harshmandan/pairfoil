@@ -357,18 +357,78 @@ struct NotificationQuickActions: View {
                     CopyCodeButton(code: code)
                 }
                 if notification.replyId != nil, let onReply {
-                    Button("Reply", action: onReply)
+                    ActionButton(String(localized: "Reply"), action: onReply)
                 }
                 ForEach(notification.actions, id: \.self) { action in
-                    Button(action) { device.perform(action, on: notification) }
+                    ActionButton(action) { device.perform(action, on: notification) }
                 }
                 if notification.isDismissable {
-                    Button("Dismiss") { device.dismiss(notification) }
+                    ActionButton(String(localized: "Dismiss")) { device.dismiss(notification) }
                 }
             }
             // Regular push buttons, as the window's other buttons are: the
             // small ones were hard to hit.
         }
+    }
+}
+
+/// A notification's action, with a symbol for what it does so a row of
+/// them reads at a glance, and in red when it deletes something.
+struct ActionButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        let look = ActionLook.of(title)
+        Button(action: action) {
+            if let symbol = look.symbol {
+                Label(title, systemImage: symbol)
+            } else {
+                Text(title)
+            }
+        }
+        .foregroundStyle(look.isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+    }
+}
+
+/// How an action's button looks, from its words: Android sends actions as
+/// plain titles in the phone's language, so English ones get a symbol and
+/// the rest stay words alone.
+nonisolated enum ActionLook {
+    case plain
+    case symbol(String, destructive: Bool)
+
+    var symbol: String? {
+        if case .symbol(let name, _) = self { return name }
+        return nil
+    }
+
+    var isDestructive: Bool {
+        if case .symbol(_, let destructive) = self { return destructive }
+        return false
+    }
+
+    static func of(_ title: String) -> ActionLook {
+        let words = title.lowercased()
+        func has(_ word: String) -> Bool { words.contains(word) }
+        if has("delete") || has("remove") || has("block") || has("spam") { return .symbol("trash", destructive: true) }
+        if has("mark as read") || has("mark read") || words == "read" { return .symbol("checkmark", destructive: false) }
+        if has("reply") || has("respond") { return .symbol("arrowshape.turn.up.left", destructive: false) }
+        if has("dismiss") || has("close") || has("clear") { return .symbol("xmark", destructive: false) }
+        if has("archive") { return .symbol("archivebox", destructive: false) }
+        if has("mute") || has("silence") { return .symbol("bell.slash", destructive: false) }
+        if has("snooze") || has("later") || has("remind") { return .symbol("clock", destructive: false) }
+        if has("call") { return .symbol("phone", destructive: false) }
+        if has("like") || has("thumbs") { return .symbol("hand.thumbsup", destructive: false) }
+        if has("copy") { return .symbol("doc.on.doc", destructive: false) }
+        if has("open") || has("view") || has("show") { return .symbol("arrow.up.forward.app", destructive: false) }
+        if has("pay") { return .symbol("creditcard", destructive: false) }
+        return .plain
     }
 }
 

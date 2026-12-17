@@ -124,15 +124,18 @@ struct GlassSectionHeader<Accessory: View>: View {
     /// The action is a clear: a small × that grows into its words under
     /// the pointer, as Notification Center's.
     var isClear = false
+    /// A blue dot before the count, for unread texts.
+    var countDot = false
     /// Opens the section's page from its title.
     var openTitle: (() -> Void)?
     var openHelp: String?
     let accessory: Accessory
 
     init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
-         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false,
+         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false, countDot: Bool = false,
          openTitle: (() -> Void)? = nil, openHelp: String? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.isClear = isClear
+        self.countDot = countDot
         self.openTitle = openTitle
         self.openHelp = openHelp
         self.title = title
@@ -147,16 +150,29 @@ struct GlassSectionHeader<Accessory: View>: View {
     var body: some View {
         HStack(spacing: 8) {
             titleView
-            if let count, count > 0 {
-                GlassCountBadge(count: count, label: countLabel)
-            }
             Spacer(minLength: 8)
             // The accessory (such as "Updated now") and the button share one
             // place: the button replaces it under the pointer, so nothing
             // sits off to the side while the button is hidden.
             ZStack(alignment: .trailing) {
-                accessory
-                    .opacity(showsAction ? 0 : 1)
+                // The count, quietly at the end, as Notification Center's;
+                // the header's action takes its place under the pointer.
+                HStack(spacing: 6) {
+                    accessory
+                    if let count, count > 0 {
+                        HStack(spacing: 5) {
+                            if countDot {
+                                Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                            }
+                            Text(countLabel ?? count.formatted())
+                                .monospacedDigit()
+                        }
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .onBackdrop()
+                    }
+                }
+                .opacity(showsAction ? 0 : 1)
                 if let action, let perform {
                     // Only while the pointer is on the section, as Notification
                     // Center's Clear All; VoiceOver still finds it.
@@ -210,10 +226,11 @@ struct GlassSectionHeader<Accessory: View>: View {
 
 extension GlassSectionHeader where Accessory == EmptyView {
     init(_ title: String, count: Int? = nil, countLabel: String? = nil, action: String? = nil,
-         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false,
+         actionHelp: String? = nil, perform: (() -> Void)? = nil, isClear: Bool = false, countDot: Bool = false,
          openTitle: (() -> Void)? = nil, openHelp: String? = nil) {
         self.init(title, count: count, countLabel: countLabel, action: action, actionHelp: actionHelp,
-                  perform: perform, isClear: isClear, openTitle: openTitle, openHelp: openHelp) { EmptyView() }
+                  perform: perform, isClear: isClear, countDot: countDot, openTitle: openTitle,
+                  openHelp: openHelp) { EmptyView() }
     }
 }
 

@@ -85,8 +85,11 @@ enum OverviewMetrics {
     static let sectionSpacing: CGFloat = 22
     /// Between a section's name and its card.
     static let headerSpacing: CGFloat = 8
-    static let cardInset: CGFloat = 14
-    static let rowPadding: CGFloat = 12
+    static let cardInset: CGFloat = 18
+    static let rowPadding: CGFloat = 14
+    /// A sender's picture, roomy, and the room beside it.
+    static let iconSize: CGFloat = 40
+    static let iconGap: CGFloat = 14
     /// A readable width in a wide window, as the other pages keep.
     static let columnWidth: CGFloat = 760
 }
@@ -107,24 +110,39 @@ private struct OverviewSectionHeader<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 8) {
             Text(title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Spacer()
-            trailing
+            // The count beside the name, where the eye already is.
             if let detail {
                 detail
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor, in: .capsule)
             }
+            Spacer()
+            trailing
+                .foregroundStyle(.secondary)
             if let showAll {
-                Button("Show All", action: showAll)
-                    .buttonStyle(.link)
-                    .fontWeight(.medium)
+                Button(action: showAll) {
+                    HStack(spacing: 3) {
+                        Text("Show All")
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.tint)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .fontWeight(.medium)
             }
         }
         .font(.callout)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 4)
     }
 }
 
@@ -378,20 +396,26 @@ private struct UnreadMessageRow: View {
     var body: some View {
         let title = device.title(for: thread)
         let isSenderID = device.isSenderID(thread)
-        HStack(alignment: .top, spacing: 12) {
-            InitialsAvatar(name: title, size: 32, photo: device.photo(for: thread), isSenderID: isSenderID)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(title)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                    RelativeTimeText(thread.lastDate)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: OverviewMetrics.iconGap) {
+            // As the menu shows a text: the sender, with the Messages badge.
+            GlassAvatarView(avatar: .contact(name: title, photo: device.photo(for: thread), isSenderID: isSenderID),
+                            badge: .messages, size: OverviewMetrics.iconSize)
+                .overlay(alignment: .leading) {
                     Circle()
                         .fill(.tint)
                         .frame(width: 8, height: 8)
+                        .offset(x: -14)
                         .accessibilityLabel("Unread")
+                }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    RelativeTimeText(thread.lastDate)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 Text(thread.snippet.joinedLines)
                     .lineLimit(2)
@@ -401,14 +425,13 @@ private struct UnreadMessageRow: View {
                     }
                     // A business's sender ID can't be answered.
                     if !isSenderID {
-                        Button("Reply", action: open)
+                        ActionButton(String(localized: "Reply"), action: open)
                             .help("Open the conversation to reply")
                     }
-                    Button("Mark as Read") { device.markThreadRead(thread.threadId) }
+                    ActionButton(String(localized: "Mark as Read")) { device.markThreadRead(thread.threadId) }
                 }
                 .padding(.top, 4)
             }
-            Spacer(minLength: 0)
         }
         .contentShape(.rect)
         .onTapGesture(perform: open)
@@ -428,24 +451,27 @@ private struct NotificationPreviewRow: View {
     @State private var reply = ""
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: OverviewMetrics.iconGap) {
             let icon = device.icon(for: item)
-            NotificationAppIcon(appName: item.appName, glyph: icon.glyph, picture: icon.picture,
-                                size: 32, showsInitial: true)
+            // The menu's icon: the sender's picture with the app's badge, or
+            // the app's own icon when no one in particular sent it.
+            GlassAvatarView(avatar: GlassMenuFeed.avatar(for: item, glyph: icon.glyph, picture: icon.picture),
+                            badge: .app(name: item.appName, glyph: icon.glyph), size: OverviewMetrics.iconSize)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.displayTitle)
                         .fontWeight(.semibold)
                         .lineLimit(1)
-                    Group {
-                        if !item.title.isEmpty {
-                            Text(item.appName)
-                                .lineLimit(1)
-                        }
-                        RelativeTimeText(item.date)
+                    if !item.title.isEmpty {
+                        Text(item.appName)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    RelativeTimeText(item.date)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 if item.isRedacted {
                     RedactedText()
@@ -469,7 +495,6 @@ private struct NotificationPreviewRow: View {
                         .padding(.top, 4)
                 }
             }
-            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
     }

@@ -159,6 +159,7 @@ struct GlassPhotoSkeleton: View {
     let spacing: CGFloat
     @State private var phase: CGFloat = -1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
         // On a clear base, so the row's width comes from the card, not
@@ -184,11 +185,18 @@ struct GlassPhotoSkeleton: View {
                                        .init(color: .clear, location: 1)],
                                startPoint: .leading, endPoint: .trailing)
             }
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1.2 }
-            }
+            .onAppear(perform: sweep)
+            .onChange(of: isOffScreen, sweep)
             .accessibilityHidden(true)
+    }
+
+    /// Starts the light moving, or while off screen puts it back and stops.
+    private func sweep() {
+        guard !reduceMotion, !isOffScreen else {
+            withTransaction(\.disablesAnimations, true) { phase = -1 }
+            return
+        }
+        withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1.2 }
     }
 
     private func squares(_ fill: some ShapeStyle) -> some View {

@@ -486,9 +486,10 @@ struct PhoneChip: View {
 /// "now", "2m", "6:58 PM": kept up to date as the row ages.
 struct ShortTimeText: View {
     let date: Date
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
-        TimelineView(RelativeTimeSchedule(date: date, cadence: .relative)) { context in
+        TimelineView(RelativeTimeSchedule(date: date, cadence: .relative).paused(isOffScreen)) { context in
             Text(MenuBarFeed.shortTime(date, now: context.date))
                 .monospacedDigit()
                 .lineLimit(1)

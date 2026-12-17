@@ -13,6 +13,7 @@ struct RelativeTimeText: View {
     let date: Date
     private let cadence: RelativeTimeSchedule.Cadence
     private let label: (Date, Date) -> String
+    @Environment(\.isOffScreen) private var isOffScreen
 
     /// "now", "5 minutes ago", "yesterday": redrawn often while the time is
     /// recent and less often as it ages.
@@ -48,7 +49,7 @@ struct RelativeTimeText: View {
     }
 
     var body: some View {
-        TimelineView(RelativeTimeSchedule(date: date, cadence: cadence)) { context in
+        TimelineView(RelativeTimeSchedule(date: date, cadence: cadence).paused(isOffScreen)) { context in
             Text(label(date, context.date))
         }
     }

@@ -515,6 +515,7 @@ private struct CompactRoundCircle: View {
 /// left, and Resume.
 struct GlassPauseBanner: View {
     var pause = PairfoilPause.shared
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
         if let until = pause.until {
@@ -530,7 +531,7 @@ struct GlassPauseBanner: View {
                         .font(GlassMetrics.titleFont)
                     // The timeline's first date is the start of the minute,
                     // which would count one minute too many.
-                    TimelineView(.everyMinute) { context in
+                    TimelineView(EveryMinuteTimelineSchedule().paused(isOffScreen)) { context in
                         Text(MenuBarFeed.pauseDetail(until: until, now: max(context.date, .now)))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)

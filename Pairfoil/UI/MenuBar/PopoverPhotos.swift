@@ -19,6 +19,7 @@ struct PopoverRecentPhotos: View {
     /// The glass menu's look: the header on the backdrop, the rest on a card.
     var isGlass = false
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
+    @Environment(\.isOffScreen) private var isOffScreen
     /// The photo shown large in place of the strip, if any.
     @State private var previewing: PhonePhoto?
 
@@ -117,7 +118,11 @@ struct PopoverRecentPhotos: View {
             }
             // Show All on the classic header while the pointer is on the strip.
             .modifier(PopoverSectionHover())
-            .task(id: device.id) { if isOn { photos.refreshIfStale(device) } }
+            // Each opening is a look at the phone, as is choosing its tab; it
+            // throttles itself.
+            .task(id: isOffScreen ? nil : device.id) {
+                if isOn, !isOffScreen { photos.refreshIfStale(device) }
+            }
         }
     }
 
@@ -140,13 +145,7 @@ struct PopoverRecentPhotos: View {
                 }
                 .accessibilityElement(children: .combine)
             } else if let last = feed.lastRefresh {
-                // Short, as the cards' times: "Updated now", "Updated 2m".
-                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
-                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                UpdatedText(date: last)
             }
         }
     }
@@ -165,13 +164,7 @@ struct PopoverRecentPhotos: View {
                     .controlSize(.mini)
                     .accessibilityLabel(Text("Looking for photos"))
             } else if let last = feed.lastRefresh {
-                // Short, as the cards' times: "Updated now", "Updated 2m".
-                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
-                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                UpdatedText(date: last)
             }
         }
     }
@@ -197,6 +190,21 @@ struct PopoverRecentPhotos: View {
                                    .init(color: .clear, location: 1)],
                            startPoint: .leading, endPoint: .trailing)
         }
+    }
+}
+
+/// Short, as the cards' times: "Updated now", "Updated 2m".
+private struct UpdatedText: View {
+    let date: Date
+    @Environment(\.isOffScreen) private var isOffScreen
+
+    var body: some View {
+        TimelineView(RelativeTimeSchedule(date: date, cadence: .relative).paused(isOffScreen)) { context in
+            Text("Updated \(MenuBarFeed.shortTime(date, now: context.date))")
+                .monospacedDigit()
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
     }
 }
 

@@ -84,6 +84,7 @@ struct PopoverMoreMenu: View {
 /// is left, and Resume.
 struct PopoverPauseBanner: View {
     var pause = PairfoilPause.shared
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
         if let until = pause.until {
@@ -100,7 +101,7 @@ struct PopoverPauseBanner: View {
                     // The minutes left count down while the popover is open.
                     // The timeline's first date is the start of the minute,
                     // which would count one minute too many.
-                    TimelineView(.everyMinute) { context in
+                    TimelineView(EveryMinuteTimelineSchedule().paused(isOffScreen)) { context in
                         Text(MenuBarFeed.pauseDetail(until: until, now: max(context.date, .now)))
                             .font(PopoverMetrics.statusFont)
                             .foregroundStyle(.secondary)

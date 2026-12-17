@@ -22,7 +22,6 @@ enum GlassMetrics {
     static let cardPadding = EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
     /// Notification Center's icon size.
     static let avatarSize: CGFloat = 32
-    static let badgeSize: CGFloat = 16
     static let titleFont = Font.system(size: 13, weight: .semibold)
     static let bodyFont = Font.system(size: 13)
     static let timeFont = Font.system(size: 12)
@@ -274,69 +273,6 @@ private struct GlassClearShape: ViewModifier {
     }
 }
 
-/// The count beside a section's title: white on red glass, as an app's
-/// badge.
-struct GlassCountBadge: View {
-    let count: Int
-    var label: String?
-
-    var body: some View {
-        let text = Text(count > 99 ? "99+" : "\(count)")
-            .font(.system(size: 12, weight: .bold))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .frame(minWidth: 20, minHeight: 20)
-        // Flat, as macOS's own count badges: glass over it looked like a
-        // sweet, not a count.
-        text
-            .background(Color(nsColor: .systemRed), in: .capsule)
-            .accessibilityLabel(Text(label ?? "\(count)"))
-    }
-}
-
-/// The top of the stack: the phone's name, large, and ⋯ More.
-struct GlassTitleRow<Trailing: View>: View {
-    let title: String
-    var open: (() -> Void)?
-    let trailing: Trailing
-
-    init(_ title: String, open: (() -> Void)? = nil, @ViewBuilder trailing: () -> Trailing) {
-        self.title = title
-        self.open = open
-        self.trailing = trailing()
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Group {
-                if let open {
-                    Button(action: open) { label }
-                        .buttonStyle(.plain)
-                        // Not where focus lands when the menu opens: it drew a
-                        // focus ring round the phone's name.
-                        .focusable(false)
-                        .help(String(localized: "Open \(title) in Pairfoil"))
-                } else {
-                    label
-                }
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
-    }
-
-    private var label: some View {
-        Text(title)
-            .font(.system(size: 20, weight: .bold))
-            .lineLimit(1)
-            .onBackdrop()
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
 // MARK: - Phone
 
 /// The phone's symbol on a tile of its colour, grey while it's away.
@@ -395,8 +331,7 @@ struct GlassStatusCard: View {
             .accessibilityValue(Text(DeviceStatusItem.spokenSummary(device.statusItems)))
             Spacer(minLength: 6)
             if device.isConnected {
-                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu,
-                                  isCompact: true)
+                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu)
             }
         }
         .padding(GlassMetrics.cardPadding)
@@ -467,29 +402,20 @@ struct GlassStatusCard: View {
     }
 }
 
-/// Ring, Send Files, Clipboard and Pointer as round glass buttons with
-/// their names under them, as Control Center's modules. A button that's
-/// on (ringing, pointer open) turns prominent.
+/// Ring, Send Files, Clipboard and Pointer as round buttons in a row, their
+/// names left to tooltips. A button that's on (ringing, pointer open) is
+/// filled with the accent colour.
 struct GlassQuickActions: View {
     let device: DeviceViewModel
     let clipboardPreview: String?
     let closeMenu: () -> Void
-    /// Round buttons in a row without their names, for the compact card.
-    var isCompact = false
     @State private var isShowingPointer = false
     /// The phone rings until someone taps it, which it doesn't report,
     /// so "on" shows for a while after Ring is pressed.
     @State private var rangAt: Date?
 
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
-
     var body: some View {
-        if isCompact {
-            HStack(spacing: 6) { buttons }
-                .environment(\.glassRoundActionCompact, true)
-        } else {
-            LazyVGrid(columns: Self.columns, spacing: 4) { buttons }
-        }
+        HStack(spacing: 6) { buttons }
     }
 
     @ViewBuilder private var buttons: some View {
@@ -535,41 +461,20 @@ struct GlassQuickActions: View {
     }
 }
 
-extension EnvironmentValues {
-    /// Round actions drawn as circles alone, their names left to tooltips.
-    @Entry var glassRoundActionCompact = false
-}
-
-/// A round button with its name under it.
+/// A round button alone, its name in its tooltip and for VoiceOver.
 struct GlassRoundAction: View {
     let title: String
     let systemImage: String
     var isOn = false
     let action: () -> Void
 
-    @Environment(\.glassRoundActionCompact) private var isCompact
-
     var body: some View {
-        if isCompact {
-            Button(action: action) { EmptyView() }
-                .buttonStyle(CompactRoundStyle(systemImage: systemImage, isOn: isOn))
-                .accessibilityLabel(Text(title))
-        } else {
-            labelled
-        }
-    }
-
-    private var labelled: some View {
-        // The popover's flat round controls, as Control Center's: these
-        // are content, not glass.
-        Button(action: action) { Text(title) }
-            .buttonStyle(RoundControlStyle(systemImage: systemImage, isOn: isOn))
-            .frame(maxWidth: .infinity)
+        Button(action: action) { EmptyView() }
+            .buttonStyle(CompactRoundStyle(systemImage: systemImage, isOn: isOn))
             .accessibilityLabel(Text(title))
     }
 }
 
-/// Inside the status card while notifications are paused: until when,
 /// A round button alone: grey, brighter under the pointer, darker while
 /// pressed, and filled with the accent colour when on.
 private struct CompactRoundStyle: ButtonStyle {
@@ -607,7 +512,8 @@ private struct CompactRoundCircle: View {
     }
 }
 
-/// how long is left, and Resume.
+/// Heads the notifications while they're paused: until when, how long is
+/// left, and Resume.
 struct GlassPauseBanner: View {
     var pause = PairfoilPause.shared
 

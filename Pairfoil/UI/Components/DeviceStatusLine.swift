@@ -102,8 +102,6 @@ struct DeviceStatusLine: View {
     enum Style {
         /// Coloured symbols with their words, set apart: the overview's header.
         case pills
-        /// Small coloured symbols with their words: the menu bar.
-        case labels
         /// Words alone, joined with dots: the sidebar, Settings.
         case text
     }
@@ -127,21 +125,6 @@ struct DeviceStatusLine: View {
                 ForEach(items, id: \.self) { item in
                     if let symbol = item.systemImage {
                         StatusPill(text: item.text, systemImage: symbol, tint: item.tint)
-                    } else {
-                        words(item)
-                    }
-                }
-            }
-            .accessibilityElement(children: .combine)
-        case .labels:
-            HStack(spacing: 10) {
-                ForEach(items, id: \.self) { item in
-                    if let symbol = item.systemImage {
-                        Label {
-                            Text(item.text)
-                        } icon: {
-                            Image(systemName: symbol).foregroundStyle(item.tint)
-                        }
                     } else {
                         words(item)
                     }

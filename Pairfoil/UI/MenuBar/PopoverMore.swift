@@ -26,8 +26,6 @@ struct PopoverMoreMenu: View {
     var pause = PairfoilPause.shared
     var keepAwake = KeepAwake.shared
     var updates = UpdateController.shared
-    /// The glass menu's look: a round glass button.
-    var isGlass = false
 
     var body: some View {
         Menu {
@@ -51,20 +49,14 @@ struct PopoverMoreMenu: View {
             Button("Quit Pairfoil") { NSApp.terminate(nil) }
                 .keyboardShortcut("q", modifiers: .command)
         } label: {
-            if isGlass {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .glassBarItem(circle: true)
-            } else {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(.primary.opacity(0.06), in: .circle)
-                    .contentShape(.circle)
-            }
+            // The label draws its own glass (glassBarItem): a menu in the
+            // glass button style drew unlike the bar's other buttons.
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .glassBarItem(circle: true)
         }
         .menuStyle(.button)
-        .modifier(MoreButtonStyle(isGlass: isGlass))
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("More")
@@ -84,21 +76,6 @@ struct PopoverMoreMenu: View {
                     }
                 }
             }
-        }
-    }
-}
-
-/// A plain button in the popover; a round glass one in the glass menu.
-private struct MoreButtonStyle: ViewModifier {
-    let isGlass: Bool
-
-    func body(content: Content) -> some View {
-        if isGlass {
-            // The label draws its own glass (glassBarItem): a menu in the
-            // glass button style drew unlike the bar's other buttons.
-            content.buttonStyle(.plain)
-        } else {
-            content.buttonStyle(.plain)
         }
     }
 }

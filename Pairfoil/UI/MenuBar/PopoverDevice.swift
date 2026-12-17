@@ -75,20 +75,11 @@ struct PhoneMeters: View {
 }
 
 /// The phone the popover acts on: its tile, name and state, which open it
-/// in the window, and anything else at the trailing edge (the More menu
-/// when there are no tabs above).
-struct PopoverPhoneHeader<Trailing: View>: View {
+/// in the window.
+struct PopoverPhoneHeader: View {
     let device: DeviceViewModel
     let tint: Color
     let open: () -> Void
-    let trailing: Trailing
-
-    init(device: DeviceViewModel, tint: Color, open: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
-        self.device = device
-        self.tint = tint
-        self.open = open
-        self.trailing = trailing()
-    }
 
     @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
 
@@ -120,8 +111,6 @@ struct PopoverPhoneHeader<Trailing: View>: View {
                     PhoneMeters(items: device.popoverMeters)
                 }
             }
-        } trailing: {
-            trailing
         }
         .help(String(localized: "Open \(device.name) in Pairfoil"))
     }

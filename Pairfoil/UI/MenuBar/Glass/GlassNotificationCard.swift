@@ -429,7 +429,7 @@ struct GlassAvatarView: View {
 /// solid tile, so it reads over any photo.
 struct GlassAppBadge: View {
     let badge: GlassCardBadge
-    var size = GlassMetrics.badgeSize
+    let size: CGFloat
 
     var body: some View {
         switch badge {

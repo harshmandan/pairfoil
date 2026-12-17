@@ -62,7 +62,6 @@ struct GlassMenuRoot: View {
     let state: GlassMenuState
     var actions = GlassMenuActions()
     var initialTab: PopoverTab = .all
-    var blending: NSVisualEffectView.BlendingMode = .behindWindow
     /// Off for captures, which show the whole stack at its own height.
     var scrolls = true
 
@@ -740,8 +739,7 @@ struct GlassMenuFooter: View {
                                 // Pairing starts in the window's Add Phone.
                                 appModel.isShowingAddPhone = true
                                 actions.openMainWindow()
-                            }, openPairfoil: actions.openMainWindow, openSettings: actions.openSettings),
-                            isGlass: true)
+                            }, openPairfoil: actions.openMainWindow, openSettings: actions.openSettings))
         }
         .frame(maxWidth: .infinity)
     }

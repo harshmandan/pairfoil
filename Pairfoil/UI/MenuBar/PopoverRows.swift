@@ -334,30 +334,6 @@ struct PopoverNotificationRow: View {
     }
 }
 
-/// An action a row shows while the pointer is on it, as a macOS banner
-/// shows its button: a small capsule in Liquid Glass. It only shows on a
-/// highlighted row, so its label is white, as the row's text is; a glass
-/// button would otherwise draw it in the accent colour, blue on blue.
-struct PopoverHoverButton: View {
-    let title: String
-    let action: () -> Void
-
-    var body: some View {
-        let label = Text(title).foregroundStyle(.white)
-        if #available(macOS 26.0, *) {
-            Button(action: action) { label }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-        } else {
-            Button(action: action) { label }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
-        }
-    }
-}
-
 /// Dismiss on the phone, as the × a macOS banner shows on hover: a round
 /// glass button with a grey ×, sitting on the card's corner.
 struct PopoverDismissButton: View {
@@ -475,32 +451,6 @@ struct AppGlyphIcon: View {
         .frame(width: size, height: size)
         .background(.primary.opacity(0.1), in: .rect(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
-    }
-}
-
-/// "Copy 739104": copies a one-time code without opening anything, and
-/// says so for a moment.
-struct PopoverCopyCodeButton: View {
-    let code: String
-    @State private var copied = false
-
-    var body: some View {
-        Button {
-            NotificationPlugin.copyToPasteboard(code)
-            copied = true
-            Task {
-                try? await Task.sleep(for: .seconds(1.5))
-                copied = false
-            }
-        } label: {
-            Label(copied ? String(localized: "Copied") : String(localized: "Copy \(code)"),
-                  systemImage: copied ? "checkmark" : "doc.on.doc")
-                .monospacedDigit()
-                .foregroundStyle(.tint)
-        }
-        .buttonStyle(.bordered)
-        .accessibilityLabel(copied ? "Copied" : "Copy code \(code.map(String.init).joined(separator: " "))")
-        .help("Copy the code \(code)")
     }
 }
 

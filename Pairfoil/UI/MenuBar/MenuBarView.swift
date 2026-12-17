@@ -86,15 +86,13 @@ struct MenuBarView: View {
                 .staggeredEntrance(1)
             } else if let away = appModel.offlineDevices.first {
                 Group {
-                    PopoverPhoneHeader(device: away, tint: tint(for: away)) { open(.overview, on: away) } trailing: { EmptyView() }
+                    PopoverPhoneHeader(device: away, tint: tint(for: away)) { open(.overview, on: away) }
                     PopoverPauseBanner()
                 }
                 .staggeredEntrance(1)
             } else {
                 Group {
-                    // No ⋯ menu here: with no phone it held only these,
-                    // and one of them twice.
-                    PopoverNoPhoneHeader { EmptyView() }
+                    PopoverNoPhoneHeader()
                     VStack(alignment: .leading, spacing: 0) {
                         MenuRow(title: String(localized: "Pair a Phone…"), systemImage: "plus", action: pairPhone)
                         PopoverSeparator().padding(.vertical, 5)
@@ -205,9 +203,7 @@ struct MenuBarView: View {
     @ViewBuilder
     private func onePhone(_ device: DeviceViewModel) -> some View {
         Group {
-            PopoverPhoneHeader(device: device, tint: tint(for: device)) { open(.overview, on: device) } trailing: {
-                EmptyView()
-            }
+            PopoverPhoneHeader(device: device, tint: tint(for: device)) { open(.overview, on: device) }
             PopoverPauseBanner()
             PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
         }

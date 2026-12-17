@@ -23,7 +23,7 @@ enum SettingsReset {
         switch tab {
         case .general:
             [MotionPreference.key,
-             MenuBarIcon.batterySettingKey, GlassStatusStyle.settingKey, MenuBarMessages.settingKey, MenuBarMessages.hidePreviewsKey,
+             MenuBarIcon.batterySettingKey, GlassStatusStyle.settingKey, MenuStyle.settingKey, MenuBarMessages.settingKey, MenuBarMessages.hidePreviewsKey,
              RecentPhotos.settingKey,
              BatteryPlugin.lowBatteryAlertsKey, BatteryPlugin.chargeAlertKey, BatteryPlugin.chargeAlertLevelKey,
              PhoneNowPlaying.settingKey, CallCard.settingKey, CallRinger.settingKey,

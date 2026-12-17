@@ -346,15 +346,17 @@ struct MenuBarView: View {
         openMainWindow()
     }
 
+    // The app's own openers first: shown from the status item's panel,
+    // outside a SwiftUI scene, the environment's actions open nothing.
     private func openSettings() {
         closePopover()
-        openSettingsAction()
+        if let open = appModel.openSettingsAction { open() } else { openSettingsAction() }
         NSApp.activate()
     }
 
     private func openMainWindow() {
         closePopover()
-        openWindow(id: "main")
+        if let open = appModel.openMainWindowAction { open() } else { openWindow(id: "main") }
         NSApp.activate()
     }
 

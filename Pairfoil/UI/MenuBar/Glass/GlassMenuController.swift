@@ -77,7 +77,14 @@ final class GlassMenuController: NSObject {
     private let appModel: PairfoilAppModel
     private let statusItem: NSStatusItem
     private let state = GlassMenuState()
-    private lazy var panel = makePanel()
+    private lazy var glassPanel = makePanel()
+    private lazy var classicPanel = makeClassicPanel()
+    /// The panel open now, in the style it was opened in.
+    private var shownPanel: GlassMenuPanel?
+    /// The menu's panel: the one open, else the one the chosen style opens.
+    private var panel: GlassMenuPanel {
+        shownPanel ?? (MenuStyle.current == .classic ? classicPanel : glassPanel)
+    }
     /// The blur behind the cards, the panel's root view.
     private var halo: FeatheredEffectView?
     private var monitors: [Any] = []
@@ -178,7 +185,7 @@ final class GlassMenuController: NSObject {
         _ = MenuBarDropView.install(appModel: appModel)
         // The panel is kept, so the stack is laid out and measured before
         // the first opening.
-        _ = panel
+        _ = glassPanel
     }
 
     // MARK: - Icon
@@ -206,6 +213,56 @@ final class GlassMenuController: NSObject {
     }
 
     // MARK: - Opening and closing
+
+    /// The classic menu's view, for its size.
+    private var classicHost: NSHostingView<AnyView>?
+
+    /// The classic menu, as Pairfoil showed it before the glass one: the
+    /// popover's rows in a menu-material window under the icon.
+    private func makeClassicPanel() -> GlassMenuPanel {
+        let panel = GlassMenuPanel()
+        panel.hasShadow = true
+        let root = MenuBarView(appModel: appModel)
+            .pairfoilMotionPreference()
+            // Its natural height, followed as rows come and go while open.
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] _ in
+                guard let self, self.shownPanel === self.classicPanel else { return }
+                self.place()
+            }
+        let host = NSHostingView(rootView: AnyView(root))
+        // Its natural size, for the controller to size the window by.
+        host.sizingOptions = [.intrinsicContentSize]
+        classicHost = host
+        let background = NSVisualEffectView()
+        background.material = .menu
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 12
+        background.layer?.cornerCurve = .continuous
+        background.layer?.masksToBounds = true
+        host.frame = background.bounds
+        host.autoresizingMask = [.width, .height]
+        background.addSubview(host)
+        panel.contentView = background
+        panel.onCancel = { [weak self] in self?.close() }
+        // Its rows close the menu by closing its window: tidy up after.
+        appObservers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.closedByItself() }
+            })
+        return panel
+    }
+
+    /// The classic menu closed its own window (a row was chosen).
+    private func closedByItself() {
+        stopWatching()
+        closedAt = .now
+        statusItem.button?.highlight(false)
+        transition += 1
+        shownPanel = nil
+    }
 
     private func makePanel() -> GlassMenuPanel {
         let panel = GlassMenuPanel()
@@ -274,6 +331,17 @@ final class GlassMenuController: NSObject {
         let visible = screen.visibleFrame
         // A stack taller than the screen scrolls.
         if state.maxHeight != visible.height { state.maxHeight = visible.height }
+        if panel === classicPanel {
+            // The classic menu: its own size, just under the icon, kept on
+            // screen, as a menu bar extra's window sits.
+            let size = classicHost?.fittingSize ?? CGSize(width: 320, height: 400)
+            let height = min(size.height, visible.height - 8)
+            var x = (icon.midX - size.width / 2).rounded()
+            x = min(max(x, visible.minX + 8), visible.maxX - 8 - size.width)
+            let frame = CGRect(x: x, y: icon.minY - 4 - height, width: size.width, height: height)
+            if panel.frame != frame { panel.setFrame(frame, display: true) }
+            return
+        }
         let height = state.contentHeight > 0 ? state.contentHeight : visible.height
         let frame = GlassMenuLayout.frame(iconMidX: icon.midX, visibleFrame: visible, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
@@ -285,6 +353,7 @@ final class GlassMenuController: NSObject {
 
     private func open() {
         transition += 1
+        shownPanel = MenuStyle.current == .classic ? classicPanel : glassPanel
         place()
         state.openings += 1
         panel.alphaValue = 0
@@ -313,6 +382,7 @@ final class GlassMenuController: NSObject {
             MainActor.assumeIsolated {
                 guard let self, self.transition == closing else { return }
                 self.panel.orderOut(nil)
+                self.shownPanel = nil
             }
         }
     }
@@ -395,4 +465,19 @@ nonisolated final class DefaultsKeyObserver: NSObject, Sendable {
         let changed = changed
         Task { @MainActor in changed() }
     }
+}
+
+/// Settings › General › Menu Bar › Style: the glass cards, or the classic
+/// menu Pairfoil had before.
+enum MenuStyle: String, CaseIterable, Identifiable {
+    case glass
+    case classic
+
+    static let settingKey = "pairfoil_menu_style"
+
+    static var current: MenuStyle {
+        UserDefaults.standard.string(forKey: settingKey).flatMap(MenuStyle.init) ?? .glass
+    }
+
+    var id: String { rawValue }
 }

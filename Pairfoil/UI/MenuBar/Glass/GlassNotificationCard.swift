@@ -477,8 +477,9 @@ private struct ActionPill: ViewModifier {
 }
 
 /// The end of the last line fading out where the hover actions sit, as
-/// Notification Center's, so they read cleanly over the text.
-private struct ActionsCutout: ViewModifier {
+/// Notification Center's, so they read cleanly over the text. Shared with
+/// the classic menu's rows.
+struct ActionsCutout: ViewModifier {
     let isOn: Bool
     let width: CGFloat
 
@@ -501,5 +502,70 @@ private struct ActionsCutout: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// One action shown on hover as a pill, in either menu.
+struct HoverPillAction: Identifiable {
+    let id: String
+    let title: String
+    var systemImage: String?
+    let run: () -> Void
+
+    init(_ title: String, systemImage: String? = nil, run: @escaping () -> Void) {
+        id = title
+        self.title = title
+        self.systemImage = systemImage
+        self.run = run
+    }
+}
+
+/// The hover actions as the glass cards show them: up to two pills, or
+/// the first and More with the rest.
+struct HoverPills: View {
+    let actions: [HoverPillAction]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if actions.count <= 2 {
+                ForEach(actions) { pill($0) }
+            } else {
+                pill(actions[0])
+                Menu {
+                    ForEach(actions.dropFirst()) { action in
+                        Button(action.title, action: action.run)
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("More")
+                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    }
+                    .glassPill()
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("More actions")
+            }
+        }
+        .focusEffectDisabled()
+    }
+
+    private func pill(_ action: HoverPillAction) -> some View {
+        Button(action: action.run) {
+            Group {
+                if let symbol = action.systemImage {
+                    Label(action.title, systemImage: symbol)
+                } else {
+                    Text(action.title)
+                }
+            }
+            .lineLimit(1)
+            .glassPill()
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(action.title)
     }
 }

@@ -86,16 +86,16 @@ struct PopoverMessageRow: View {
                                     .accessibilityHidden(true)
                             }
                         }
-                        if let code = item.code {
-                            PopoverCopyCodeButton(code: code)
-                                .padding(.top, 5)
-                        }
                     }
+                    // As the glass cards: the text fades out where the
+                    // actions sit over it.
+                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
                 }
             }
-            // On hover, a line under the text: nothing is kept for it
-            // otherwise, and it never covers the preview.
-            .footer(replyFooter)
+            // The actions over the row's bottom right on hover, as the glass
+            // cards show them: the text keeps its width, nothing rewraps.
+            .overlay(alignment: .bottomTrailing) { hoverPills }
+            .animation(.easeOut(duration: 0.15), value: showsActions)
             .onHover { isHovering = $0 }
             // The capsule sits over the row, not in its button: the row stays
             // highlighted while the pointer is on the capsule.
@@ -129,17 +129,38 @@ struct PopoverMessageRow: View {
         }
     }
 
-    /// "Reply" on hover, as a macOS banner shows it; gone while the reply
-    /// is open, as the banner's is.
-    private var replyFooter: AnyView? {
-        guard let isReplying, !isReplying.wrappedValue, showsHover else { return nil }
-        return AnyView(
-            PopoverHoverButton(title: String(localized: "Reply")) {
+    @State private var actionsWidth: CGFloat = 0
+
+    /// Copy for a code and Reply, on hover; gone while the reply is open.
+    private var actions: [HoverPillAction] {
+        var actions: [HoverPillAction] = []
+        if let code = item.code {
+            actions.append(HoverPillAction(String(localized: "Copy \(code)"), systemImage: "doc.on.doc") {
+                NotificationPlugin.copyToPasteboard(code)
+            })
+        }
+        if let isReplying {
+            actions.append(HoverPillAction(String(localized: "Reply")) {
                 withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true }
-            }
-            .accessibilityLabel("Reply to \(item.title)")
-            .padding(.leading, PopoverMetrics.iconSize + 10)
-        )
+            })
+        }
+        return actions
+    }
+
+    private var showsActions: Bool {
+        showsHover && !(isReplying?.wrappedValue ?? false) && !actions.isEmpty
+    }
+
+    @ViewBuilder private var hoverPills: some View {
+        if showsActions {
+            HoverPills(actions: actions)
+                // On the row's highlight, in white as its text is.
+                .environment(\.colorScheme, .dark)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
+                .padding(.trailing, PopoverMetrics.contentInset + 6)
+                .padding(.bottom, 4)
+                .transition(.opacity)
+        }
     }
 }
 
@@ -185,21 +206,19 @@ struct PopoverNotificationRow: View {
                 HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
                     AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
                     VStack(alignment: .leading, spacing: 1) {
+                        // The × takes the time's place on hover, at the top right.
                         RowTitleLine(title: item.displayTitle, date: item.date, chip: chip, hidesDate: showsDismiss)
                         Text(subtitle)
                             .font(PopoverMetrics.bodyFont)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                        if let code = item.code {
-                            PopoverCopyCodeButton(code: code)
-                                .padding(.top, 5)
-                        }
                     }
+                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
                 }
             }
-            // As a message row: the actions on a line under the text, on hover.
-            .footer(actionsFooter)
+            // As the message row: the actions over the bottom right on hover.
+            .overlay(alignment: .bottomTrailing) { hoverPills }
             // Dismiss as a macOS banner's ×: on the highlight's top trailing
             // corner, partly outside it. A little more in than centred, so it
             // stays clear of the section header's Clear above the first row.
@@ -207,8 +226,11 @@ struct PopoverNotificationRow: View {
                 if showsDismiss {
                     PopoverDismissButton(action: dismiss)
                         .offset(x: PopoverDismissButton.size / 2 - 2, y: -PopoverDismissButton.size / 2 + 5)
+                        .transition(.opacity)
                 }
             }
+            .animation(.easeOut(duration: 0.15), value: showsActions)
+            .animation(.easeOut(duration: 0.15), value: showsDismiss)
             .onHover { isHovering = $0 }
             // As the message row: still highlighted with the pointer on a capsule.
             .environment(\.forcedHighlight, isHovering ? "notification-\(item.id)" : inheritedHighlight)
@@ -233,25 +255,41 @@ struct PopoverNotificationRow: View {
         }
     }
 
-    /// Every action, on hover: Reply where the phone takes one and the
-    /// notification's own buttons from the phone. Dismiss is the ×.
-    private var actionsFooter: AnyView? {
-        guard showsHover, !(isReplying?.wrappedValue ?? false),
-              isReplying != nil || !item.actions.isEmpty else { return nil }
-        return AnyView(
-            HStack(spacing: 6) {
-                if let isReplying {
-                    PopoverHoverButton(title: String(localized: "Reply")) {
-                        withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
-                    }
-                    .accessibilityLabel("Reply to \(item.displayTitle)")
-                }
-                ForEach(item.actions, id: \.self) { action in
-                    PopoverHoverButton(title: action) { perform(action) }
-                }
-            }
-            .padding(.leading, PopoverMetrics.iconSize + 10)
-        )
+    @State private var actionsWidth: CGFloat = 0
+
+    /// Every action, on hover: Copy for a code, Reply where the phone takes
+    /// one, and the notification's own buttons. Dismiss is the ×.
+    private var actions: [HoverPillAction] {
+        var actions: [HoverPillAction] = []
+        if let code = item.code {
+            actions.append(HoverPillAction(String(localized: "Copy \(code)"), systemImage: "doc.on.doc") {
+                NotificationPlugin.copyToPasteboard(code)
+            })
+        }
+        if let isReplying {
+            actions.append(HoverPillAction(String(localized: "Reply")) {
+                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+            })
+        }
+        for action in item.actions {
+            actions.append(HoverPillAction(action) { perform(action) })
+        }
+        return actions
+    }
+
+    private var showsActions: Bool {
+        showsHover && !(isReplying?.wrappedValue ?? false) && !actions.isEmpty
+    }
+
+    @ViewBuilder private var hoverPills: some View {
+        if showsActions {
+            HoverPills(actions: actions)
+                .environment(\.colorScheme, .dark)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
+                .padding(.trailing, PopoverMetrics.contentInset + 6)
+                .padding(.bottom, 4)
+                .transition(.opacity)
+        }
     }
 
     /// Everything that can be done with it, for the right-click menu.

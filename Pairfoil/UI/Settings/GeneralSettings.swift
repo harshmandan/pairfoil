@@ -15,6 +15,7 @@ struct GeneralSettings: View {
     @AppStorage(MotionPreference.key) private var reduceMotion = false
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
     @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
+    @AppStorage(MenuStyle.settingKey) private var menuStyle = MenuStyle.glass
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
@@ -68,15 +69,28 @@ struct GeneralSettings: View {
             SettingSwitchRow("Show Phone Battery", icon: "battery.75percent", color: .green,
                              description: "Next to Pairfoil's icon while connected",
                              isOn: $showsBatteryInMenuBar, disabledReason: viewModel.offEverywhereReason(.battery))
-            SettingControlRow(icon: "circle.dashed", color: .blue,
-                              text: SettingRowText(title: Text("Phone Status"),
-                                                   description: Text("Battery, Wi-Fi and signal in the menu"))) {
-                Picker("Phone Status", selection: $statusStyle) {
-                    Text("Details").tag(GlassStatusStyle.details)
-                    Text("Ring").tag(GlassStatusStyle.ring)
+            SettingControlRow(icon: "menubar.rectangle", color: .blue,
+                              text: SettingRowText(title: Text("Menu Style"),
+                                                   description: Text("Glass cards, or the classic menu"))) {
+                Picker("Menu Style", selection: $menuStyle) {
+                    Text("Glass").tag(MenuStyle.glass)
+                    Text("Classic").tag(MenuStyle.classic)
                 }
                 .labelsHidden()
                 .fixedSize()
+            }
+            // The ring is the glass menu's; the classic menu has its own line.
+            if menuStyle == .glass {
+                SettingControlRow(icon: "circle.dashed", color: .blue,
+                                  text: SettingRowText(title: Text("Phone Status"),
+                                                       description: Text("Battery, Wi-Fi and signal in the menu"))) {
+                    Picker("Phone Status", selection: $statusStyle) {
+                        Text("Details").tag(GlassStatusStyle.details)
+                        Text("Ring").tag(GlassStatusStyle.ring)
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
             }
             SettingSwitchRow("Show Unread Texts", icon: "message.fill", color: .green,
                              description: "Answer them without opening the window",

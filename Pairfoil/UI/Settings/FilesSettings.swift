@@ -158,16 +158,3 @@ struct PhoneDriveOptions: View {
         files.setADBAddress(trimmed, for: deviceId)
     }
 }
-
-/// A phone's name and symbol, heading its section.
-struct PhoneHeader: View {
-    let name: String
-    let type: DeviceType
-
-    var body: some View {
-        HStack(spacing: 8) {
-            DeviceSymbol(type: type)
-            Text(name)
-        }
-    }
-}

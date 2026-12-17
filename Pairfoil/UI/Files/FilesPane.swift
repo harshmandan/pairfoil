@@ -43,19 +43,13 @@ struct FilesPane: View {
 }
 
 /// Sending files and what has gone back and forth, in one card: the drop
-/// hint with a button to choose files, then the transfers. The overview
-/// shows the latest few; the Files page shows them all.
+/// hint with a button to choose files, then the transfers.
 struct TransfersCard: View {
     let device: DeviceViewModel
-    var limit: Int?
     /// The row the space bar previews, as in Finder.
     @FocusState private var focusedItem: UUID?
     /// The file in the Quick Look panel, if it's open.
     @State private var previewURL: URL?
-
-    private var items: [TransferItem] {
-        limit.map { Array(device.transfers.prefix($0)) } ?? device.transfers
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,20 +70,18 @@ struct TransfersCard: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            // On the Files page: the menu bar icon takes files too, shown
-            // as it looks. Always there, not a tip to close.
-            if limit == nil {
-                Divider().padding(.leading, 16)
-                HStack(spacing: 14) {
-                    MenuBarDropPicture()
-                    Text("Or drop them on Pairfoil in the menu bar, without opening this window.")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
+            // The menu bar icon takes files too, shown as it looks. Always
+            // there, not a tip to close.
+            Divider().padding(.leading, 16)
+            HStack(spacing: 14) {
+                MenuBarDropPicture()
+                Text("Or drop them on Pairfoil in the menu bar, without opening this window.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
 
             if let batch = device.incomingBatch {
                 Divider().padding(.leading, 16)
@@ -98,7 +90,7 @@ struct TransfersCard: View {
                     .padding(.vertical, 8)
             }
 
-            ForEach(items) { item in
+            ForEach(device.transfers) { item in
                 Divider().padding(.leading, 16)
                 let file = item.previewableFile
                 TransferRow(item: item, onCancel: { device.cancelTransfer(item.id) },

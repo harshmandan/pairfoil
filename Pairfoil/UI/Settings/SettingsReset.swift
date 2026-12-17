@@ -49,11 +49,6 @@ enum SettingsReset {
          PhotoFolderChoice.key(for: deviceId)]
     }
 
-    /// Whether a tab has anything to put back.
-    static func hasDefaults(_ tab: SettingsTab) -> Bool {
-        tab != .permissions && tab != .devices
-    }
-
     /// Puts a tab's settings back as they come.
     static func restore(_ tab: SettingsTab, defaults: UserDefaults = .standard) {
         let photosWereOn = RecentPhotos.isEnabled(in: defaults)

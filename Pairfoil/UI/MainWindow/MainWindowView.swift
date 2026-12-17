@@ -19,7 +19,8 @@ enum DeviceSection: String, CaseIterable, Identifiable {
         case .overview: String(localized: "Overview")
         case .messages: String(localized: "Messages")
         case .notifications: String(localized: "Notifications")
-        case .files: String(localized: "Files")
+        // Sending and receiving as much as browsing the phone.
+        case .files: String(localized: "Share Files")
         case .photos: String(localized: "Photos")
         case .commands: String(localized: "Commands")
         }
@@ -299,7 +300,8 @@ private struct DeviceSidebarRow: View {
         case .notifications: device.windowNotifications.count
         case .messages: device.unreadMessageCount
         case .files: device.activeTransferCount
-        case .overview, .photos, .commands: 0
+        case .photos: RecentPhotos.shared.photoCount(for: device.id) ?? 0
+        case .overview, .commands: 0
         }
     }
 
@@ -311,13 +313,15 @@ private struct DeviceSidebarRow: View {
         case .messages: Text("\(count) unread")
         case .notifications: Text("^[\(count) notification](inflect: true)")
         case .files: Text("^[\(count) transfer](inflect: true) in progress")
-        case .overview, .photos, .commands: Text(verbatim: "")
+        case .photos: Text("^[\(count) photo](inflect: true)")
+        case .overview, .commands: Text(verbatim: "")
         }
     }
 
     /// Everything waiting on the device, for its row while it's folded.
     private var pendingCount: Int {
-        Self.childSections.reduce(0) { $0 + badgeCount(for: $1) }
+        // Not the photos: they're a count, not something waiting.
+        Self.childSections.filter { $0 != .photos }.reduce(0) { $0 + badgeCount(for: $1) }
     }
 
     @ViewBuilder

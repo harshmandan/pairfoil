@@ -6,6 +6,7 @@
 import SwiftUI
 import AppKit
 import QuickLook
+import TipKit
 
 struct FilesPane: View {
     let device: DeviceViewModel
@@ -21,6 +22,7 @@ struct FilesPane: View {
                         .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
+                TipView(MenuBarDropTip())
                 Group {
                     if let missing = folder.unavailable {
                         Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
@@ -384,3 +386,12 @@ struct TransferRow: View {
         .frame(width: 760, height: 600)
 }
 #endif
+
+/// Files can be dropped on the menu bar icon as well as on this window.
+struct MenuBarDropTip: Tip {
+    var title: Text { Text("Drop files on the menu bar icon") }
+    var message: Text? {
+        Text("Drag files or folders onto Pairfoil in the menu bar to send them, without opening this window.")
+    }
+    var image: Image? { Image(systemName: "menubar.arrow.up.rectangle") }
+}

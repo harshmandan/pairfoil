@@ -357,14 +357,15 @@ extension PairfoilService {
     }
 
     /// Re-reads the tailnet and points discovery at the user's online phones.
+    /// With the setting off, only drops them.
     func refreshTailscale() {
         let discovery = udpDiscovery
         Task.detached(priority: .utility) {
-            DiscoveryActivityLog.shared.record(.tailscalePoll)
             let enabled = TailscaleDiscovery.isEnabled
-            let status = TailscaleDiscovery.currentStatus()
+            if enabled { DiscoveryActivityLog.shared.record(.tailscalePoll) }
+            let status = TailscaleDiscovery.currentStatus(isEnabled: enabled)
             let targets: Set<String>
-            if enabled, case .running(_, let phones) = status {
+            if case .running(_, let phones) = status {
                 targets = Set(phones.map(\.ip))
             } else {
                 targets = []

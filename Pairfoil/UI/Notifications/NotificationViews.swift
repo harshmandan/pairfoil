@@ -387,7 +387,12 @@ struct ActionButton: View {
         let look = ActionLook.of(title)
         Button(action: action) {
             if let symbol = look.symbol {
-                Label(title, systemImage: symbol)
+                // The system's symbols, a size smaller than the words.
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: symbol).imageScale(.small)
+                }
             } else {
                 Text(title)
             }

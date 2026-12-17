@@ -67,7 +67,9 @@ struct PhotoViewer: View {
             }
             .padding(.horizontal, 12)
         }
-        .background(.background)
+        // The pages' neutral grey: the window's own colour takes a tint
+        // from the wallpaper, which showed blue around the photo.
+        .background(Color.pageBackground)
         .toolbar { toolbar }
         .focusable()
         .focused($isFocused)

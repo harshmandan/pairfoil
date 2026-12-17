@@ -48,8 +48,8 @@ struct DeviceDetailView: View {
     /// more to say under it. Messages lays out its own toolbar.
     private var sharedHeaderTitle: String? {
         switch section {
-        case .files, .photos, .commands: section.title
-        case .overview, .notifications, .messages: nil
+        case .files, .commands: section.title
+        case .overview, .notifications, .messages, .photos: nil
         }
     }
 

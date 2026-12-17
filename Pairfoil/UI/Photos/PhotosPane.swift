@@ -243,6 +243,10 @@ private struct PhotoGalleryView: View {
     /// The album and zoom, for the grid; a photo shown large has its own.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        // The page's title with the count under it, where the bottom bar
+        // used to say it.
+        PageHeader(String(localized: "Photos"),
+                   subtitle: gallery.photos.isEmpty ? device.name : "\(device.name) · \(summary)")
         if viewing == nil { gridToolbar }
     }
 
@@ -352,7 +356,6 @@ private struct PhotoGalleryView: View {
                 Text(problem)
                     .lineLimit(1)
             } else {
-                Text(summary)
                 if let listing = listingText {
                     Text(listing)
                         .monospacedDigit()
@@ -368,9 +371,12 @@ private struct PhotoGalleryView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
-        if !gallery.photos.isEmpty || gallery.batch != nil || !gallery.lastSaved.isEmpty {
-            // The same blurred backing as the toolbar's, with the grid
-            // passing under it, rather than a line over bare background.
+        // Only for what comes and goes (saving, saved, a problem, listing):
+        // the count is in the toolbar, and a photo shown large has the
+        // whole window.
+        let hasNews = gallery.batch != nil || !gallery.lastSaved.isEmpty
+            || (gallery.problem != nil && !gallery.photos.isEmpty) || listingText != nil
+        if viewing == nil, hasNews {
             bar.background(.bar)
         }
     }

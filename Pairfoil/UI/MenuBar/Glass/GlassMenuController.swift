@@ -52,7 +52,10 @@ final class GlassMenuPanel: NSPanel {
         isMovable = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        // On the desktop it opened on, which a swipe slides away with it,
+        // as other menus go; opening again brings it to the current one.
+        // Joining every desktop kept it on screen through the swipe.
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
     }
 
     override var canBecomeKey: Bool { true }
@@ -110,8 +113,8 @@ final class GlassMenuController: NSObject {
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.renderIcon() }
             })
-        // A swipe to another desktop closes it, as other menu bar menus
-        // close: the panel joins every Space, so it would follow along.
+        // Once a swipe to another desktop has slid it away, it's closed
+        // there too, so it isn't waiting on the old desktop.
         appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -210,7 +213,6 @@ final class GlassMenuController: NSObject {
         // The mask's fade lies in the margin round the cards, so it never
         // fades the stack itself.
         let halo = HaloBackdrop.makeEffectView(feather: GlassMenuRoot.haloMargin, topFeather: GlassMenuRoot.topInset)
-        halo.cardShapes = nil
         self.halo = halo
         host.frame = halo.bounds
         host.autoresizingMask = [.width, .height]
@@ -218,7 +220,17 @@ final class GlassMenuController: NSObject {
         panel.contentView = halo
         panel.onCancel = { [weak self] in self?.close() }
         observeHeight()
+        observeContentBottom()
         return panel
+    }
+
+    /// The blur ends a little past the bottom bar.
+    private func observeContentBottom() {
+        withObservationTracking {
+            halo?.contentBottom = state.contentBottom > 0 ? state.contentBottom : nil
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeContentBottom() }
+        }
     }
 
     /// Keeps the open window as tall as the stack as cards come and go.
@@ -255,7 +267,12 @@ final class GlassMenuController: NSObject {
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
+    /// Moves on each open and close, so a fade-out that finishes after
+    /// the menu opened again doesn't hide it.
+    private var transition = 0
+
     private func open() {
+        transition += 1
         place()
         state.openings += 1
         panel.alphaValue = 0
@@ -275,12 +292,14 @@ final class GlassMenuController: NSObject {
         stopWatching()
         closedAt = .now
         statusItem.button?.highlight(false)
+        transition += 1
+        let closing = transition
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
             panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.panel.alphaValue == 0 else { return }
+                guard let self, self.transition == closing else { return }
                 self.panel.orderOut(nil)
             }
         }

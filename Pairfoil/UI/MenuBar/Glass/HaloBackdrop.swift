@@ -71,21 +71,30 @@ extension HaloBackdrop {
     }
 }
 
-/// An effect view masked by an image with soft edges. `maskImage` is the
-/// way AppKit fades a behind-window blur; a layer mask stops the blur.
+/// The blur behind the glass menu: light, dim, no tint, fading out softly
+/// from well inside its middle, as Notification Center's.
+///
+/// The fade is a mask on the material's own layer, not the view's
+/// `maskImage`: that one also faded the cards inside the view. The mask is
+/// one small image the GPU stretches; only its frame changes as the bottom
+/// bar moves, so scrolling redraws nothing.
 final class FeatheredEffectView: NSVisualEffectView {
-    var feather: CGFloat = 40 { didSet { updateMask() } }
-    var topFeather: CGFloat = 8 { didSet { updateMask() } }
-    /// When set, the blur is these cards' shapes and nothing else, as under
-    /// Notification Center's cards. A soft edge can't be had: macOS blurs
-    /// only where the mask is fully opaque, and a fading edge showed as a
-    /// grey band over a sharp desktop.
-    var cardShapes: [GlassCardShape]? { didSet { if cardShapes != oldValue { updateMask() } } }
-    private var maskedSize: CGSize = .zero
+    var feather: CGFloat = 40
+    var topFeather: CGFloat = 8
+    /// The bottom bar's lower edge, from the top; the blur ends a little
+    /// past it rather than at the window's bottom.
+    var contentBottom: CGFloat? {
+        didSet { if contentBottom != oldValue { placeMask() } }
+    }
+    private let softMask: CALayer = {
+        let layer = CALayer()
+        layer.contents = SoftMask.image
+        layer.contentsGravity = .resize
+        return layer
+    }()
 
     override func layout() {
         super.layout()
-        if bounds.size != maskedSize { updateMask() }
         lighten()
     }
 
@@ -107,20 +116,27 @@ final class FeatheredEffectView: NSVisualEffectView {
     }
 
     /// Notification Center's backdrop is light: the desktop softly blurred,
-    /// its shapes still there, under a faint grey. Every public material
+    /// its shapes still there, under a faint black. Every public material
     /// blurs at a radius of 30 under a half-grey fill, which reads as a
     /// solid grey box. The material's own layers are named ("backdrop",
     /// "fill", "tone"), not public API: if they change, nothing here
     /// matches and the material draws as it always has.
-    static let blurRadius: CGFloat = 5
+    static let blurRadius: CGFloat = 2
     /// The material also boosts colour behind it, which turned a blue
     /// desktop bluer; 1 leaves colours as they are.
     static let saturation: CGFloat = 1
-    static let fillOpacity: Float = 0.35
+    /// Black, faint: a light shade over the desktop, not a grey sheet.
+    static let fillOpacity: Float = 0.3
     static let toneOpacity: Float = 0
 
+    private var materialLayer: CALayer? {
+        layer?.sublayers?.first(where: { $0.name?.hasPrefix("kCUIVariant") == true })
+    }
+
     private func lighten() {
-        guard let material = layer?.sublayers?.first(where: { $0.name?.hasPrefix("kCUIVariant") == true }) else { return }
+        guard let material = materialLayer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         for sublayer in material.sublayers ?? [] {
             switch sublayer.name {
             case "backdrop":
@@ -131,40 +147,64 @@ final class FeatheredEffectView: NSVisualEffectView {
                     sublayer.setValue(Self.saturation, forKeyPath: "filters.colorSaturate.inputAmount")
                 }
             case "fill":
+                sublayer.backgroundColor = NSColor.black.cgColor
                 sublayer.opacity = Self.fillOpacity
-            case "tone":
+            case "tone", "Chameleon":
+                // No lightening and no colour: Notification Center only dims.
                 sublayer.opacity = Self.toneOpacity
             default:
                 break
             }
         }
+        if material.mask !== softMask { material.mask = softMask }
+        CATransaction.commit()
+        placeMask()
     }
 
-    private func updateMask() {
-        maskedSize = bounds.size
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        if let cardShapes {
-            // Each card's own shape, as Notification Center blurs under its
-            // cards; the space round them only dims (GlassMenuRoot), since a
-            // blur area ends in a hard line. Flipped: frames come from the top.
-            maskImage = NSImage(size: bounds.size, flipped: true) { _ in
-                NSColor.black.setFill()
-                for shape in cardShapes {
-                    NSBezierPath(roundedRect: shape.rect, xRadius: shape.radius, yRadius: shape.radius).fill()
-                }
-                return true
-            }
-            return
-        }
-        let size = bounds.size
-        let (feather, topFeather) = (feather, topFeather)
-        maskImage = NSImage(size: size, flipped: false) { rect in
-            guard let image = HaloMaskImage.cgImage(size: rect.size, feather: feather, topFeather: topFeather),
-                  let context = NSGraphicsContext.current?.cgContext else { return false }
-            context.draw(image, in: rect)
-            return true
-        }
+    /// Full width, from the top down to a little past the bottom bar.
+    private func placeMask() {
+        let height = contentBottom.map { min(bounds.height, $0 + feather * 2) } ?? bounds.height
+        let frame = CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        guard softMask.frame != frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        softMask.frame = frame
+        CATransaction.commit()
     }
+}
+
+/// The fade, drawn once, small: full in the middle, easing out toward the
+/// sides from well inside them, and toward the bottom. Stretched to size.
+enum SoftMask {
+    /// How much of each half, from the middle out, stays at full strength.
+    static let solidWidth: CGFloat = 0.35
+    /// The bottom part that fades, as a share of the height.
+    static let bottomFade: CGFloat = 0.12
+
+    static let image: CGImage? = {
+        let size = 128
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        func ease(_ t: CGFloat) -> CGFloat {
+            let t = min(max(t, 0), 1)
+            return t * t * (3 - 2 * t)
+        }
+        for row in 0..<size {
+            // Rows run from the top down; the top stays full, under the menu bar.
+            let y = (CGFloat(row) + 0.5) / CGFloat(size)
+            let vertical = ease((1 - y) / bottomFade)
+            for column in 0..<size {
+                let x = (CGFloat(column) + 0.5) / CGFloat(size)
+                let fromMiddle = abs(x - 0.5) * 2
+                let horizontal = ease((1 - fromMiddle) / (1 - solidWidth))
+                pixels[(row * size + column) * 4 + 3] = UInt8((horizontal * vertical * 255).rounded())
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }()
 }
 
 /// The blur's soft-edged shape: opaque in the middle, clear at

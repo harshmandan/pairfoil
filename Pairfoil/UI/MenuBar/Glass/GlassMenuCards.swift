@@ -77,7 +77,6 @@ extension View {
     func glassMenuCard(radius: CGFloat = GlassMetrics.cardRadius) -> some View {
         if #available(macOS 26.0, *) {
             self.glassEffect(.regular, in: .rect(cornerRadius: radius, style: .continuous))
-                .reportsGlassCardShape(radius: radius)
         } else {
             self
                 .background(.regularMaterial, in: .rect(cornerRadius: radius, style: .continuous))

@@ -23,6 +23,9 @@ final class GlassMenuState {
     var maxHeight: CGFloat = 800
     /// How tall the stack wants to be, halo included.
     var contentHeight: CGFloat = 0
+    /// Where the bottom bar ends, from the window's top: the blur stops
+    /// a little past it, not at the window's bottom.
+    var contentBottom: CGFloat = 0
     /// Where the cards are, for the blur behind them.
     var cardShapes: [GlassCardShape] = []
     /// Debug builds: goes up to scroll to the end, for checking the sticky
@@ -55,7 +58,7 @@ struct GlassMenuRoot: View {
 
     /// Room around the stack for a card's × to stick out past its corner,
     /// and for the cards' shadows.
-    static let haloMargin: CGFloat = 24
+    static let haloMargin: CGFloat = 44
     /// From the menu bar to the stack's top, as Notification Center.
     static let topInset: CGFloat = 8
     static var width: CGFloat { GlassMetrics.width + haloMargin * 2 }
@@ -122,7 +125,9 @@ struct GlassMenuRoot: View {
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
                     if overflows && !reachedEnd {
-                        GlassMenuFooter(appModel: appModel, actions: actions).padding(.bottom, Self.pinnedFooterInset)
+                        GlassMenuFooter(appModel: appModel, actions: actions)
+                            .reportsContentBottom()
+                            .padding(.bottom, Self.pinnedFooterInset)
                     }
                 }
             } else {
@@ -135,8 +140,8 @@ struct GlassMenuRoot: View {
         // open, before its height is known) put the blur above the cards.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .coordinateSpace(.named(Self.space))
-        .onPreferenceChange(GlassCardShapesKey.self) { shapes in
-            MainActor.assumeIsolated { state.cardShapes = shapes }
+        .onPreferenceChange(GlassContentBottomKey.self) { bottom in
+            MainActor.assumeIsolated { state.contentBottom = bottom }
         }
         // The menu only shows while its panel is key, but the panel doesn't
         // make Pairfoil the active app, and in an inactive app glass
@@ -228,7 +233,9 @@ struct GlassMenuStack: View {
             }
             // Always laid out, so the stack's height doesn't jump; hidden
             // while a pinned copy stands in at the bottom of the window.
-            GlassMenuFooter(appModel: appModel, actions: actions).padding(.top, 6)
+            GlassMenuFooter(appModel: appModel, actions: actions)
+                .reportsContentBottom(showsFooter)
+                .padding(.top, 6)
                 .opacity(showsFooter ? 1 : 0)
                 .allowsHitTesting(showsFooter)
         }
@@ -757,6 +764,23 @@ private struct GlassBarEffect: ViewModifier {
             content.background(.regularMaterial, in: .circle)
         } else {
             content.background(.regularMaterial, in: .capsule)
+        }
+    }
+}
+
+/// The bottom bar's lower edge, whichever copy shows.
+struct GlassContentBottomKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+extension View {
+    func reportsContentBottom(_ isShown: Bool = true) -> some View {
+        background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: GlassContentBottomKey.self,
+                                       value: isShown ? proxy.frame(in: .named(GlassMenuRoot.space)).maxY : 0)
+            }
         }
     }
 }

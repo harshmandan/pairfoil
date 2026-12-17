@@ -47,20 +47,20 @@ nonisolated struct ConnectionRateLimiter {
 nonisolated final class TCPListenerService: @unchecked Sendable {
     static let minPort: UInt16 = 1716
     static let maxPort: UInt16 = 1764
-    /// How often to try again when no port could be bound.
-    static let retryInterval: TimeInterval = 10
 
     weak var delegate: TCPListenerDelegate?
     private(set) var activePort: UInt16 = 0
 
     private var serverFD: Int32 = -1
     private var readSource: DispatchSourceRead?
-    private var retryTimer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.tcplistener", qos: .utility)
     private var isRunning = false
     private var rateLimiter = ConnectionRateLimiter()
+    private let retry: BindRetry
 
-    init() {}
+    init() {
+        retry = BindRetry(queue: queue)
+    }
 
     /// Binds now, on the caller's thread, so `activePort` is set when this
     /// returns; if nothing can be bound it keeps trying in the background.
@@ -87,9 +87,7 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
         for port in TCPListenerService.minPort...TCPListenerService.maxPort {
             let result = bindAndListen(on: port)
             if result == 0 {
-                retryTimer?.cancel()
-                retryTimer = nil
-                retryDelay = Self.retryInterval
+                retry.reset()
                 activePort = port
                 DeviceIdentity.shared.advertisedTCPPort = Int(port)
                 if !taken.isEmpty {
@@ -105,29 +103,12 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
         }
         PairfoilLog("[TCPListener] Could not listen on any port from \(TCPListenerService.minPort) to \(TCPListenerService.maxPort)"
                     + (taken.count > 0 ? " (\(taken.count) in use by other apps)" : "")
-                    + "; trying again in \(Int(TCPListenerService.retryInterval)) s")
-        scheduleRetry()
-    }
-
-    /// Waits twice as long after each failed try, up to 5 minutes: ports
-    /// held by other apps usually stay held, and each try wakes the Mac.
-    private func scheduleRetry() {
-        guard retryTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        let delay = retryDelay
-        timer.schedule(deadline: .now() + delay, leeway: .seconds(max(1, Int(delay / 10))))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.retryTimer?.cancel()
-            self.retryTimer = nil
-            guard self.readSource == nil else { self.retryDelay = Self.retryInterval; return }
-            self.retryDelay = min(300, delay * 2)
+                    + "; trying again in \(Int(retry.delay)) s")
+        retry.schedule { [weak self] in
+            guard let self, self.readSource == nil else { return }
             self.bindFirstFreePort(isRetry: true)
         }
-        timer.resume()
-        retryTimer = timer
     }
-    private var retryDelay: TimeInterval = TCPListenerService.retryInterval
 
     /// 0 on success, else the errno that stopped it.
     private func bindAndListen(on port: UInt16) -> Int32 {
@@ -159,11 +140,12 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
         guard let (clientFD, clientIP, clientPort) = SocketAddress.accept(serverFD) else { return }
 
         guard rateLimiter.allow(clientIP) else {
-            PairfoilLog("[TCPListener] Refusing \(clientIP):\(clientPort): another connection from it less than \(ConnectionRateLimiter.interval) s ago")
+            PairfoilLog("[TCPListener] Refusing a connection: another from the same address less than \(ConnectionRateLimiter.interval) s ago")
             close(clientFD)
             return
         }
-        PairfoilLog("[TCPListener] Accepted incoming connection from \(clientIP):\(clientPort)")
+        // Not from where: who it is comes later, and it may not be paired.
+        PairfoilLog("[TCPListener] Accepted an incoming connection")
         delegate?.didAcceptConnection(socketFD: clientFD, clientIP: clientIP, clientPort: clientPort)
     }
 }

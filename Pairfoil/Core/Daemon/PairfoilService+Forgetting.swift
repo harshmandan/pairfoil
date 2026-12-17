@@ -32,6 +32,10 @@ extension PairfoilService {
         ImageCache.removeAll()
         ThumbnailImages.removeAll()
         udpDiscovery.forgetHosts(of: deviceId)
+        lastVerifiedEndpoints[deviceId] = nil
+        // Still on the list of nearby phones: needed to pair with it again,
+        // and dropped with it (pruneDiscoveredDevices).
+        if !discoveredDevices.contains(where: { $0.deviceId == deviceId }) { discoveredDeviceEndpoints[deviceId] = nil }
         AwayLock.shared.forget(deviceId)
         outgoingPairingKeys[deviceId] = nil
         warnedMismatches.remove(deviceId)

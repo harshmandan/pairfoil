@@ -9,7 +9,6 @@
 //
 
 import AppKit
-import UserNotifications
 
 final class ServicesProvider: NSObject {
     static let shared = ServicesProvider()
@@ -76,7 +75,7 @@ final class ServicesProvider: NSObject {
         let device: DeviceViewModel?
         switch Self.target(connected: connected.map(\.id), selected: model.selectedDeviceId) {
         case .noneConnected:
-            notify(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then try again."))
+            RefusalNotice.post(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then try again."))
             return
         case .device(let id):
             device = connected.first { $0.id == id }
@@ -85,14 +84,20 @@ final class ServicesProvider: NSObject {
         }
         guard let device else { return }
 
+        let refusal = switch payload {
+        case .files(let urls): PairfoilService.shared.sendFiles(urls, to: device.id)
+        case .text(let text): PairfoilService.shared.share(text: text, to: device.id)
+        }
+        if let refusal {
+            RefusalNotice.post(refusal)
+            return
+        }
         switch payload {
         case .files(let urls):
-            device.sendFiles(urls)
             let what = urls.count == 1 ? urls[0].lastPathComponent : String(localized: "\(urls.count) files")
-            notify(title: String(localized: "Sending to \(device.name)"), body: what)
+            RefusalNotice.post(title: String(localized: "Sending to \(device.name)"), body: what)
         case .text(let text):
-            PairfoilService.shared.sendText(text, to: device.id)
-            notify(title: String(localized: "Sent to \(device.name)"), body: text)
+            RefusalNotice.post(title: String(localized: "Sent to \(device.name)"), body: text)
         }
         PairfoilLog("[Services] Sent \(payload.kind) to \(device.name)")
     }
@@ -115,12 +120,6 @@ final class ServicesProvider: NSObject {
         return devices.indices.contains(index) ? devices[index] : nil
     }
 
-    private func notify(title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-    }
 }
 
 private extension ServicesProvider.Payload {

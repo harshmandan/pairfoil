@@ -151,10 +151,11 @@ nonisolated final class MDNSDiscovery: @unchecked Sendable {
         var target = in_addr()
         guard inet_pton(AF_INET, host, &target) == 1,
               subnets.contains(where: { $0.address & $0.mask == target.s_addr & $0.mask }) else {
-            PairfoilLog("[mDNS] Ignoring \(deviceId) at \(host): not on a local network")
+            PairfoilLog("[mDNS] Ignoring \(deviceId): not on a local network")
             return
         }
-        PairfoilLog("[mDNS] Found \(deviceId) at \(host)")
+        // Not where: it may never have been paired.
+        PairfoilLog("[mDNS] Found \(deviceId)")
         delegate?.didFindDevice(deviceId: deviceId, host: host)
     }
 

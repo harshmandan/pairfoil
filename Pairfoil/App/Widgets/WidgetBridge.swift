@@ -146,7 +146,7 @@ final class WidgetBridge {
         switch command {
         case .playPause: PairfoilService.shared.mediaAction("PlayPause", deviceId: device.id)
         case .next: PairfoilService.shared.mediaAction("Next", deviceId: device.id)
-        case .ring: PairfoilService.shared.ringPhone(device.id)
+        case .ring: RefusalNotice.post(PairfoilService.shared.ringPhone(device.id))
         }
     }
 }

@@ -55,11 +55,13 @@ nonisolated enum TailscaleDiscovery {
     private static let phoneOperatingSystems: Set<String> = ["android", "ios"]
 
     /// Reads the tailnet. Blocking (spawns the CLI, up to a few seconds), so
-    /// call it off the main thread.
-    static func currentStatus() -> TailscaleStatus {
+    /// call it off the main thread. With the setting off the CLI isn't run:
+    /// it's a large program, and nothing would use the answer.
+    static func currentStatus(isEnabled: Bool = isEnabled) -> TailscaleStatus {
         guard let cli = cliCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             return .notInstalled
         }
+        guard isEnabled else { return .notRunning }
         guard let json = run(cli, arguments: ["status", "--json"], timeout: 4) else {
             return .notRunning
         }

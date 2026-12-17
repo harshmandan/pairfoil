@@ -17,6 +17,7 @@ nonisolated enum UpdateFailure: LocalizedError, Equatable {
     case noAppInArchive
     case wrongApp
     case versionMismatch(expected: String, found: String)
+    case needsNewerMacOS(String)
     case untrustedSignature
     case notWritable
     case replaceFailed(String)
@@ -28,6 +29,7 @@ nonisolated enum UpdateFailure: LocalizedError, Equatable {
         case .extractFailed, .noAppInArchive: String(localized: "The download didn't contain a usable copy of Pairfoil.")
         case .wrongApp: String(localized: "The download isn't Pairfoil.")
         case .versionMismatch(let expected, let found): String(localized: "Expected Pairfoil \(expected) but the download is \(found).")
+        case .needsNewerMacOS(let version): String(localized: "This version of Pairfoil needs macOS \(version) or later.")
         case .untrustedSignature: String(localized: "The download isn't signed by Pairfoil's developer, so it wasn't installed.")
         case .notWritable: String(localized: "Pairfoil can't replace itself in its current folder. Download the update and install it by hand.")
         case .replaceFailed(let reason): String(localized: "Pairfoil couldn't be replaced: \(reason)")
@@ -85,16 +87,26 @@ nonisolated struct UpdateInstaller: Sendable {
         onProgress(.downloading(received: 0, expected: release.archiveSize))
         let digest = try await download(release, to: archive, onProgress: onProgress)
 
+        try await replace(with: archive, digest: digest, release: release, onProgress: onProgress)
+    }
+
+    /// Checks the downloaded zip and puts the app in it in place of the
+    /// running one. Can be cancelled until the moment it's replaced.
+    func replace(with archive: URL, digest: String, release: AvailableRelease,
+                 onProgress: @escaping @Sendable (Phase) -> Void) async throws {
         onProgress(.verifying)
         if let expected = release.archiveSHA256, expected != digest {
             throw UpdateFailure.checksumMismatch
         }
+        // Neither step notices a cancel by itself.
         let staged = try await expand(archive)
+        try Task.checkCancellation()
         try verify(staged, is: release)
+        try Task.checkCancellation()
 
         onProgress(.installing)
         do {
-            _ = try fileManager.replaceItemAt(bundleURL, withItemAt: staged, options: .usingNewMetadataOnly)
+            _ = try FileManager.default.replaceItemAt(bundleURL, withItemAt: staged, options: .usingNewMetadataOnly)
         } catch {
             throw UpdateFailure.replaceFailed(error.localizedDescription)
         }
@@ -117,6 +129,8 @@ nonisolated struct UpdateInstaller: Sendable {
         do {
             (bytes, response) = try await URLSession(configuration: configuration).bytes(for: request)
         } catch {
+            // URLSession reports a cancel as an error of its own.
+            try Task.checkCancellation()
             throw UpdateFailure.download(error.localizedDescription)
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -148,9 +162,8 @@ nonisolated struct UpdateInstaller: Sendable {
                 if buffer.count >= 1 << 16 { try flush() }
             }
             try flush()
-        } catch is CancellationError {
-            throw CancellationError()
         } catch {
+            try Task.checkCancellation()
             throw UpdateFailure.download(error.localizedDescription)
         }
 
@@ -198,11 +211,23 @@ nonisolated struct UpdateInstaller: Sendable {
               info["CFBundleIdentifier"] as? String == Bundle.main.bundleIdentifier else {
             throw UpdateFailure.wrongApp
         }
+        if let needed = Self.newerMacOSNeeded(minimum: info["LSMinimumSystemVersion"] as? String) {
+            throw UpdateFailure.needsNewerMacOS(needed)
+        }
         let found = info["CFBundleShortVersionString"] as? String ?? "unknown"
         guard AppVersion(found) == release.version else {
             throw UpdateFailure.versionMismatch(expected: release.version.description, found: found)
         }
         guard BundleSignature.isTrusted(staged) else { throw UpdateFailure.untrustedSignature }
+    }
+
+    /// The macOS a release needs when this Mac's is older, else nil. Put in
+    /// place anyway, it couldn't be opened, and the old one would be gone.
+    static func newerMacOSNeeded(minimum: String?,
+                                 running: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion) -> String? {
+        guard let minimum, let needed = AppVersion(minimum) else { return nil }
+        let current = [running.majorVersion, running.minorVersion, running.patchVersion]
+        return current.lexicographicallyPrecedes(needed.components) ? minimum : nil
     }
 }
 

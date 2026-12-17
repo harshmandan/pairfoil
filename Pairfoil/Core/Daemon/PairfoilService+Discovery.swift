@@ -11,9 +11,25 @@ import Combine
 
 extension PairfoilService {
     // MARK: - UDP Discovery Delegate
+
+    /// Whether there's no need to look for the device. Anyone can connect
+    /// with a paired phone's ID, so for a paired one only a verified
+    /// connection counts: otherwise the real phone would never be looked
+    /// for. A device that isn't paired has nothing to verify yet.
     nonisolated func isDeviceConnected(deviceId: String) -> Bool {
-        connectionLock.withLock { activeConnections[deviceId] != nil }
+        connection(for: deviceId).map { countsAsConnected($0, deviceId: deviceId) } ?? false
     }
+
+    nonisolated private func countsAsConnected(_ connection: DeviceConnection, deviceId: String) -> Bool {
+        switch connection.pairState {
+        case .paired: true
+        // This Mac's user asked it to pair again, as after a reinstall.
+        case .requested: true
+        case .requestedByPeer, .notPaired: !trustStore.isTrusted(deviceId: deviceId)
+        }
+    }
+
+    nonisolated func isDevicePaired(deviceId: String) -> Bool { trustStore.isTrusted(deviceId: deviceId) }
 
     /// The device's current connection. A phone that reconnects (switching
     /// from Wi-Fi to Tailscale, say) gets a new one, so long-running work such
@@ -23,7 +39,8 @@ extension PairfoilService {
     }
 
     nonisolated func connectedHosts() -> Set<String> {
-        connectionLock.withLock { Set(activeConnections.values.map(\.host)) }
+        let connections = connectionLock.withLock { activeConnections }
+        return Set(connections.filter { countsAsConnected($0.value, deviceId: $0.key) }.map(\.value.host))
     }
 
     nonisolated func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo) {
@@ -42,15 +59,9 @@ extension PairfoilService {
                 self.discoveredDevices.append(deviceInfo)
             }
 
-            if let conn = self.connectedDevices[deviceInfo.deviceId], !conn.isDisconnected {
-                return
-            }
-
-            if !self.connectingDeviceIds.contains(deviceInfo.deviceId) {
-                // Only auto-connect if device is already paired in trustStore
-                if self.trustStore.isTrusted(deviceId: deviceInfo.deviceId) {
-                    self.connect(to: deviceInfo.deviceId, host: host, port: port)
-                }
+            // Only auto-connect if device is already paired in trustStore
+            if self.trustStore.isTrusted(deviceId: deviceInfo.deviceId) {
+                self.connect(to: deviceInfo.deviceId, host: host, port: port)
             }
         }
     }
@@ -74,8 +85,10 @@ extension PairfoilService {
     func reachOut(to deviceId: String, host: String) {
         let key = "\(deviceId)@\(host)"
         guard !isDeviceConnected(deviceId: deviceId), reachOutTasks[key] == nil else { return }
-        PairfoilLog("[PairfoilService] Reaching out to \(deviceId) at \(host)")
-        udpDiscovery.noteHost(host, belongsTo: deviceId)
+        // Also for a device that isn't paired yet, whose address isn't kept.
+        let isPaired = trustStore.isTrusted(deviceId: deviceId)
+        PairfoilLog("[PairfoilService] Reaching out to \(deviceId)" + (isPaired ? " at \(host)" : ""))
+        if isPaired { udpDiscovery.noteHost(host, belongsTo: deviceId) }
         reachOutTasks[key] = Task {
             defer { reachOutTasks[key] = nil }
             var elapsed = 0.0
@@ -88,7 +101,7 @@ extension PairfoilService {
                       !pendingConnections.keys.contains(where: { $0.hasPrefix("in_\(host):") }) else { return }
                 udpDiscovery.sendDirectPresence(to: host, throttled: false)
             }
-            PairfoilLog("[PairfoilService] Sent last attempt to \(deviceId) at \(host) at 45 s")
+            PairfoilLog("[PairfoilService] Sent last attempt to \(deviceId) at 45 s")
         }
     }
 
@@ -117,7 +130,7 @@ extension PairfoilService {
                 elapsed = second
                 guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
                 if second == 4 { dropConnectionsFromAnotherNetwork() }
-                udpDiscovery.broadcastPresence(routine: true)
+                announce(routine: true)
             }
             // The poll's first run came at wake, likely before the network,
             // and tailscaled can take longer still.
@@ -141,6 +154,15 @@ extension PairfoilService {
     }
 
     // MARK: - When to announce
+
+    /// Announces this Mac, but not while pairing: KDE Connect on Android
+    /// answers an announcement with a new connection and drops the one it
+    /// has. The request moves over, but there's nothing to gain by making it.
+    /// A request lasts 30 s at most, and the next announcement isn't far off.
+    func announce(routine: Bool) {
+        guard !isPairingUnderWay else { return }
+        udpDiscovery.broadcastPresence(routine: routine)
+    }
 
     /// Asleep, or the displays are off. Phones find this Mac by themselves
     /// meanwhile: KDE Connect announces when it joins a network, and our
@@ -189,7 +211,7 @@ extension PairfoilService {
         areDisplaysAsleep = false
         guard isRunning, !isSystemAsleep else { return }
         discoverySchedule.reset(.woke)
-        udpDiscovery.broadcastPresence(routine: true)
+        announce(routine: true)
         restartAnnouncements()
     }
 
@@ -212,7 +234,7 @@ extension PairfoilService {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, isRunning, !isIdle else { return }
             discoverySchedule.reset(.networkChanged)
-            udpDiscovery.broadcastPresence(routine: true)
+            announce(routine: true)
             restartAnnouncements()
             // A phone may be reachable over Tailscale now: poll soon again.
             if isSearching { setTailscalePolling(true) }
@@ -276,7 +298,7 @@ extension PairfoilService {
             guard let self, !Task.isCancelled else { return }
             self.announceTask = nil
             guard self.isRunning, !self.isIdle else { return }
-            self.udpDiscovery.broadcastPresence(routine: true)
+            self.announce(routine: true)
             self.updateDiscoveryActivity()
         }
     }
@@ -288,8 +310,7 @@ extension PairfoilService {
         // dialling then leaves the phone holding a socket that goes dead.
         guard isRunning, !isSystemAsleep else { return }
         for deviceId in trustStore.pairedDevices.keys {
-            guard let endpoint = discoveredDeviceEndpoints[deviceId] else { continue }
-            redial(deviceId, lastHost: endpoint.host, restart: true)
+            redial(deviceId, restart: true)
         }
     }
 
@@ -297,8 +318,8 @@ extension PairfoilService {
     /// invites the phone to connect, and a phone that never saw the old
     /// connection close (this Mac's Wi-Fi dropped, or it slept) ignores it
     /// until its own side times out. Its listener answers straight away.
-    func redial(_ deviceId: String, lastHost: String, restart: Bool = false) {
-        guard isRunning, trustStore.isTrusted(deviceId: deviceId) else { return }
+    func redial(_ deviceId: String, restart: Bool = false) {
+        guard isRunning, trustStore.isTrusted(deviceId: deviceId), !redialEndpoints(deviceId).isEmpty else { return }
         if restart {
             redialTasks[deviceId]?.cancel()
         } else if redialTasks[deviceId] != nil {
@@ -306,21 +327,44 @@ extension PairfoilService {
         }
         let task = Task {
             var elapsed = 0.0
+            var dials = 0
             for second in [0.0, 2, 5, 10, 20, 30, 45, 60] {
                 try? await Task.sleep(for: .seconds(second - elapsed))
                 elapsed = second
+                // Read each time: the phone may have announced a new address.
+                let endpoints = redialEndpoints(deviceId)
                 guard !Task.isCancelled, isRunning, !isSystemAsleep, trustStore.isTrusted(deviceId: deviceId),
-                      !isDeviceConnected(deviceId: deviceId),
+                      !isDeviceConnected(deviceId: deviceId), !endpoints.isEmpty,
                       // The phone is already connecting to us from there: a
                       // second handshake would only replace it.
-                      !pendingConnections.keys.contains(where: { $0.hasPrefix("in_\(lastHost):") }) else { break }
-                let endpoint = discoveredDeviceEndpoints[deviceId]
-                    ?? (host: lastHost, port: Int(UDPDiscoveryService.defaultPort))
-                connect(to: deviceId, host: endpoint.host, port: endpoint.port)
+                      !pendingConnections.keys.contains(where: { key in
+                          endpoints.contains { key.hasPrefix("in_\($0.host):") }
+                      }) else { break }
+                let endpoint = endpoints[dials % endpoints.count]
+                // Counted only when dialled: while one address is still
+                // being tried, the other keeps its turn.
+                if connect(to: deviceId, host: endpoint.host, port: endpoint.port) { dials += 1 }
             }
             if !Task.isCancelled { redialTasks[deviceId] = nil }
         }
         redialTasks[deviceId] = task
+    }
+
+    private func redialEndpoints(_ deviceId: String) -> [(host: String, port: Int)] {
+        Self.redialEndpoints(verified: lastVerifiedEndpoints[deviceId], heard: discoveredDeviceEndpoints[deviceId])
+    }
+
+    /// Where to dial a paired device, in turn: first where it was last
+    /// verified, then where it last announced itself. Anyone on the network
+    /// can announce with its ID, so that address alone could keep this Mac
+    /// dialling the wrong one.
+    nonisolated static func redialEndpoints(verified: (host: String, port: Int?)?,
+                                            heard: (host: String, port: Int)?) -> [(host: String, port: Int)] {
+        guard let verified else { return heard.map { [$0] } ?? [] }
+        let announcedPort = heard?.host == verified.host ? heard?.port : nil
+        let first = (host: verified.host, port: announcedPort ?? verified.port ?? Int(UDPDiscoveryService.defaultPort))
+        guard let heard, heard.host != verified.host else { return [first] }
+        return [first, heard]
     }
 
     func refreshAdvertisement() {
@@ -357,14 +401,15 @@ extension PairfoilService {
     }
 
     /// Re-reads the tailnet and points discovery at the user's online phones.
+    /// With the setting off, only drops them.
     func refreshTailscale() {
         let discovery = udpDiscovery
         Task.detached(priority: .utility) {
-            DiscoveryActivityLog.shared.record(.tailscalePoll)
             let enabled = TailscaleDiscovery.isEnabled
-            let status = TailscaleDiscovery.currentStatus()
+            if enabled { DiscoveryActivityLog.shared.record(.tailscalePoll) }
+            let status = TailscaleDiscovery.currentStatus(isEnabled: enabled)
             let targets: Set<String>
-            if enabled, case .running(_, let phones) = status {
+            if case .running(_, let phones) = status {
                 targets = Set(phones.map(\.ip))
             } else {
                 targets = []

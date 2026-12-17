@@ -10,6 +10,8 @@ import Darwin
 nonisolated protocol UDPDiscoveryDelegate: AnyObject, Sendable {
     func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo)
     func isDeviceConnected(deviceId: String) -> Bool
+    /// Only a paired device's addresses are kept.
+    func isDevicePaired(deviceId: String) -> Bool
     /// Addresses of devices that are connected right now.
     func connectedHosts() -> Set<String>
 }
@@ -24,8 +26,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .utility)
     private var isRunning = false
     private var listenPort = UDPDiscoveryService.defaultPort
-    /// Set while the port couldn't be bound; tries again every 10 s.
-    private var bindRetryTimer: DispatchSourceTimer?
+    private let bindRetry: BindRetry
     private var knownTargetIPs = Set<String>()
     /// The user's phones on their Tailscale network, refreshed by PairfoilService.
     private var tailscaleTargetIPs = Set<String>()
@@ -36,6 +37,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// one. Kept across launches: Tailscale addresses don't change.
     private var hostOwners: [String: String] = [:]
     private static let hostOwnersKey = "pairfoil_host_owners"
+    private static let lastPeerKey = "pairfoil_last_peer_ip"
     private var lastLoggedBroadcastTargets = Set<String>()
     private var hasLoggedOutboundPacket = false
 
@@ -44,8 +46,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// Tests pass their own `defaults` so they never touch the saved addresses.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        bindRetry = BindRetry(queue: queue)
         hostOwners = defaults.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
-        if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
+        if let lastIP = defaults.string(forKey: Self.lastPeerKey) {
             knownTargetIPs.insert(lastIP)
         }
         if let manualIPs = defaults.stringArray(forKey: Self.manualPeersKey) {
@@ -108,10 +111,28 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// so a note queued before this can't put an address back.
     func forgetHosts(of deviceId: String) {
         queue.sync {
-            let kept = self.hostOwners.filter { $0.value != deviceId }
-            guard kept.count != self.hostOwners.count else { return }
-            self.hostOwners = kept
-            self.defaults.set(kept, forKey: Self.hostOwnersKey)
+            self.keepHosts { $0 != deviceId }
+        }
+    }
+
+    /// Drops the addresses of devices that aren't paired, which versions up
+    /// to 1.0 kept for any phone heard on the network.
+    func forgetHosts(exceptOf pairedIds: Set<String>) {
+        queue.sync { self.keepHosts(of: pairedIds.contains) }
+    }
+
+    /// On `queue`.
+    private func keepHosts(of isKept: (String) -> Bool) {
+        let dropped = hostOwners.filter { !isKept($0.value) }.map(\.key)
+        if !dropped.isEmpty {
+            for host in dropped { hostOwners[host] = nil }
+            defaults.set(hostOwners, forKey: Self.hostOwnersKey)
+        }
+        // An address the user saved stays until they remove it.
+        knownTargetIPs.subtract(Set(dropped).subtracting(Self.savedAddresses(in: defaults)))
+        if let last = defaults.string(forKey: Self.lastPeerKey), hostOwners[last] == nil {
+            defaults.removeObject(forKey: Self.lastPeerKey)
+            if !Self.savedAddresses(in: defaults).contains(last) { knownTargetIPs.remove(last) }
         }
     }
 
@@ -159,40 +180,22 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     func restartIfNeeded() {
         queue.async {
             guard self.isRunning, self.socketFD < 0 else { return }
-            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+            if self.setupSocket(port: self.listenPort) { self.bindRetry.reset() }
         }
     }
 
     /// Without a socket Pairfoil neither hears phones nor announces itself,
     /// so a failed bind (another app holding the port) is retried rather
     /// than given up on for the rest of the session. On `queue`.
-    /// Tries again after 10 s, then waits twice as long each time up to 5
-    /// minutes: an app that holds the port (KDE Connect desktop, GSConnect)
-    /// usually keeps it all day, and each try wakes the Mac.
     private func scheduleBindRetry() {
-        guard bindRetryTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        let delay = bindRetryDelay
-        timer.schedule(deadline: .now() + delay, leeway: .seconds(max(1, Int(delay / 10))))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.cancelBindRetry()
-            guard self.socketFD < 0 else { return }
+        bindRetry.schedule { [weak self] in
+            guard let self, self.socketFD < 0 else { return }
             if self.setupSocket(port: self.listenPort) {
-                self.bindRetryDelay = 10
+                self.bindRetry.reset()
             } else {
-                self.bindRetryDelay = min(300, delay * 2)
                 self.scheduleBindRetry()
             }
         }
-        timer.resume()
-        bindRetryTimer = timer
-    }
-    private var bindRetryDelay: TimeInterval = 10
-
-    private func cancelBindRetry() {
-        bindRetryTimer?.cancel()
-        bindRetryTimer = nil
     }
 
     @discardableResult
@@ -225,9 +228,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         if bindResult < 0 {
             let error = errno
             if error == EADDRINUSE {
-                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again every 10 s")
+                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again in \(Int(bindRetry.delay)) s")
             } else {
-                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again every 10 s")
+                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again in \(Int(bindRetry.delay)) s")
             }
             close(fd)
             return false
@@ -274,11 +277,16 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         }
 
         let tcpPort = deviceInfo.tcpPort ?? Int(UDPDiscoveryService.defaultPort)
-        PairfoilLog("[UDPDiscovery] Received UDP discovery from: \(deviceInfo.deviceName) (\(deviceInfo.deviceId)) at \(senderIP):\(tcpPort)")
-
-        knownTargetIPs.insert(senderIP)
-        noteHost(senderIP, belongsTo: deviceInfo.deviceId)
-        defaults.set(senderIP, forKey: "pairfoil_last_peer_ip")
+        // A phone passing through that was never paired: where it is isn't
+        // kept, in the log either.
+        if delegate?.isDevicePaired(deviceId: deviceInfo.deviceId) ?? false {
+            PairfoilLog("[UDPDiscovery] Heard \(deviceInfo.deviceName) (\(deviceInfo.deviceId)) at \(senderIP):\(tcpPort)")
+            knownTargetIPs.insert(senderIP)
+            noteHost(senderIP, belongsTo: deviceInfo.deviceId)
+            defaults.set(senderIP, forKey: Self.lastPeerKey)
+        } else {
+            PairfoilLog("[UDPDiscovery] Heard a device that isn't paired (\(deviceInfo.deviceId))")
+        }
 
         let isConnected = delegate?.isDeviceConnected(deviceId: deviceInfo.deviceId) ?? false
 

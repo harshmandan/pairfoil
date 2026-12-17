@@ -81,14 +81,17 @@ nonisolated final class SecureTransportTLSStream: TLSStream, @unchecked Sendable
     private let fd: Int32
     private let role: TLSRole
     private let queue: DispatchQueue
+    private let identity: SecIdentity?
     private var context: SSLContext?
     private var readSource: DispatchSourceRead?
     private var isClosed = false
     /// Reused for every read.
     private var readChunk = [UInt8](repeating: 0, count: 64 * 1024)
 
-    init(fd: Int32, role: TLSRole, queue: DispatchQueue) {
+    /// `identity` is this Mac's unless a test plays someone else.
+    init(fd: Int32, role: TLSRole, queue: DispatchQueue, identity: SecIdentity? = nil) {
         self.fd = fd
+        self.identity = identity
         self.role = role
         self.queue = queue
     }
@@ -105,7 +108,7 @@ nonisolated final class SecureTransportTLSStream: TLSStream, @unchecked Sendable
         SSLSetConnection(ctx, SSLConnectionRef(bitPattern: UInt(UInt32(bitPattern: fd))))
         // KDE Connect for Android and desktop both speak TLS 1.2 or newer.
         SSLSetProtocolVersionMin(ctx, .tlsProtocol12)
-        SSLSetCertificate(ctx, [DeviceIdentity.shared.secIdentity] as CFArray)
+        SSLSetCertificate(ctx, [identity ?? DeviceIdentity.shared.secIdentity] as CFArray)
         // Peers use self-signed certificates, checked against the pinned
         // fingerprint once the identity inside TLS says who they are; until
         // then any certificate is let through, and one is required.

@@ -163,6 +163,15 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
+
+    /// The service shows a key for as long as the request is open, so the
+    /// key going means the device declined, or the request ran out: the wait
+    /// is over then, not when `pairingTimeout` says so.
+    func pairingKeyChanged(to key: String?) {
+        guard pairingVerificationKey != key else { return }
+        pairingVerificationKey = key
+        if key == nil { isAwaitingPairing = false }
+    }
     /// Whether the device accepts lock requests. KDE Connect for Android has no
     /// lock feature, so this is only true for desktops running KDE Connect.
     /// Whether there's anything to set the volume of: on Android, a media app
@@ -236,13 +245,14 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
 
-    // Actions
+    // Actions. The ones that send something return why it wasn't sent, or nil
+    // when it was: show it, with RefusalNotice where there's no window.
     func ping() { actions?.sendPing(to: id) }
-    func sendClipboard() { actions?.sendClipboard(to: id) }
+    @discardableResult func sendClipboard() -> ShareRefusal? { actions?.sendClipboard(to: id) ?? nil }
     func copyReceivedClipboard(_ text: String) { actions?.copyReceivedClipboard(text) }
     func cancelTransfer(_ transferId: UUID) { actions?.cancelTransfer(transferId) }
-    func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
-    func findMyPhone() { actions?.ringPhone(id) }
+    @discardableResult func sendFiles(_ urls: [URL]) -> ShareRefusal? { actions?.sendFiles(urls, to: id) ?? nil }
+    @discardableResult func findMyPhone() -> ShareRefusal? { actions?.ringPhone(id) ?? nil }
     func typeOnPhone(_ key: RemoteKey) { actions?.typeOnPhone([key], deviceId: id) }
     func pasteOnPhone() { actions?.pasteOnPhone(id) }
     func sendPointer(_ command: PointerCommand) { actions?.sendPointer(command, deviceId: id) }
@@ -261,9 +271,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
     func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
     func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
+    @discardableResult
     func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil,
-                 attachments: [OutgoingAttachment] = []) {
-        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id)
+                 attachments: [OutgoingAttachment] = []) -> ShareRefusal? {
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id) ?? nil
     }
     /// Sends a failed text again, in place of the failed copy.
     func retrySMS(_ message: SMSMessage) { actions?.retrySMS(message.id, threadId: message.threadId, on: id) }

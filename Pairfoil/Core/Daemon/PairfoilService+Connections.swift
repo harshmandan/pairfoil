@@ -20,13 +20,14 @@ extension PairfoilService {
         Task { @MainActor in
             let handshaking = self.pendingConnections.keys.filter { $0.hasPrefix("in_") }.count
             guard handshaking < Self.maxUnpairedConnections else {
-                PairfoilLog("[PairfoilService] Refusing \(clientIP): \(handshaking) connections are already introducing themselves")
+                PairfoilLog("[PairfoilService] Refusing a connection: \(handshaking) connections are already introducing themselves")
                 close(socketFD)
                 return
             }
             let key = "in_\(clientIP):\(clientPort)"
             let connection = DeviceConnection(socketFD: socketFD, host: clientIP, port: clientPort)
             connection.pendingKey = key
+            connection.trustStore = self.trustStore
             self.pendingConnections[key] = connection
             connection.delegate = self
             connection.connect()
@@ -40,21 +41,23 @@ extension PairfoilService {
     }
 
     // MARK: - Connection Management
-    func connect(to deviceId: String, host: String, port: Int) {
-        guard connectedDevices[deviceId] == nil else { return }
-        guard pendingConnections["out_\(deviceId)"] == nil else { return }
+    /// False when there's nothing to dial: it's connected, or being dialled.
+    @discardableResult
+    func connect(to deviceId: String, host: String, port: Int) -> Bool {
+        guard !isDeviceConnected(deviceId: deviceId), pendingConnections["out_\(deviceId)"] == nil else { return false }
         PairfoilLog("[PairfoilService] Connecting to \(deviceId) at \(host):\(port)")
         dial(deviceId, host: host, port: port)
+        return true
     }
 
     /// Opens an outgoing connection and files it as pending under
     /// "out_<id>" until it connects or fails.
     func dial(_ deviceId: String, host: String, port: Int, requestPairing: Bool = false) {
         let key = "out_\(deviceId)"
-        connectingDeviceIds.insert(deviceId)
         let connection = DeviceConnection(host: host, port: port, targetDeviceId: deviceId, isOutgoing: true)
         connection.pendingKey = key
         connection.pendingPairingRequest = requestPairing
+        connection.trustStore = trustStore
         connection.delegate = self
         pendingConnections[key] = connection
         connection.connect()
@@ -65,9 +68,6 @@ extension PairfoilService {
     func removePending(_ connection: DeviceConnection) {
         guard let key = connection.pendingKey, pendingConnections[key] === connection else { return }
         pendingConnections.removeValue(forKey: key)
-        if connection.isOutgoing, let dialled = connection.targetDeviceId {
-            connectingDeviceIds.remove(dialled)
-        }
     }
 
     // MARK: - DeviceConnectionDelegate
@@ -79,7 +79,18 @@ extension PairfoilService {
             // the verified connection that's already there.
             if let current = self.connectedDevices[id], current !== connection,
                current.pairState == .paired, !current.isDisconnected, connection.pairState != .paired {
-                PairfoilLog("[PairfoilService] Keeping the verified connection to \(id); refusing an unverified one from \(connection.host)")
+                PairfoilLog("[PairfoilService] Keeping the verified connection to \(id); refusing an unverified one")
+                self.removePending(connection)
+                connection.disconnect()
+                return
+            }
+            // Nor one that came in the middle of pairing with another
+            // certificate: the request it found there isn't its own. KDE
+            // Connect refuses a link with another certificate the same way.
+            if let open = self.heldPairings[id] ?? self.connectedDevices[id], open !== connection,
+               open.isPairing, connection.pairState != .paired,
+               !SocketTLS.fingerprintsMatch(open.peerCertificateFingerprint, connection.peerCertificateFingerprint) {
+                PairfoilLog("[PairfoilService] Pairing with \(id) goes on; refusing a connection with another certificate")
                 self.removePending(connection)
                 connection.disconnect()
                 return
@@ -97,16 +108,17 @@ extension PairfoilService {
             }
             self.removePending(connection)
 
-            self.connectionLock.withLock { self.activeConnections[id] = connection }
-            self.udpDiscovery.noteHost(connection.host, belongsTo: id)
+            self.connectionLock.withLock {
+                self.activeConnections[id] = connection
+                self.heldPairings[id] = nil
+            }
+            self.noteAddress(of: connection, deviceId: id)
             self.updateDiscoveryActivity()
+            self.showPairing(of: connection, deviceId: id)
 
             if let old = self.connectedDevices[id], old !== connection {
                 PairfoilLog("[PairfoilService] Seamlessly replacing previous connection to \(id) with new active connection.")
                 self.connectedDevices[id] = connection
-                if let pairReq = self.incomingPairRequest, pairReq.info.deviceId == id {
-                    self.incomingPairRequest = (connection: connection, info: pairReq.info)
-                }
                 if connection.pairState == .paired, self.activatedConnections.remove(ObjectIdentifier(old)) != nil {
                     // A swap, not a new arrival: plugins keep what they know.
                     // Only the ones running move; the switches decide the rest.
@@ -142,7 +154,11 @@ extension PairfoilService {
             let id = connection.peerDeviceInfo?.deviceId ?? connection.targetDeviceId
             if let id = id {
                 if self.connectedDevices[id] === connection {
-                    self.outgoingPairingKeys[id] = nil
+                    if connection.isPairing {
+                        self.holdPairing(of: connection, deviceId: id)
+                    } else if !connection.hasHandedOverPairing {
+                        self.outgoingPairingKeys[id] = nil
+                    }
                     self.connectionLock.withLock { self.activeConnections[id] = nil }
                     self.connectedDevices.removeValue(forKey: id)
                     self.updateDiscoveryActivity()
@@ -154,7 +170,7 @@ extension PairfoilService {
                     if connection.pairState == .paired {
                         // "Last seen" is when it left, not when it last connected.
                         self.trustStore.updateLastSeen(deviceId: id)
-                        self.redial(id, lastHost: connection.host)
+                        self.redial(id)
                     }
                 }
             }
@@ -164,7 +180,7 @@ extension PairfoilService {
             // connection error, and it is what makes pairing work on networks where
             // inbound connections to one of the two devices are blocked.
             if connection.isOutgoing, connection.peerDeviceInfo == nil, let deviceId = connection.targetDeviceId {
-                PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
+                PairfoilLog("[PairfoilService] Outgoing connection to \(deviceId) failed; inviting a reverse connection")
                 DiscoveryEvents.shared.record(.dialFailed(deviceId: deviceId), host: connection.host)
                 self.reachOut(to: deviceId, host: connection.host)
             }
@@ -274,11 +290,19 @@ extension PairfoilService {
             guard let info = connection.peerDeviceInfo else { return }
             PairfoilLog("[PairfoilService] Pair state updated to \(state) for \(info.deviceName)")
 
-            // A key belongs to one request; once it's answered, refused or
-            // timed out the phone stops showing it, so we do too.
-            self.outgoingPairingKeys[info.deviceId] = state == .requested ? connection.verificationKey : nil
+            // Only the device's own connection says how its pairing goes: one
+            // that was refused, or is still introducing itself, may be
+            // someone else using its ID.
+            let isCurrent = self.connectedDevices[info.deviceId] === connection || self.heldPairings[info.deviceId] === connection
+            if isCurrent {
+                // A key belongs to one request; once it's answered, refused or
+                // timed out the phone stops showing it, so we do too.
+                self.outgoingPairingKeys[info.deviceId] = state == .requested ? connection.verificationKey : nil
+                self.noteAddress(of: connection, deviceId: info.deviceId)
+            }
 
             if state == .requestedByPeer {
+                guard isCurrent else { return }
                 self.incomingPairRequest = (connection: connection, info: info)
                 self.showPairingRequestNotification(info: info, connection: connection)
             } else if state == .paired {
@@ -298,6 +322,57 @@ extension PairfoilService {
                 self.deactivatePlugins(for: connection)
             }
         }
+    }
+
+    /// Where a paired device was last reached, to look for it there again.
+    /// Nothing is kept for a device that isn't paired.
+    private func noteAddress(of connection: DeviceConnection, deviceId: String) {
+        guard connection.pairState == .paired else { return }
+        lastVerifiedEndpoints[deviceId] = (connection.host, connection.isOutgoing ? connection.port : nil)
+        udpDiscovery.noteHost(connection.host, belongsTo: deviceId)
+    }
+
+    // MARK: - Pairing across connections
+
+    /// Points what the windows show of a pairing at the device's new
+    /// connection, which took the request over, or ends it there.
+    private func showPairing(of connection: DeviceConnection, deviceId: String) {
+        let key = connection.pairState == .requested ? connection.verificationKey : nil
+        if outgoingPairingKeys[deviceId] != key { outgoingPairingKeys[deviceId] = key }
+        guard let request = incomingPairRequest, request.info.deviceId == deviceId, request.connection !== connection else { return }
+        if connection.pairState == .requestedByPeer {
+            incomingPairRequest = (connection: connection, info: request.info)
+        } else {
+            incomingPairRequest = nil
+            dismissPairingRequestNotification(deviceId: deviceId)
+        }
+    }
+
+    /// A phone that swaps connections can close the old one just before the
+    /// new one is ready, so a pairing request waits a moment for it.
+    static let pairingHoldTime: Duration = .seconds(5)
+
+    private func holdPairing(of connection: DeviceConnection, deviceId: String) {
+        connectionLock.withLock { heldPairings[deviceId] = connection }
+        Task {
+            try? await Task.sleep(for: Self.pairingHoldTime)
+            guard heldPairings[deviceId] === connection else { return }
+            connectionLock.withLock { heldPairings[deviceId] = nil }
+            outgoingPairingKeys[deviceId] = nil
+            // Reports the end, which takes an incoming request down too.
+            connection.abandonPairing()
+        }
+    }
+
+    nonisolated func deviceConnection(_ connection: DeviceConnection, previousConnectionTo deviceId: String) -> DeviceConnection? {
+        connectionLock.withLock { heldPairings[deviceId] ?? activeConnections[deviceId] }
+    }
+
+    /// Whether a pairing is under way with any device, or about to be.
+    var isPairingUnderWay: Bool {
+        !heldPairings.isEmpty
+            || connectedDevices.values.contains { $0.isPairing && !$0.isDisconnected }
+            || pendingConnections.values.contains { $0.pendingPairingRequest }
     }
 
     /// The connections whose plugins are running: one per device, verified

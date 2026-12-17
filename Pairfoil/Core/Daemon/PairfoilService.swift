@@ -29,7 +29,10 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         guard !stale.isEmpty else { return }
         let ids = Set(stale.map(\.deviceId))
         discoveredDevices.removeAll { ids.contains($0.deviceId) }
-        for id in ids { lastDiscovered[id] = nil }
+        for id in ids {
+            lastDiscovered[id] = nil
+            discoveredDeviceEndpoints[id] = nil
+        }
     }
     @Published var connectedDevices: [String: DeviceConnection] = [:]
     @Published var incomingPairRequest: (connection: DeviceConnection, info: DeviceInfo)?
@@ -98,7 +101,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     var warnedMismatches: Set<String> = []
     let tcpListener = TCPListenerService()
     var discoveredDeviceEndpoints: [String: (host: String, port: Int)] = [:]
-    var connectingDeviceIds = Set<String>()
+    /// Where each paired device's last verified connection was. No port for
+    /// one it opened itself: its own end isn't what it listens on.
+    var lastVerifiedEndpoints: [String: (host: String, port: Int?)] = [:]
     var pendingConnections: [String: DeviceConnection] = [:]
     var plugins: [PairfoilPlugin] = []
     nonisolated let connectionLock = NSLock()
@@ -106,6 +111,11 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// also reads which devices are connected and at what address from it.
     /// nonisolated(unsafe) is safe: every access holds `connectionLock`.
     nonisolated(unsafe) var activeConnections: [String: DeviceConnection] = [:]
+    /// Connections that closed with a pairing request open, kept for a few
+    /// seconds for the device's next connection to take the request over.
+    /// nonisolated(unsafe) is safe: every write holds `connectionLock` and is
+    /// made on the main actor, which reads without it; others take the lock.
+    nonisolated(unsafe) var heldPairings: [String: DeviceConnection] = [:]
     /// Connections whose plugins have been started, so each starts exactly once.
     var activatedConnections = Set<ObjectIdentifier>()
     /// The plugin objects started on each activated connection: those its
@@ -133,6 +143,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
         doNotDisturbPlugin = DoNotDisturbPlugin(defaults: storage.defaults)
         udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
+        udpDiscovery.forgetHosts(exceptOf: Set(trustStore.pairedDevices.keys))
         self.plugins = [
             pingPlugin,
             clipboardPlugin,
@@ -217,11 +228,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
 
     // MARK: - Remote device actions
 
-    func ringPhone(_ deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .findmyphone) else { return }
-        findMyPhonePlugin.ring(deviceId: deviceId, connection: conn)
-    }
-
     func mediaAction(_ action: String, deviceId: String) {
         guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.sendAction(action, connection: conn)
@@ -261,11 +267,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     func refreshDiscovery(thorough: Bool = true) {
         let wasSearching = isSearching
         userIsLooking()
-        if thorough {
-            udpDiscovery.broadcastPresence()
-        } else {
-            udpDiscovery.broadcastPresence(routine: true)
-        }
+        announce(routine: !thorough)
         // Starting the search polls Tailscale by itself.
         if wasSearching { refreshTailscale() }
     }
@@ -282,7 +284,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         PairfoilLog("[PairfoilService] Adding manual peer \(host) (\(ip))")
         udpDiscovery.addKnownTarget(ip: ip)
         udpDiscovery.sendDirectPresence(to: ip)
-        udpDiscovery.broadcastPresence()
+        announce(routine: false)
         return true
     }
 
@@ -291,20 +293,4 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         PairfoilLog("[PairfoilService] Removing saved address \(address)")
         udpDiscovery.removeKnownTarget(ip: address)
     }
-
-    func sendFiles(_ urls: [URL], to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendFiles(urls, to: conn)
-    }
-
-    func sendText(_ text: String, to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendText(text, to: conn)
-    }
-
-    func sendURL(_ url: URL, to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendURL(url, to: conn)
-    }
-
 }

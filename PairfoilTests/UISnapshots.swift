@@ -103,6 +103,7 @@ import ScreenCaptureKit
         let updateStates: [(String, UpdateController.State)] = [
             ("available", .available(release)),
             ("installing", .installing(release, .downloading(received: 1_200_000, expected: 2_900_000))),
+            ("installed", .installed(release)),
             ("uptodate", .upToDate),
             ("failed", .failed("Couldn't check for updates. The Internet connection appears to be offline.")),
         ]

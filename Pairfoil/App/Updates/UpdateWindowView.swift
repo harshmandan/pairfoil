@@ -36,6 +36,7 @@ struct UpdateWindowView: View {
     private var title: String {
         switch controller.state {
         case .available(let release), .installing(let release, _): String(localized: "Pairfoil \(release.version) is available")
+        case .installed(let release): String(localized: "Pairfoil \(release.version.description) is installed")
         case .upToDate: String(localized: "Pairfoil is up to date")
         case .failed: String(localized: "Update failed")
         case .checking, .idle: String(localized: "Checking for updates…")
@@ -45,6 +46,7 @@ struct UpdateWindowView: View {
     private var subtitle: String {
         switch controller.state {
         case .available, .installing: String(localized: "You have version \(controller.currentVersion).")
+        case .installed: String(localized: "Relaunch Pairfoil to use it. Until then you have version \(controller.currentVersion).")
         case .upToDate: String(localized: "Version \(controller.currentVersion) is the newest version.")
         case .failed(let message): message
         case .checking, .idle: String(localized: "Looking for a newer version on GitHub.")
@@ -87,6 +89,15 @@ struct UpdateWindowView: View {
                     Button("Cancel") { controller.cancelInstall() }
                         .disabled(phase == .installing)
                 }
+            }
+
+        case .installed:
+            HStack {
+                Spacer()
+                Button("Later") { controller.closeWindow() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Relaunch") { controller.relaunch() }
+                    .keyboardShortcut(.defaultAction)
             }
 
         case .checking, .idle:

@@ -202,9 +202,8 @@ nonisolated extension DeviceInfo {
     /// identity once per connection, so a change reaches the phone the next
     /// time it connects.
     ///
-    /// Meant for DeviceConnection.startTLS, which today sends
-    /// `toFullIdentityPacket()` with every capability. It knows the peer's ID
-    /// there: the device it dialled, or the one the plaintext identity named.
+    /// Sent by DeviceConnection.startTLS, which knows the peer's ID by then:
+    /// the device it dialled, or the one the plaintext identity named.
     func fullIdentityPacket(for peerDeviceId: String?, trustStore: TrustStore = .shared) -> NetworkPacket {
         var info = self
         let device = peerDeviceId.flatMap { trustStore.pairedDevice(for: $0) }

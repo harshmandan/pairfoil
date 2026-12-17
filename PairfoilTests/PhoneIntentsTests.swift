@@ -56,6 +56,15 @@ struct PhoneChoiceTests {
         #expect(chosen == oldPhone)
     }
 
+    /// What the service said is what Shortcuts shows.
+    @Test func aRefusalIsThrownInItsOwnWords() throws {
+        try PhoneIntentError.check(nil)
+        let refusal = ShareRefusal.pluginOff(plugin: "Find My Phone", name: "Pixel")
+        #expect(throws: PhoneIntentError.refused(refusal)) { try PhoneIntentError.check(refusal) }
+        let words = String(localized: PhoneIntentError.refused(refusal).localizedStringResource)
+        #expect(words.contains(refusal.title) && words.contains(refusal.message))
+    }
+
     @Test func aNamedPhoneThatWasUnpairedIsAnErrorNotAnotherPhone() {
         #expect(throws: PhoneIntentError.phoneNotPaired) {
             try PhoneChoice.resolve(requested: "gone", among: [pixel], preferred: nil)
@@ -127,6 +136,20 @@ struct SMSIntentValidationTests {
     @Test func simOneIsFineBeforeThePhoneListsItsSIMs() throws {
         let sms = try SMSIntentValidation.validate(number: "5550100", message: "Hi", simNumber: 1, sims: [])
         #expect(sms.subId == nil)
+    }
+}
+
+struct StagedFilesTests {
+    @Test func onlyOldSendsAreRemoved() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-staged-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("send/0", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: folder.appendingPathComponent("a.txt"))
+        StagedFiles.removeOld(in: root)
+        #expect(FileManager.default.fileExists(atPath: folder.path))
+        StagedFiles.removeOld(in: root, now: .now.addingTimeInterval(StagedFiles.lifetime + 60))
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }
 

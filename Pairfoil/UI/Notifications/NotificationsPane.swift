@@ -28,8 +28,21 @@ struct NotificationsPane: View {
 
     var body: some View {
         let listed = device.windowNotifications
+        let state = NotificationListState.of(count: listed.count, isLoading: device.isLoadingNotifications,
+                                             isPaused: PairfoilPause.shared.isPaused)
         Group {
-            if listed.isEmpty {
+            if state == .loading {
+                // As the menus show it, from the same decision.
+                ContentUnavailableView {
+                    Label {
+                        Text("Loading Notifications…")
+                    } icon: {
+                        ProgressView().controlSize(.large)
+                    }
+                } description: {
+                    Text("Getting what's on \(device.name).")
+                }
+            } else if state != .list {
                 ContentUnavailableView(
                     "No Notifications",
                     systemImage: "bell.slash",

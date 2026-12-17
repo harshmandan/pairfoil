@@ -419,7 +419,8 @@ private struct UnreadMessageRow: View {
                 }
                 Text(thread.snippet.joinedLines)
                     .lineLimit(2)
-                HStack(spacing: 6) {
+                // As the notifications' buttons.
+                HStack(spacing: 8) {
                     if let code = OneTimeCode.find(in: thread.snippet) {
                         CopyCodeButton(code: code)
                     }
@@ -491,7 +492,7 @@ private struct NotificationPreviewRow: View {
                     }
                     .padding(.top, 4)
                 } else {
-                    NotificationQuickActions(notification: item, device: device, onReply: { isReplying = true }, spacing: 6)
+                    NotificationQuickActions(notification: item, device: device, onReply: { isReplying = true })
                         .padding(.top, 4)
                 }
             }

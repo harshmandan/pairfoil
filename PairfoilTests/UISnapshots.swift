@@ -32,6 +32,15 @@ import ScreenCaptureKit
                 try await render(MainWindowView(appModel: .mock(), initialSection: section),
                                  size: windowSize, dark: dark, to: dir.appendingPathComponent("main-\(section.rawValue)-\(suffix).png"))
             }
+            // Notifications asked for and not in yet, as the menus show it.
+            let loading = PairfoilAppModel.mock()
+            if let phone = loading.connectedDevices.first(where: { $0.id == "mock_phone" }) {
+                phone.notifications = []
+                phone.isLoadingNotifications = true
+                try await render(NotificationsPane(device: phone, onSelectSection: { _ in }),
+                                 size: CGSize(width: 820, height: 500), dark: dark,
+                                 to: dir.appendingPathComponent("main-notifications-loading-\(suffix).png"))
+            }
             // A photo shown large, the third of the demo album.
             RecentPhotos.shared.showDemo(for: "mock_phone", count: 8)
             let demo = RecentPhotos.shared.gallery(for: "mock_phone").photos

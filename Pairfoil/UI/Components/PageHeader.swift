@@ -112,10 +112,17 @@ struct ToolbarBlurBand: View {
                     .fill(.bar)
                     .frame(height: proxy.safeAreaInsets.top)
                     .overlay(alignment: .bottom) { Divider() }
+                    // Past a page that's narrower than the window (the
+                    // notifications list): the window cuts it at its edges.
+                    .padding(.horizontal, -2000)
                 Spacer(minLength: 0)
             }
-            .ignoresSafeArea(edges: .top)
+            // Up into the toolbar, and sideways under the floating sidebar,
+            // where the title starts: it stopped at the page's inset, and
+            // the title's start sat on the content.
+            .ignoresSafeArea(edges: [.top, .horizontal])
         }
+        .ignoresSafeArea(edges: .horizontal)
         .opacity(isOn ? 1 : 0)
         .animation(.easeOut(duration: 0.15), value: isOn)
         .allowsHitTesting(false)

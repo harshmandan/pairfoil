@@ -118,3 +118,21 @@ struct GlassMenuTests {
         #expect(GlassNotificationCard.previewLines("Ends with a gap\n\n") == 2)
     }
 }
+
+/// One decision for what an empty notifications list shows, in both menus
+/// and the window.
+struct NotificationListStateTests {
+    @Test func notificationsWinOverEverything() {
+        #expect(NotificationListState.of(count: 2, isLoading: true, isPaused: true) == .list)
+    }
+
+    @Test func loadingComesBeforeEmptyAndPaused() {
+        #expect(NotificationListState.of(count: 0, isLoading: true, isPaused: false) == .loading)
+        #expect(NotificationListState.of(count: 0, isLoading: true, isPaused: true) == .loading)
+    }
+
+    @Test func pausedOrEmptyWhenNothingIsComing() {
+        #expect(NotificationListState.of(count: 0, isLoading: false, isPaused: true) == .paused)
+        #expect(NotificationListState.of(count: 0, isLoading: false, isPaused: false) == .empty)
+    }
+}

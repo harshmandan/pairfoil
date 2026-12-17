@@ -390,17 +390,20 @@ struct ActionButton: View {
         let look = ActionLook.of(title)
         Button(action: action) {
             if let symbol = look.symbol {
-                // The system's symbols, a size smaller than the words.
-                Label {
+                // The symbol a size smaller, close to its words, the same in
+                // every button. A destructive one is red in its symbol only:
+                // a red button stood out from everything around it.
+                HStack(spacing: 5) {
+                    Image(systemName: symbol)
+                        .imageScale(.small)
+                        .foregroundStyle(look.isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                     Text(title)
-                } icon: {
-                    Image(systemName: symbol).imageScale(.small)
                 }
             } else {
                 Text(title)
             }
         }
-        .foregroundStyle(look.isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.primary))
+        .accessibilityLabel(Text(title))
     }
 }
 
@@ -425,7 +428,7 @@ nonisolated enum ActionLook {
         let words = title.lowercased()
         func has(_ word: String) -> Bool { words.contains(word) }
         if has("delete") || has("remove") || has("block") || has("spam") { return .symbol("trash", destructive: true) }
-        if has("mark as read") || has("mark read") || words == "read" { return .symbol("checkmark", destructive: false) }
+        if has("mark as read") || has("mark read") || words == "read" { return .symbol("envelope.open", destructive: false) }
         if has("reply") || has("respond") { return .symbol("arrowshape.turn.up.left", destructive: false) }
         if has("dismiss") || has("close") || has("clear") { return .symbol("xmark", destructive: false) }
         if has("archive") { return .symbol("archivebox", destructive: false) }
@@ -456,8 +459,13 @@ struct CopyCodeButton: View {
                 copied = false
             }
         } label: {
-            Label(copied ? String(localized: "Copied") : (isCompact ? code : String(localized: "Copy \(code)")),
-                  systemImage: copied ? "checkmark" : "doc.on.doc")
+            // Laid out as the other action buttons: the symbol a size
+            // smaller, 5 points from its words.
+            HStack(spacing: 5) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .imageScale(.small)
+                Text(copied ? String(localized: "Copied") : (isCompact ? code : String(localized: "Copy \(code)")))
+            }
                 .monospacedDigit()
                 // In the accent colour: copying the code is what a row
                 // with one is for, so it stands out from the rest.

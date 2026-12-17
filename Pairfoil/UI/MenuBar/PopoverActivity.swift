@@ -189,7 +189,10 @@ struct PopoverNotificationsSection: View {
                     .padding(.top, 4)
                 }
                 // The glass menu's states, drawn without glass.
-                if all.isEmpty, devices.contains(where: \.isLoadingNotifications) {
+                let state = NotificationListState.of(count: all.count,
+                                                     isLoading: devices.contains(where: \.isLoadingNotifications),
+                                                     isPaused: PairfoilPause.shared.isPaused)
+                if state == .loading {
                     // Asked for, not all in yet: the protocol sends no "that's all".
                     GlassStateCard(title: String(localized: "Loading notifications…"),
                                    detail: devices.count == 1
@@ -199,7 +202,7 @@ struct PopoverNotificationsSection: View {
                         ProgressView().controlSize(.small)
                     }
                     .padding(.top, 2)
-                } else if all.isEmpty, !PairfoilPause.shared.isPaused {
+                } else if state == .empty {
                     GlassStateCard(title: String(localized: "No new notifications"),
                                    detail: devices.count == 1
                                        ? String(localized: "Notifications from \(devices[0].name) show up here.")

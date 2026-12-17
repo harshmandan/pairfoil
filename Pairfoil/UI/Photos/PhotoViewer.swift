@@ -25,6 +25,7 @@ struct PhotoViewer: View {
     var library = RecentPhotos.shared
     /// Grown to full size; false while opening or closing.
     @State private var isPresented = false
+    @State private var hasStarted = false
     @State private var size: CGSize = .zero
 
     @FocusState private var isFocused: Bool
@@ -60,14 +61,28 @@ struct PhotoViewer: View {
         // grey: the window's own colour takes a tint from the wallpaper.
         .modifier(GrowFrom(rect: gridFrame(photo), size: size, isPresented: isPresented))
         .background(Color.pageBackground.opacity(isPresented ? 1 : 0))
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
+            size = newSize
+            // Grows once its size is known: started before, it had nothing
+            // to scale from and only faded in.
+            guard !hasStarted, newSize.width > 0 else { return }
+            hasStarted = true
+            #if DEBUG
+            PairfoilLog("[Photos] Viewer opens from \(gridFrame(photo).map { "\($0)" } ?? "no thumbnail frame") in \(newSize)")
+            #endif
+            // Two frames on: the small first frame must be drawn for the
+            // grow to start from it, or only the end shows.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(34))
+                withAnimation(.spring(duration: 0.4, bounce: 0.1)) { isPresented = true }
+            }
+        }
         .toolbar { toolbar }
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
         .onAppear {
             current = photo
-            withAnimation(.spring(duration: 0.35, bounce: 0.1)) { isPresented = true }
             isFocused = true
         }
         .onKeyPress(.leftArrow) { step(-1) }
@@ -372,15 +387,27 @@ private struct GrowFrom: ViewModifier {
     let isPresented: Bool
 
     func body(content: Content) -> some View {
-        if let rect, size.width > 0, size.height > 0, !isPresented {
-            let scale = max(rect.width / size.width, rect.height / size.height)
-            content
-                .scaleEffect(scale)
-                .offset(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2)
-                .opacity(0.4)
-        } else {
-            content.opacity(isPresented || rect == nil ? 1 : 0)
+        // One view whose scale and place change, so the change animates as
+        // a move. Two branches (small, then full) were two views, and
+        // SwiftUI cross-faded between them.
+        let start = startTransform
+        content
+            .scaleEffect(isPresented ? 1 : start.scale)
+            .offset(isPresented ? .zero : start.offset)
+            // Hidden until its size is known, so it never shows full size
+            // before starting small; with no thumbnail to grow from, it fades.
+            .opacity(rect == nil ? (isPresented ? 1 : 0) : (size.width > 0 ? 1 : 0))
+    }
+
+    /// Scaled and moved so the photo lies exactly on its thumbnail: it fills
+    /// the viewer at its own shape, which is the thumbnail's.
+    private var startTransform: (scale: CGFloat, offset: CGSize) {
+        guard let rect, size.width > 0, size.height > 0, rect.width > 0, rect.height > 0 else {
+            return (1, .zero)
         }
+        let shape = rect.width / rect.height
+        let shown = size.width / size.height > shape ? size.height * shape : size.width
+        return (rect.width / shown, CGSize(width: rect.midX - size.width / 2, height: rect.midY - size.height / 2))
     }
 }
 

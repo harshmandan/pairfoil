@@ -15,10 +15,14 @@ nonisolated protocol DeviceConnectionDelegate: AnyObject, Sendable {
     /// Whether a packet may go to this peer. The daemon answers from the
     /// device's plugin switches, so one gate covers every send path.
     func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool
+    /// The connection `connection` is about to replace: the one its device
+    /// has now, or had a moment ago. A pairing request open there moves over.
+    func deviceConnection(_ connection: DeviceConnection, previousConnectionTo deviceId: String) -> DeviceConnection?
 }
 
 nonisolated extension DeviceConnectionDelegate {
     func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool { true }
+    func deviceConnection(_ connection: DeviceConnection, previousConnectionTo deviceId: String) -> DeviceConnection? { nil }
 }
 
 /// Does its socket and TLS work on its own serial queue, so it isn't tied to
@@ -94,6 +98,16 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         get { stateLock.withLock { _pairingTimestamp } }
         set { stateLock.withLock { _pairingTimestamp = newValue } }
     }
+    /// When the pairing request in progress runs out, on the wall clock.
+    private var _pairingDeadline: Date?
+    var pairingDeadline: Date? { stateLock.withLock { _pairingDeadline } }
+    /// The device's newer connection, which took over the pairing request
+    /// that was open here. What still arrives for the request goes there.
+    private var _pairingSuccessor: DeviceConnection?
+    private var pairingSuccessor: DeviceConnection? { stateLock.withLock { _pairingSuccessor } }
+    var hasHandedOverPairing: Bool { pairingSuccessor != nil }
+    /// Whether a pairing request is waiting for an answer, ours or the peer's.
+    var isPairing: Bool { pairState.isRequest }
     private(set) var pairState: PairState {
         get { stateLock.withLock { _pairState } }
         set { stateLock.withLock { _pairState = newValue } }
@@ -119,6 +133,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     /// Who is paired. Tests set their own before `connect()`; the app uses
     /// the shared one.
     var trustStore = TrustStore.shared
+    /// Tests set another before `connect()` to play someone claiming this
+    /// device's ID; nil is this Mac's own.
+    var tlsIdentity: SecIdentity?
     var pendingPairingRequest: Bool {
         get { stateLock.withLock { _pendingPairingRequest } }
         set { stateLock.withLock { _pendingPairingRequest = newValue } }
@@ -305,7 +322,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     private func startTLS(role: TLSRole) {
         PairfoilLog("[DeviceConnection] Starting TLS handshake (\(role)) on socket \(socketFD)")
 
-        let stream: any TLSStream = SecureTransportTLSStream(fd: socketFD, role: role, queue: connectionQueue)
+        let stream: any TLSStream = SecureTransportTLSStream(fd: socketFD, role: role, queue: connectionQueue, identity: tlsIdentity)
         // The stream closes the socket from here on.
         socketFD = -1
         self.tls = stream
@@ -474,7 +491,11 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     /// in clear over UDP, so it proves nothing.
     private func checkTrustStatus() {
         guard let info = peerDeviceInfo else { return }
+        // First, so an answer that reaches the old connection meanwhile is
+        // either in the trust store below or passed on to this one.
+        let isContinuingPairing = takeOverPairing(of: info.deviceId)
         guard let paired = trustStore.pairedDevice(for: info.deviceId) else {
+            if isContinuingPairing { return }
             self.pairState = .notPaired
             PairfoilLog("[DeviceConnection] Device \(info.deviceName) is not paired")
             delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
@@ -482,14 +503,16 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         }
 
         if SocketTLS.fingerprintsMatch(peerCertificateFingerprint, paired.certificateFingerprint) {
+            cancelPairingTimeout()
             self.pairState = .paired
             // Verified, so what it calls itself now is kept for when it's away.
             trustStore.noteConnected(deviceId: info.deviceId, name: info.deviceName, type: info.deviceType)
             PairfoilLog("[DeviceConnection] Device \(info.deviceName) is paired (certificate verified)")
             delegate?.deviceConnection(self, didUpdatePairState: .paired)
         } else {
-            self.pairState = .notPaired
             self.hasCertificateMismatch = true
+            if isContinuingPairing { return }
+            self.pairState = .notPaired
             PairfoilLog("[DeviceConnection] Refusing \(info.deviceName) (\(info.deviceId)): certificate \(peerCertificateFingerprint ?? "none") does not match the pinned one")
             delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
         }
@@ -502,10 +525,84 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     private static let pairingTimeout: TimeInterval = 30
     private var pairingTimeoutWork: DispatchWorkItem?
 
+    // MARK: - Moving a pairing request to a newer connection
+
+    /// A pairing request waiting for an answer.
+    private struct PairingRequest {
+        let state: PairState
+        let timestamp: Int64
+        let deadline: Date
+    }
+
+    /// Phones open a new connection whenever they hear an announcement and
+    /// drop the old one, in the middle of pairing too. KDE Connect keeps the
+    /// request with the device, not the connection; here it moves over, with
+    /// the same timestamp, so both screens go on showing the same key.
+    private func takeOverPairing(of deviceId: String) -> Bool {
+        guard let previous = delegate?.deviceConnection(self, previousConnectionTo: deviceId), previous !== self,
+              let request = previous.handOverPairing(to: self) else { return false }
+        stateLock.withLock {
+            _pairState = request.state
+            _pairingTimestamp = request.timestamp
+        }
+        startPairingTimeout(until: request.deadline)
+        PairfoilLog("[DeviceConnection] Continuing the pairing request with \(peerDeviceInfo?.deviceName ?? "peer") on a new connection")
+        return true
+    }
+
+    /// Gives up the request open here, for the same device's newer
+    /// connection. Anyone can claim a device's ID, so only for one that
+    /// proved in its TLS handshake that it holds the same certificate.
+    /// Called on the newer connection's queue: the request leaves here in
+    /// one step under the lock, so it can't be answered on both.
+    private func handOverPairing(to next: DeviceConnection) -> PairingRequest? {
+        // Read first: never two connections' locks at once.
+        let nextId = next.peerDeviceInfo?.deviceId
+        let nextFingerprint = next.peerCertificateFingerprint
+        return stateLock.withLock {
+            guard _pairState.isRequest, let timestamp = _pairingTimestamp,
+                  let deadline = _pairingDeadline, deadline > Date(),
+                  let id = _peerDeviceInfo?.deviceId, id == nextId,
+                  SocketTLS.fingerprintsMatch(_peerCertificateFingerprint, nextFingerprint) else { return nil }
+            let request = PairingRequest(state: _pairState, timestamp: timestamp, deadline: deadline)
+            _pairState = .notPaired
+            _pairingSuccessor = next
+            return request
+        }
+    }
+
+    /// Moves the request on if it's still in `state` here. False when the
+    /// device's newer connection has just taken it over.
+    private func advancePairing(from state: PairState, to next: PairState) -> Bool {
+        stateLock.withLock {
+            guard _pairState == state else { return false }
+            _pairState = next
+            return true
+        }
+    }
+
+    /// Ends a request nobody can answer any more: it ran out, or the device
+    /// left and didn't come back.
+    private func endPairing(_ reason: String) {
+        let ended = stateLock.withLock {
+            guard _pairState.isRequest else { return false }
+            _pairState = .notPaired
+            return true
+        }
+        guard ended else { return }
+        cancelPairingTimeout()
+        PairfoilLog("[DeviceConnection] Pairing with \(peerDeviceInfo?.deviceName ?? "peer") \(reason)")
+        delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
+    }
+
     // Follows KDE Connect's pairing rules: requests carry a timestamp, accepts
     // don't. Sending a timestamp in an accept makes an already paired peer
     // treat it as a new request and unpair.
     private func handlePairPacket(_ packet: NetworkPacket) {
+        if let next = pairingSuccessor {
+            next.receivePairPacket(packet)
+            return
+        }
         let wantsPair = packet.bool(for: "pair", default: false)
         guard let info = peerDeviceInfo else { return }
 
@@ -515,7 +612,11 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             switch pairState {
             case .requested:
                 // We asked and they accepted.
-                cancelPairingTimeout()
+                guard advancePairing(from: .requested, to: .paired) else {
+                    // Moved to a newer connection just now: goes there.
+                    handlePairPacket(packet)
+                    return
+                }
                 completePairing()
             case .requestedByPeer:
                 PairfoilLog("[DeviceConnection] Ignoring a second pairing request before the first one timed out")
@@ -577,18 +678,14 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         delegate?.deviceConnection(self, didUpdatePairState: .requestedByPeer)
     }
 
-    private func startPairingTimeout() {
+    private func startPairingTimeout(until deadline: Date = Date().addingTimeInterval(pairingTimeout)) {
         cancelPairingTimeout()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pairState == .requested || self.pairState == .requestedByPeer else { return }
-            PairfoilLog("[DeviceConnection] Pairing with \(self.peerDeviceInfo?.deviceName ?? "peer") timed out")
-            self.pairState = .notPaired
-            self.delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
-        }
+        stateLock.withLock { _pairingDeadline = deadline }
+        let work = DispatchWorkItem { [weak self] in self?.endPairing("timed out") }
         pairingTimeoutWork = work
         // On the wall clock, which goes on while the Mac sleeps: a request
         // made just before sleep is over when it wakes.
-        connectionQueue.asyncAfter(wallDeadline: .now() + Self.pairingTimeout, execute: work)
+        connectionQueue.asyncAfter(wallDeadline: .now() + max(0, deadline.timeIntervalSinceNow), execute: work)
     }
 
     private func cancelPairingTimeout() {
@@ -602,6 +699,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     func acceptPairing() { connectionQueue.async { self.acceptPairingNow() } }
     func rejectPairing() { connectionQueue.async { self.rejectPairingNow() } }
     func unpair() { connectionQueue.async { self.unpairNow() } }
+    /// For a request whose connection closed and wasn't replaced.
+    func abandonPairing() { connectionQueue.async { self.endPairing("ended: the device left") } }
+    private func receivePairPacket(_ packet: NetworkPacket) { connectionQueue.async { self.handlePairPacket(packet) } }
 
     private func requestPairingNow() {
         guard isEncrypted else {
@@ -615,7 +715,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             acceptPairingNow()
             return
         }
-        guard pairState == .notPaired else { return }
+        guard pairState == .notPaired, !isDisconnected else { return }
         let timestamp = Int64(Date().timeIntervalSince1970)
         pairingTimestamp = timestamp
         self.pairState = .requested
@@ -632,18 +732,31 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     private func acceptPairingNow() {
-        guard pairState == .requestedByPeer else {
+        if let next = pairingSuccessor {
+            next.acceptPairing()
+            return
+        }
+        // A closed connection can't carry the answer, and pairing without
+        // the phone hearing of it would leave only this Mac paired.
+        guard pairState == .requestedByPeer, !isDisconnected else {
             PairfoilLog("[DeviceConnection] No pairing request to accept from \(peerDeviceInfo?.deviceName ?? "peer"); it may have timed out")
             return
         }
+        guard advancePairing(from: .requestedByPeer, to: .paired) else {
+            acceptPairingNow()
+            return
+        }
         PairfoilLog("[DeviceConnection] Accepting pairing request from \(peerDeviceInfo?.deviceName ?? "peer")")
-        cancelPairingTimeout()
         // An accept carries no timestamp; see handlePairPacket.
         send(packet: NetworkPacket(type: PacketType.pair, body: ["pair": true]))
         completePairing()
     }
 
     private func rejectPairingNow() {
+        if let next = pairingSuccessor {
+            next.rejectPairing()
+            return
+        }
         PairfoilLog("[DeviceConnection] Rejecting pairing request from \(peerDeviceInfo?.deviceName ?? "peer")")
         cancelPairingTimeout()
         let packet = NetworkPacket(type: PacketType.pair, body: ["pair": false])
@@ -668,7 +781,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         }
     }
 
+    /// Once the state has moved to paired.
     private func completePairing() {
+        cancelPairingTimeout()
         guard let info = peerDeviceInfo else {
             PairfoilLog("[DeviceConnection] Cannot complete pairing: peerDeviceInfo is nil")
             return
@@ -679,7 +794,6 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             rejectPairingNow()
             return
         }
-        self.pairState = .paired
         self.hasCertificateMismatch = false
         let pairedDevice = PairedDevice(
             deviceId: info.deviceId,

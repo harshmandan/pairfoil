@@ -11,4 +11,6 @@ enum PairState: String, Codable, Sendable {
     case requestedByPeer
     case paired
 
+    /// A pairing request waiting for an answer, from either side.
+    nonisolated var isRequest: Bool { self == .requested || self == .requestedByPeer }
 }

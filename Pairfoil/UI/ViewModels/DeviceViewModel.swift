@@ -163,6 +163,15 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
+
+    /// The service shows a key for as long as the request is open, so the
+    /// key going means the device declined, or the request ran out: the wait
+    /// is over then, not when `pairingTimeout` says so.
+    func pairingKeyChanged(to key: String?) {
+        guard pairingVerificationKey != key else { return }
+        pairingVerificationKey = key
+        if key == nil { isAwaitingPairing = false }
+    }
     /// Whether the device accepts lock requests. KDE Connect for Android has no
     /// lock feature, so this is only true for desktops running KDE Connect.
     /// Whether there's anything to set the volume of: on Android, a media app

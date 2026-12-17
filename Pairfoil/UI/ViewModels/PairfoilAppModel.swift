@@ -293,8 +293,7 @@ final class PairfoilAppModel {
         let knownIds = connectedIds.union(Set(trustStore.pairedDevices.keys).subtracting(unverifiedIds))
         for info in nearby.values where !knownIds.contains(info.deviceId) {
             let vm = device(id: info.deviceId, name: info.deviceName, type: info.deviceType, status: .available)
-            let key = service.outgoingPairingKeys[info.deviceId]
-            if vm.pairingVerificationKey != key { vm.pairingVerificationKey = key }
+            vm.pairingKeyChanged(to: service.outgoingPairingKeys[info.deviceId])
             available.append(vm)
         }
 

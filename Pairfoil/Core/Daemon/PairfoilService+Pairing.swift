@@ -29,6 +29,12 @@ extension PairfoilService {
             PairfoilLog("[PairfoilService] Not accepting: the pending pairing request changed after it was shown")
             return
         }
+        // Between two connections: the request moves to the next one, or ends
+        // in a few seconds. Until then it stays up to be accepted.
+        guard !pairReq.connection.isDisconnected || pairReq.connection.hasHandedOverPairing else {
+            PairfoilLog("[PairfoilService] Not accepting yet: the device is reconnecting")
+            return
+        }
         dismissPairingRequestNotification(deviceId: pairReq.info.deviceId)
         pairReq.connection.acceptPairing()
         incomingPairRequest = nil
@@ -46,7 +52,10 @@ extension PairfoilService {
     /// pairing ends.
     func unpair(deviceId: String) {
         dismissPairingRequestNotification(deviceId: deviceId)
-        connectionLock.withLock { activeConnections[deviceId] = nil }
+        connectionLock.withLock {
+            activeConnections[deviceId] = nil
+            heldPairings[deviceId] = nil
+        }
         if let conn = connectedDevices[deviceId] {
             conn.unpair()
             deactivatePlugins(for: conn)

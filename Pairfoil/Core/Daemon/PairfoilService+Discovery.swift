@@ -44,15 +44,9 @@ extension PairfoilService {
                 self.discoveredDevices.append(deviceInfo)
             }
 
-            if let conn = self.connectedDevices[deviceInfo.deviceId], !conn.isDisconnected {
-                return
-            }
-
-            if !self.connectingDeviceIds.contains(deviceInfo.deviceId) {
-                // Only auto-connect if device is already paired in trustStore
-                if self.trustStore.isTrusted(deviceId: deviceInfo.deviceId) {
-                    self.connect(to: deviceInfo.deviceId, host: host, port: port)
-                }
+            // Only auto-connect if device is already paired in trustStore
+            if self.trustStore.isTrusted(deviceId: deviceInfo.deviceId) {
+                self.connect(to: deviceInfo.deviceId, host: host, port: port)
             }
         }
     }
@@ -121,7 +115,7 @@ extension PairfoilService {
                 elapsed = second
                 guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
                 if second == 4 { dropConnectionsFromAnotherNetwork() }
-                udpDiscovery.broadcastPresence(routine: true)
+                announce(routine: true)
             }
             // The poll's first run came at wake, likely before the network,
             // and tailscaled can take longer still.
@@ -145,6 +139,15 @@ extension PairfoilService {
     }
 
     // MARK: - When to announce
+
+    /// Announces this Mac, but not while pairing: KDE Connect on Android
+    /// answers an announcement with a new connection and drops the one it
+    /// has. The request moves over, but there's nothing to gain by making it.
+    /// A request lasts 30 s at most, and the next announcement isn't far off.
+    func announce(routine: Bool) {
+        guard !isPairingUnderWay else { return }
+        udpDiscovery.broadcastPresence(routine: routine)
+    }
 
     /// Asleep, or the displays are off. Phones find this Mac by themselves
     /// meanwhile: KDE Connect announces when it joins a network, and our
@@ -193,7 +196,7 @@ extension PairfoilService {
         areDisplaysAsleep = false
         guard isRunning, !isSystemAsleep else { return }
         discoverySchedule.reset(.woke)
-        udpDiscovery.broadcastPresence(routine: true)
+        announce(routine: true)
         restartAnnouncements()
     }
 
@@ -216,7 +219,7 @@ extension PairfoilService {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, isRunning, !isIdle else { return }
             discoverySchedule.reset(.networkChanged)
-            udpDiscovery.broadcastPresence(routine: true)
+            announce(routine: true)
             restartAnnouncements()
             // A phone may be reachable over Tailscale now: poll soon again.
             if isSearching { setTailscalePolling(true) }
@@ -280,7 +283,7 @@ extension PairfoilService {
             guard let self, !Task.isCancelled else { return }
             self.announceTask = nil
             guard self.isRunning, !self.isIdle else { return }
-            self.udpDiscovery.broadcastPresence(routine: true)
+            self.announce(routine: true)
             self.updateDiscoveryActivity()
         }
     }

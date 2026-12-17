@@ -62,7 +62,6 @@ struct OverviewPane: View {
             .padding(.bottom, OverviewMetrics.pageMargin)
             .frame(maxWidth: .infinity)
         }
-        .hardTopScrollEdge()
         .toolbar { OverviewToolbar(device: device) }
     }
 
@@ -165,16 +164,10 @@ private struct OverviewToolbar: ToolbarContent {
     let device: DeviceViewModel
 
     var body: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .navigation) {
-                OverviewTitle(device: device)
-            }
-            // A title, not a control: no glass behind it.
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .navigation) {
-                OverviewTitle(device: device)
-            }
+        PageHeader(systemImage: device.deviceType.systemImageName,
+                   imageStyle: device.isConnected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary),
+                   title: device.name) {
+            ToolbarStatusLine(items: device.statusItems)
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
@@ -208,31 +201,6 @@ private struct OverviewToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             MoreMenu(device: device)
         }
-    }
-}
-
-/// The phone's icon, its name, and how it's doing, in the toolbar.
-private struct OverviewTitle: View {
-    let device: DeviceViewModel
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: device.deviceType.systemImageName)
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(device.isConnected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 28, height: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(device.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                ToolbarStatusLine(items: device.statusItems)
-            }
-        }
-        .padding(.leading, 10)
-        .fixedSize()
-        .accessibilityElement(children: .combine)
     }
 }
 

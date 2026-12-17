@@ -32,15 +32,24 @@ struct DeviceDetailView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(device.isConnected ? section.title : device.name)
-        // The sidebar says where you are, so most pages leave the title
-        // out. Notifications keeps it, with the count under it; Overview
-        // draws its own, the phone and how it's doing.
-        .toolbar(removing: showsTitle ? nil : .title)
+        // Every page's title is a PageHeader, so all look alike: the
+        // window's own title is never shown. Overview's has the phone and
+        // how it's doing, Notifications its count; the rest come from here.
+        .toolbar(removing: .title)
+        .toolbar {
+            if device.isConnected, let title = sharedHeaderTitle {
+                PageHeader(title, subtitle: device.name)
+            }
+        }
     }
 
-    /// Whether the toolbar shows the page's name.
-    private var showsTitle: Bool {
-        device.isConnected && section == .notifications
+    /// The page's name for the shared header, for pages with nothing
+    /// more to say under it. Messages lays out its own toolbar.
+    private var sharedHeaderTitle: String? {
+        switch section {
+        case .files, .photos, .commands: section.title
+        case .overview, .notifications, .messages: nil
+        }
     }
 
     private var connectedContent: some View {

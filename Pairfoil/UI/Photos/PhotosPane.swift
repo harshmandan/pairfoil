@@ -64,18 +64,18 @@ private struct PhotoGalleryView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                content
-                if let photo = viewing {
-                    PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
-                                select: { viewing = $0; gallery.selection.focus(on: $0); gallery.reveal($0) },
-                                close: { viewing = nil; isGridFocused = true })
-                        .transition(.opacity)
-                }
+        ZStack {
+            content
+            if let photo = viewing {
+                PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
+                            select: { viewing = $0; gallery.selection.focus(on: $0); gallery.reveal($0) },
+                            close: { viewing = nil; isGridFocused = true })
+                    .transition(.opacity)
             }
-            statusBar
         }
+        // An inset, not a stack: in a stack the scroll view wasn't the
+        // page's top, and macOS drew the bar's backing all the time.
+        .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
         .toolbar { toolbar }
         .onAppear { gallery.appeared() }
         // Nothing runs for a page nobody is looking at.
@@ -91,6 +91,23 @@ private struct PhotoGalleryView: View {
 
     @ViewBuilder
     private var content: some View {
+        if gallery.photos.isEmpty {
+            // In a scroll view, as every other page: with none under it,
+            // macOS drew the bar's backing all the time.
+            GeometryReader { proxy in
+                ScrollView {
+                    emptyState
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        } else {
+            grid
+        }
+    }
+
+    @ViewBuilder
+    private var emptyState: some View {
         if gallery.photos.isEmpty {
             if gallery.isRefreshing {
                 VStack(spacing: 10) {
@@ -117,7 +134,7 @@ private struct PhotoGalleryView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns),
-                          alignment: .leading, spacing: Self.spacing, pinnedViews: [.sectionHeaders]) {
+                          alignment: .leading, spacing: Self.spacing) {
                     ForEach(gallery.sections) { section in
                         Section {
                             ForEach(gallery.photos[section.range]) { photo in
@@ -383,20 +400,8 @@ private struct SectionHeading: View {
         .padding(.top, 14)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Plain bold text over the grid, as Photos sets it, with the soft
-        // edge blur behind so it stays legible as photos pass under; a
-        // full-width band read as a toolbar.
-        .background {
-            Rectangle()
-                .fill(.bar)
-                .mask {
-                    LinearGradient(stops: [.init(color: .black, location: 0),
-                                           .init(color: .black, location: 0.5),
-                                           .init(color: .clear, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                .padding(.horizontal, -PhotoGalleryView.margin)
-        }
+        // Plain bold text that scrolls with its photos: pinned, its band
+        // stayed over the grid and read as a separator that didn't move.
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

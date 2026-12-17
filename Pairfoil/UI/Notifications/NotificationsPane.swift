@@ -41,7 +41,10 @@ struct NotificationsPane: View {
         }
         // "Pixel 9 Pro · 4 new" under the page's name, as Mail puts a
         // mailbox's count under its name.
-        .navigationSubtitle(listed.isEmpty ? device.name : String(localized: "\(device.name) · \(listed.count) new"))
+        .toolbar {
+            PageHeader(String(localized: "Notifications"),
+                       subtitle: listed.isEmpty ? device.name : String(localized: "\(device.name) · \(listed.count) new"))
+        }
     }
 
     private func list(_ listed: [PhoneNotification]) -> some View {
@@ -97,9 +100,6 @@ struct NotificationsPane: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        // The top edge effect stays, hard: a backing under the phone's bar
-        // as the notifications scroll under it, window in front or not.
-        .hardTopScrollEdge()
         // The list keeps its rows in a little from its edges: as wide as the
         // overview's column once it has.
         .readableCardList(maxWidth: OverviewMetrics.columnWidth + 32)

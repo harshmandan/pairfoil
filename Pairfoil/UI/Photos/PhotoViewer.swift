@@ -30,35 +30,139 @@ struct PhotoViewer: View {
 
     private var index: Int? { photos.firstIndex(of: photo) }
 
+    /// Pinch zoom: 1 fits the window; more shows the photo larger, dragged
+    /// to see the rest.
+    @State private var zoom: CGFloat = 1
+    @State private var zoomAtStart: CGFloat = 1
+    @State private var pan: CGSize = .zero
+    @State private var panAtStart: CGSize = .zero
+    /// Two-finger swipes on the trackpad, sideways, step through photos.
+    @State private var swipe = SwipeTracker()
+
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                picture
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(16)
-                HStack {
-                    stepButton(-1, systemImage: "chevron.left", label: "Newer")
-                    Spacer()
-                    stepButton(1, systemImage: "chevron.right", label: "Older")
-                }
-                .padding(.horizontal, 12)
+        ZStack {
+            picture
+                .scaleEffect(zoom)
+                .offset(pan)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(16)
+                .clipped()
+                .contentShape(.rect)
+                .gesture(magnify.simultaneously(with: drag))
+                .onTapGesture(count: 2) { toggleZoom() }
+            HStack {
+                stepButton(-1, systemImage: "chevron.left", label: "Newer")
+                Spacer()
+                stepButton(1, systemImage: "chevron.right", label: "Older")
             }
-            bar
+            .padding(.horizontal, 12)
         }
         .background(.background)
+        .toolbar { toolbar }
         .focusable()
         .focused($isFocused)
         .focusEffectDisabled()
-        .onAppear { isFocused = true }
+        .onAppear {
+            isFocused = true
+            swipe.start { offset in _ = step(offset) }
+        }
+        .onChange(of: photo) {
+            // The handler sees this photo, not the one shown when it began.
+            swipe.onSwipe = { offset in _ = step(offset) }
+        }
+        .onChange(of: zoom) { swipe.isZoomed = zoom > 1 }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
         .onKeyPress(.space) { close(); return .handled }
         .onKeyPress(.escape) { close(); return .handled }
+        // Escape reaches here whatever holds the focus.
+        .onExitCommand(perform: close)
         .task(id: photo) { await load() }
         .onDisappear {
+            swipe.stop()
             player?.pause()
             fetchingVideo?.cancel()
         }
+    }
+
+    /// The photo's name and when it was taken in the middle of the toolbar,
+    /// its actions and Close at the end, where the grid's own controls were.
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            VStack(spacing: 1) {
+                Text(photo.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(details)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
+            .frame(maxWidth: 380)
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Copy", systemImage: "doc.on.doc") { library.copy(photo, on: deviceId) }
+                .help("Copy")
+            Button("Save to \(DownloadFolder.shared.displayName)", systemImage: "arrow.down.circle") {
+                library.save(photo, on: deviceId)
+            }
+            .help("Save to \(DownloadFolder.shared.displayName)")
+            if library.savedCopy(of: photo) != nil {
+                Button("Show in Finder", systemImage: "folder") { library.showInFinder(photo) }
+                    .help("Show in Finder")
+            }
+            Button("Open", systemImage: "arrow.up.forward.app") { library.open(photo, on: deviceId) }
+                .help("Open in its app")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button("Close", systemImage: "xmark", action: close)
+                .keyboardShortcut(.cancelAction)
+                .help("Back to Photos (Esc)")
+        }
+    }
+
+    /// "Thursday, 17 December 2026 at 9:19 AM · 411 kB · 2 of 2,361".
+    private var details: String {
+        var parts = [photo.modified.formatted(date: .complete, time: .shortened),
+                     photo.size.formatted(.byteCount(style: .file))]
+        if let index { parts.append(String(localized: "\((index + 1).formatted()) of \(photos.count.formatted())")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var magnify: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in zoom = min(6, max(1, zoomAtStart * value.magnification)) }
+            .onEnded { _ in
+                zoomAtStart = zoom
+                if zoom <= 1.01 { resetZoom() }
+            }
+    }
+
+    /// Moves a zoomed photo; nothing at fit size.
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                guard zoom > 1 else { return }
+                pan = CGSize(width: panAtStart.width + value.translation.width,
+                             height: panAtStart.height + value.translation.height)
+            }
+            .onEnded { _ in panAtStart = pan }
+    }
+
+    private func toggleZoom() {
+        withAnimation(.easeOut(duration: 0.2)) {
+            if zoom > 1 { resetZoom() } else { zoom = 2.5; zoomAtStart = 2.5 }
+        }
+    }
+
+    private func resetZoom() {
+        zoom = 1
+        zoomAtStart = 1
+        pan = .zero
+        panAtStart = .zero
     }
 
     @ViewBuilder
@@ -105,43 +209,6 @@ struct PhotoViewer: View {
         return photo.isVideo ? Text("Video, \(date)") : Text("Photo, \(date)")
     }
 
-    private var bar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(photo.name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text("\(photo.modified.formatted(date: .complete, time: .shortened)) · \(photo.size.formatted(.byteCount(style: .file)))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 8)
-            if let index {
-                Text("\((index + 1).formatted()) of \(photos.count.formatted())")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            Group {
-                Button("Copy", systemImage: "doc.on.doc") { library.copy(photo, on: deviceId) }
-                Button("Save to \(DownloadFolder.shared.displayName)", systemImage: "arrow.down.circle") {
-                    library.save(photo, on: deviceId)
-                }
-                if library.savedCopy(of: photo) != nil {
-                    Button("Show in Finder", systemImage: "folder") { library.showInFinder(photo) }
-                }
-                Button("Open", systemImage: "arrow.up.forward.app") { library.open(photo, on: deviceId) }
-                Button("Back to Photos", systemImage: "square.grid.2x2", action: close)
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.borderless)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .overlay(alignment: .top) { Divider() }
-    }
-
     private func stepButton(_ offset: Int, systemImage: String, label: LocalizedStringKey) -> some View {
         Button {
             _ = step(offset)
@@ -172,6 +239,7 @@ struct PhotoViewer: View {
     /// Fetches the whole photo and shrinks it to screen size, off the main
     /// thread. Videos wait for Play.
     private func load() async {
+        resetZoom()
         image = nil
         fetchingVideo?.cancel()
         fetchingVideo = nil
@@ -212,5 +280,61 @@ struct PhotoViewer: View {
         } catch {
             problem = error.localizedDescription
         }
+    }
+}
+
+
+/// Two-finger swipes sideways on the trackpad, seen through the window's
+/// scroll events: SwiftUI has no swipe gesture on the Mac. One step per
+/// swipe, not per event, and not while the photo is zoomed (then the
+/// fingers move it).
+@MainActor
+final class SwipeTracker {
+    var onSwipe: (Int) -> Void = { _ in }
+    var isZoomed = false
+    private var monitor: Any?
+    private var travel: CGFloat = 0
+    private var stepped = false
+    private static let distance: CGFloat = 60
+
+    func start(_ onSwipe: @escaping (Int) -> Void) {
+        self.onSwipe = onSwipe
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            // Only plain values cross into the main actor; the event stays here.
+            let precise = event.hasPreciseScrollingDeltas
+            let phase = event.phase.rawValue
+            let (dx, dy) = (event.scrollingDeltaX, event.scrollingDeltaY)
+            let consumed = MainActor.assumeIsolated {
+                self?.handle(precise: precise, phase: NSEvent.Phase(rawValue: phase), dx: dx, dy: dy) ?? false
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    /// Whether the event was a sideways swipe, used up here.
+    private func handle(precise: Bool, phase: NSEvent.Phase, dx: CGFloat, dy: CGFloat) -> Bool {
+        guard precise, !isZoomed else { return false }
+        if phase == .began {
+            travel = 0
+            stepped = false
+        }
+        guard abs(dx) > abs(dy) || travel != 0 else { return false }
+        if phase == .changed || phase == .began {
+            travel += dx
+            if !stepped, abs(travel) > Self.distance {
+                stepped = true
+                // Fingers moving left bring in the next (older) photo.
+                onSwipe(travel < 0 ? 1 : -1)
+            }
+        }
+        if phase == .ended || phase == .cancelled { travel = 0 }
+        // The momentum after a swipe is the swipe's too.
+        return true
     }
 }

@@ -133,7 +133,7 @@ private struct PhoneDriveSection: View {
                     switch state {
                     case .mounted:
                         Button("Eject") { files.eject(device.id) }
-                            .glassButton()
+                            .buttonStyle(.bordered)
                         Button("Open in Finder") { files.showInFinder(device.id) }
                             .buttonStyle(.borderedProminent)
                     case .ejected, .failed:
@@ -141,12 +141,12 @@ private struct PhoneDriveSection: View {
                             .buttonStyle(.borderedProminent)
                     case .turnedOff:
                         Button("Turn On") { files.isEnabled = true }
-                            .glassButton()
+                            .buttonStyle(.bordered)
                     case .phoneFilesOff:
                         EmptyView()
                     case .hiddenFromFinder:
                         Button("Show in Finder") { files.setShowsInFinder(true, for: device.id) }
-                            .glassButton()
+                            .buttonStyle(.bordered)
                     case .mounting:
                         // The title beside it says "Mounting…".
                         ProgressView().controlSize(.small)

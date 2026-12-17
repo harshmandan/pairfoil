@@ -15,10 +15,12 @@ import UniformTypeIdentifiers
 struct PhotoImage: View {
     let url: URL?
     let isVideo: Bool
+    /// Fill crops to the frame; fit shows the whole photo at its own shape.
+    var contentMode: ContentMode = .fill
 
     var body: some View {
         if let url, let image = ThumbnailImages.image(at: url) {
-            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            Image(nsImage: image).resizable().aspectRatio(contentMode: contentMode)
         } else {
             Rectangle()
                 .fill(.quaternary)

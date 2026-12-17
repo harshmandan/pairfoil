@@ -319,6 +319,7 @@ struct GlassPage<Content: View>: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
+        .pageScrollEdge()
     }
 }
 

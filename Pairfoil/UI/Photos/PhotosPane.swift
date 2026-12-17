@@ -149,6 +149,7 @@ private struct PhotoGalleryView: View {
                 .padding(.bottom, Self.margin)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .pageScrollEdge()
             .focusable()
             .focused($isGridFocused)
             .focusEffectDisabled()
@@ -239,8 +240,14 @@ private struct PhotoGalleryView: View {
 
     // MARK: - Toolbar
 
+    /// The album and zoom, for the grid; a photo shown large has its own.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if viewing == nil { gridToolbar }
+    }
+
+    @ToolbarContentBuilder
+    private var gridToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
                 Picker("Album", selection: $gallery.albumID) {
@@ -362,7 +369,9 @@ private struct PhotoGalleryView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
         if !gallery.photos.isEmpty || gallery.batch != nil || !gallery.lastSaved.isEmpty {
-            bar.overlay(alignment: .top) { Divider() }
+            // The same blurred backing as the toolbar's, with the grid
+            // passing under it, rather than a line over bare background.
+            bar.background(.bar)
         }
     }
 
@@ -421,9 +430,24 @@ private struct GalleryCell: View {
     @State private var isHovering = false
 
     var body: some View {
+        // Each photo whole, at its own shape, centred in its square as
+        // Photos shows them; the rings and badges sit on the photo itself.
         Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay { PhotoImage(url: thumbnail, isVideo: photo.isVideo) }
+            .overlay { picture }
+            .contentShape(.rect)
+            .onHover { isHovering = $0 }
+            .task(id: photo) {
+                thumbnail = await gallery.thumbnail(for: photo)
+            }
+            .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
+            .accessibilityElement()
+            .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
+            .accessibilityAddTraits(isSelected ? [.isImage, .isSelected] : .isImage)
+    }
+
+    private var picture: some View {
+        PhotoImage(url: thumbnail, isVideo: photo.isVideo, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 3, style: .continuous))
             .overlay {
                 if photo.isVideo { VideoDurationBadge(url: thumbnail) }
@@ -441,17 +465,11 @@ private struct GalleryCell: View {
             .overlay(alignment: .topLeading) {
                 if isSelected || isSelecting || isHovering {
                     SelectRing(isSelected: isSelected, toggle: toggle)
+                        .transition(.opacity)
                 }
             }
-            .contentShape(.rect)
-            .onHover { isHovering = $0 }
-            .task(id: photo) {
-                thumbnail = await gallery.thumbnail(for: photo)
-            }
-            .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
-            .accessibilityElement()
-            .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
-            .accessibilityAddTraits(isSelected ? [.isImage, .isSelected] : .isImage)
+            // The ring fades in and out with the pointer.
+            .animation(.easeOut(duration: 0.15), value: isHovering)
     }
 }
 

@@ -70,3 +70,47 @@ struct PageTitle<Subtitle: View>: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+extension View {
+    /// On a page's scroll view: once it's scrolled, a soft blur under the
+    /// toolbar, fading out downward, so what passes beneath the page's
+    /// header doesn't read through it. Nothing at the top, as native apps.
+    /// The system's own scroll edge effect didn't show on these pages.
+    func pageScrollEdge() -> some View {
+        modifier(PageScrollEdge())
+    }
+}
+
+private struct PageScrollEdge: ViewModifier {
+    @State private var isScrolled = false
+    /// How far below the toolbar the blur fades out.
+    private static let fade: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
+                isScrolled = scrolled
+            }
+            .overlay(alignment: .top) {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        Rectangle()
+                            .fill(.bar)
+                            .mask {
+                                LinearGradient(stops: [.init(color: .black, location: 0),
+                                                       .init(color: .black, location: 0.55),
+                                                       .init(color: .clear, location: 1)],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                            .frame(height: proxy.safeAreaInsets.top + Self.fade)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea(edges: .top)
+                }
+                .opacity(isScrolled ? 1 : 0)
+                .animation(.easeOut(duration: 0.15), value: isScrolled)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+    }
+}

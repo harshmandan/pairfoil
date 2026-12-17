@@ -475,6 +475,32 @@ struct PhotoGalleryTests {
         #expect(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty)
     }
 
+    /// A thumbnail that scrolled away stops its download; opening the photo
+    /// right then must fetch it, not share in the cancelling.
+    @Test(.timeLimit(.minutes(1))) func openingAPhotoWhoseFetchWasJustCancelledFetchesItAgain() async throws {
+        let phone = FakeGalleryPhone()
+        let item = photo(10, "a.png")
+        await phone.setContents(item.path, Data("whole".utf8))
+        await phone.setSlow(item.path)
+        await phone.startLingering()
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = PhotoLibrary(source: phone, cache: PhotoCache(root: root, deviceId: "phone"))
+
+        let first = Task { try await library.file(for: item) }
+        try await Task.sleep(for: .milliseconds(50))
+        first.cancel()
+        for _ in 0..<400 where await phone.cancelledDownloads == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        await phone.setFast(item.path)
+
+        let second = Task { try await library.file(for: item) }
+        try await Task.sleep(for: .milliseconds(50))
+        await phone.stopLingering()
+        let url = try await second.value
+        #expect(try Data(contentsOf: url) == Data("whole".utf8))
+        await #expect(throws: CancellationError.self) { try await first.value }
+    }
+
     // MARK: - The thumbnail queue
 
     @Test func theNewestRequestGoesFirstAndCancelledOnesLeave() async throws {

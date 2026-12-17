@@ -113,25 +113,21 @@ private struct PhotoGalleryView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if gallery.photos.isEmpty {
-            if gallery.isRefreshing {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text(listingText ?? String(localized: "Looking for photos…"))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ContentUnavailableView {
-                    Label("No Photos", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text(gallery.problem ?? String(localized: "No photos or videos in \(gallery.album.name) on \(device.name). Photos shows only what's stored on the phone, not what's only in a cloud library."))
-                } actions: {
-                    Button("Choose Folders…") { isChoosingFolders = true }
-                }
+        if gallery.isRefreshing {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text(listingText ?? String(localized: "Looking for photos…"))
+                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            grid
+            ContentUnavailableView {
+                Label("No Photos", systemImage: "photo.on.rectangle")
+            } description: {
+                Text(gallery.problem ?? String(localized: "No photos or videos in \(gallery.album.name) on \(device.name). Photos shows only what's stored on the phone, not what's only in a cloud library."))
+            } actions: {
+                Button("Choose Folders…") { isChoosingFolders = true }
+            }
         }
     }
 

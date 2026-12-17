@@ -75,6 +75,7 @@ final class GlassMenuController: NSObject {
     }
 
     private let appModel: PairfoilAppModel
+    private let icon: MenuBarIconState
     private let statusItem: NSStatusItem
     private let state = GlassMenuState()
     private lazy var glassPanel = makePanel()
@@ -99,6 +100,7 @@ final class GlassMenuController: NSObject {
 
     private init(appModel: PairfoilAppModel) {
         self.appModel = appModel
+        icon = MenuBarIconState(appModel: appModel)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         statusItem.autosaveName = "PairfoilGlassMenu"
@@ -119,7 +121,7 @@ final class GlassMenuController: NSObject {
         // doesn't see. Its key alone: every write anywhere in the app used
         // to redraw the icon.
         batteryObserver = DefaultsKeyObserver(key: MenuBarIcon.batterySettingKey) { [weak self] in
-            self?.renderIcon()
+            self?.icon.readSetting()
         }
         // Once a swipe to another desktop has slid it away, it's closed
         // there too, so it isn't waiting on the old desktop.
@@ -210,15 +212,11 @@ final class GlassMenuController: NSObject {
 
     private func renderIcon() {
         guard let button = statusItem.button else { return }
-        let showsBattery = UserDefaults.standard.bool(forKey: MenuBarIcon.batterySettingKey)
-        let image = MenuBarIcon.cachedImage(count: appModel.waitingCount,
-                                            isConnected: !appModel.connectedDevices.isEmpty,
-                                            battery: showsBattery ? appModel.primaryDevice?.batteryPercent : nil,
-                                            isPaused: PairfoilPause.shared.isPaused)
+        let look = icon.look
+        let image = MenuBarIcon.cachedImage(count: look.count, isConnected: look.isConnected,
+                                            battery: look.battery, isPaused: look.isPaused)
         if button.image !== image { button.image = image }
-        // Says where a drop on the icon will go.
-        let title = MenuBarDropState.shared.targetName.map { String(localized: "Send to \($0)") } ?? ""
-        if button.title != title { button.title = title }
+        if button.title != look.title { button.title = look.title }
     }
 
     // MARK: - Opening and closing

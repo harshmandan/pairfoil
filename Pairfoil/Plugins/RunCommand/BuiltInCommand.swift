@@ -185,9 +185,8 @@ struct SystemMacControls: MacControls {
     }
 
     func lockScreen() -> Bool {
-        guard allowed("lock"), let lock = Self.lockScreenImmediate else { return false }
-        _ = lock()
-        return true
+        guard allowed("lock") else { return false }
+        return ScreenLock.lock()
     }
 
     func sleepDisplay() -> Bool {
@@ -249,16 +248,6 @@ struct SystemMacControls: MacControls {
     }
 
     // MARK: Helpers
-
-    private typealias LockScreen = @convention(c) () -> Int32
-
-    /// The lock that Control-Command-Q uses. Private, but it needs no
-    /// permission, unlike pressing those keys or scripting the menu.
-    private static let lockScreenImmediate: LockScreen? = {
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
-              let symbol = dlsym(handle, "SACLockScreenImmediate") else { return nil }
-        return unsafeBitCast(symbol, to: LockScreen.self)
-    }()
 
     private static let pmsetPath = "/usr/bin/pmset"
 

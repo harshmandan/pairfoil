@@ -1,14 +1,14 @@
 # Roadmap
 
-What Tether does today, what's being built next, and what isn't possible.
+What Pairfoil does today, what's being built next, and what isn't possible.
 
-Everything here works with the regular **KDE Connect** app on Android from Google Play or F-Droid. Tether never needs a custom phone app, so features that would need one are listed under [Not possible](#not-possible) rather than promised.
+Everything here works with the regular **KDE Connect** app on Android from Google Play or F-Droid. Pairfoil never needs a custom phone app, so features that would need one are listed under [Not possible](#not-possible) rather than promised.
 
-Planned features have no dates. Ideas and bug reports are welcome in [Issues](https://github.com/subhashhhhhh/Tether/issues).
+Planned features have no dates. Ideas and bug reports are welcome in [Issues](https://github.com/harshmandan/pairfoil/issues).
 
 ## Available now
 
-As of Tether 1.9.1.
+As of Pairfoil 1.9.1.
 
 ### Connecting
 - [x] Finds your phone automatically on the same Wi-Fi, including networks that block broadcasts (through Bonjour), and reconnects within seconds when it rejoins
@@ -17,15 +17,15 @@ As of Tether 1.9.1.
 - [x] Pairing with certificate pinning, so only your phone can connect as your phone
 - [x] A phone that forgot the Mac (after reinstalling KDE Connect, say) can ask to pair again
 - [x] Several phones or tablets at once
-- [x] Notices within about 15 seconds when a phone leaves Wi-Fi or goes out of range
+- [x] Notices within about 35 seconds when a phone leaves Wi-Fi or goes out of range
 
 ### Notifications and calls
 - [x] Phone notifications in macOS Notification Center
 - [x] Reply to messages (SMS, WhatsApp, Telegram, Signal and others) from the banner
 - [x] Dismissing on the Mac dismisses on the phone
-- [x] Pictures from notifications, such as a sender's photo, in banners and in Tether's list
+- [x] Pictures from notifications, such as a sender's photo, in banners and in Pairfoil's list
 - [x] No duplicate WhatsApp alerts while WhatsApp for Mac is running; clicking a WhatsApp notification opens it
-- [x] **Copy verification codes.** Sign-in codes in notifications get a Copy Code button in the banner and in Tether, with an option to copy them automatically
+- [x] **Copy verification codes.** Sign-in codes in notifications get a Copy Code button in the banner and in Pairfoil, with an option to copy them automatically
 - [x] Incoming calls in a floating card with the caller's name and photo and a **Silence** button, which becomes an on-call pill with a timer
 - [x] Missed call notifications
 - [x] Pauses what's playing on the Mac during a call, and resumes it afterwards
@@ -38,11 +38,12 @@ As of Tether 1.9.1.
 
 ### Files and clipboard
 - [x] Send files by dropping them on the window or the menu bar popover
-- [x] **Share › Tether** in Finder, Photos, Safari and other apps, with a chooser when several phones are connected
+- [x] **Share › Pairfoil** in Finder, Photos, Safari and other apps, with a chooser when several phones are connected
 - [x] Several files at once, of any size
 - [x] Files from the phone land in Downloads, with progress
 - [x] Clipboard sync both ways (text)
 - [x] **Your phone as a drive.** While it's connected, the phone is mounted in Finder as a drive named after it, with an eject button. Files are read from the phone as you open them, so videos play right away. Works over Wi-Fi and Tailscale, with an optional ADB mode, and needs no administrator password or system extension. Eject and mount it from the Files tab.
+- [x] **Recent photos in the menu bar.** The phone's newest photos and screenshots as thumbnails, as on a Chromebook's Phone Hub. Click for a larger look; copy, save, open or drag one out. Turn it on in Settings › General.
 
 ### Media and controls
 - [x] See what's playing on the phone, with album art and playback controls
@@ -58,12 +59,16 @@ As of Tether 1.9.1.
 - [x] Run commands you set up on the Mac from the phone
 - [x] Run your Mac Shortcuts from the phone (optional)
 
+### Using your Mac as the phone's keyboard and mouse
+- [x] **Type on your phone from the Mac keyboard**, with KDE Connect's keyboard on the phone: text, Return, Delete, arrows, shortcuts and paste
+- [x] **Move the phone's pointer from the Mac** in a trackpad panel: drag, tap, hold to drag, right click and scroll, with KDE Connect's mouse receiver on the phone
+
 ### The app
 - [x] Menu bar popover and a main window, with Liquid Glass on macOS 26 and translucent materials on macOS 15
 - [x] Light and Dark mode, accent colour, and a Reduce Motion setting
 - [x] Lock the Mac when your phone leaves (optional)
 - [x] Updates itself, after checking each update's signature
-- [x] Homebrew install: `brew install --cask subhashhhhhh/tether/tether`
+- [x] Homebrew install: `brew install --cask harshmandan/pairfoil/pairfoil`
 - [x] Apple Silicon and Intel, macOS 15 Sequoia or later
 
 ## Planned
@@ -76,7 +81,7 @@ As of Tether 1.9.1.
 ### Later
 - [ ] **Widgets.** Battery and what's playing on the desktop and in Notification Center.
 - [ ] **Search messages in Spotlight.**
-- [ ] **Type on your phone from the Mac keyboard**, using KDE Connect's keyboard on the phone.
+- [ ] **Share the Mac's mouse and keyboard with the phone** at a screen edge, as KDE's shareinputdevices does: push the pointer off the edge and it carries on onto the phone. Needs an event tap on the Mac's real mouse and keyboard, which takes Input Monitoring permission on top of Accessibility.
 - [ ] **Phone as a drawing tablet**, with pressure, using KDE Connect's Digitizer.
 - [ ] **Every player on the Mac on your phone.** macOS reports one Now Playing app at a time; showing Safari and a second browser side by side needs undocumented per-app functions that may not be reachable.
 - [ ] **Keep messages on the Mac** so Messages opens instantly instead of fetching from the phone each launch.
@@ -91,6 +96,6 @@ These would need features the KDE Connect Android app doesn't have, or that macO
 - **Show Mac notifications on the phone.** macOS doesn't let apps read other apps' notifications.
 - **Seek in a Safari video from the phone.** Safari ignores seeking from other apps; play, pause and skip work.
 - **Answer or decline calls from the Mac.** KDE Connect for Android can only silence the ringer, and call audio would stay on the phone anyway.
-- **Android app icons in notifications.** The phone sends a notification's picture but not the app's icon, and macOS always shows Tether's icon in the corner of a banner. Fetching icons online is off the table, since Tether doesn't use the internet.
+- **Android app icons in notifications.** The phone sends a notification's picture but not the app's icon, and macOS always shows Pairfoil's icon in the corner of a banner. Fetching icons online is off the table, since Pairfoil doesn't use the internet.
 - **Send the phone's clipboard automatically.** Since Android 10, apps in the background can't read the clipboard, so KDE Connect only sends it when you tap its "Send clipboard" button or tile. The Mac's clipboard still reaches the phone automatically.
 - **Clipboard images and files.** KDE Connect's clipboard sync is text only. Use Share or drag and drop instead.

@@ -8,11 +8,11 @@ ios
 
 ## Users
 
-People who own an Android phone and use a Mac day to day, and want the two to work together the way an iPhone and a Mac do: phone notifications, texts, files and the clipboard on the Mac without picking up the phone. Most of the time Tether runs in the background; people glance at the menu bar, act on a notification or drop a file, and get back to work. They are not expected to know KDE Connect, networking or certificates.
+People who own an Android phone and use a Mac day to day, and want the two to work together the way an iPhone and a Mac do: phone notifications, texts, files and the clipboard on the Mac without picking up the phone. Most of the time Pairfoil runs in the background; people glance at the menu bar, act on a notification or drop a file, and get back to work. They are not expected to know KDE Connect, networking or certificates.
 
 ## Product Purpose
 
-Tether is a native macOS companion for Android phones, built on the KDE Connect protocol. It mirrors notifications (with inline replies), syncs SMS conversations, shares files and the clipboard both ways, controls phone media and volume, rings or locks the phone, lets the phone act as a trackpad and presentation remote, and runs Mac shell commands the user has set up, triggered from the phone. Success is the phone feeling like part of the Mac: connected without thought, quick to act on, and invisible when idle.
+Pairfoil is a native macOS companion for Android phones, built on the KDE Connect protocol. It mirrors notifications (with inline replies), syncs SMS conversations, shares files and the clipboard both ways, controls phone media and volume, rings the phone, lets the phone act as a trackpad and presentation remote, and runs Mac shell commands the user has set up, triggered from the phone. Success is the phone feeling like part of the Mac: connected without thought, quick to act on, and invisible when idle.
 
 ## Positioning
 
@@ -32,13 +32,14 @@ A fully native Swift/SwiftUI client with no third-party dependencies, about 1.5 
 - Must stay compatible with the stock KDE Connect Android app (protocol v8). No custom phone app; features are bounded by what that protocol and app support.
 - Pure Swift and SwiftUI on Apple frameworks; no third-party dependencies or runtimes. Keep the app small and idle-cheap.
 - Local-only: peer-to-peer TLS on the local network, devices pinned by certificate fingerprint. No cloud, accounts, relays or telemetry.
+- Unpairing forgets everything stored for that phone (contacts, texts and their attachments, notifications and their pictures, clipboard history, its settings and its drive), whether it's unpaired on the Mac or on the phone.
 - Terminology: devices are "paired" (trusted) or "nearby" (discovered, unpaired); "Find Phone" rings the phone; "Commands" are user-defined Mac shell commands the phone can trigger.
 - Undecided: code signing and notarization; any platform beyond macOS.
 
 ## Brand Commitments
 
-- Name: Tether.
-- App icon and menu bar marks in `Design/` and `Tether/Assets.xcassets`: two interlocking rings (connected) and a severed link (disconnected), monochrome template images in the menu bar. The icon uses a deep-blue-to-cyan palette.
+- Name: Pairfoil.
+- App icon and menu bar marks in `Design/` and `Pairfoil/Assets.xcassets`: two interlocking rings (connected) and a severed link (disconnected), monochrome template images in the menu bar. The icon uses a deep-blue-to-cyan palette.
 - License: GPL-2.0, matching the KDE Connect ecosystem.
 
 ## Evidence on Hand

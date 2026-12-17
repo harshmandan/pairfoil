@@ -1,0 +1,16 @@
+// Debug signing.
+//
+// Xcode signs Debug builds ad hoc by default, which gives every build a new
+// code identity, so macOS asks again for privacy permissions (Local Network,
+// network volumes, Accessibility) after each rebuild. To keep the answers,
+// sign Debug builds with the release certificate instead: create
+// Config/Debug.local.xcconfig (git-ignored) containing
+//
+//   CODE_SIGN_STYLE = Manual
+//   CODE_SIGN_IDENTITY = Pairfoil Self-Signed
+//   DEVELOPMENT_TEAM =
+//
+// See docs/signing.md for the certificate. Without that file, builds stay ad hoc.
+
+CODE_SIGN_STYLE = Automatic
+#include? "Debug.local.xcconfig"

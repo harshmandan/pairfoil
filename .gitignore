@@ -17,3 +17,10 @@ dist/
 # Local design and marketing work, kept out of the repository
 Design/
 marketing/
+
+# Local signing override (see Config/Debug.xcconfig)
+Config/*.local.xcconfig
+
+# Claude Code: agent worktrees and local settings
+.claude/worktrees/
+.claude/settings.local.json

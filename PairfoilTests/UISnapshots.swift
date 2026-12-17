@@ -648,8 +648,11 @@ private struct GlassMenuCapture<Menu: View>: View {
                 BusyDesktop(dark: dark)
             }
             VStack(spacing: 0) {
+                // PAIRFOIL_NO_MENU_BAR: the wallpaper shows there instead,
+                // for the pictures in Settings › Menu Style.
                 Rectangle()
-                    .fill(.bar)
+                    .fill(ProcessInfo.processInfo.environment["PAIRFOIL_NO_MENU_BAR"] == nil
+                          ? AnyShapeStyle(.bar) : AnyShapeStyle(.clear))
                     .frame(height: Self.menuBar)
                 menu.defaultAppStorage(Self.store)
             }

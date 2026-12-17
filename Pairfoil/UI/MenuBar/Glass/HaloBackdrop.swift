@@ -82,6 +82,11 @@ final class FeatheredEffectView: NSVisualEffectView {
     /// grey band over a sharp desktop.
     var cardShapes: [GlassCardShape]? { didSet { if cardShapes != oldValue { updateMask() } } }
     private var maskedSize: CGSize = .zero
+    /// How far the column's blur reaches past the cards, its corners, and
+    /// where it stops above the window's bottom, under the bottom bar.
+    static let columnMargin: CGFloat = 14
+    static let columnRadius: CGFloat = 30
+    static let columnBottomGap: CGFloat = 8
 
     override func layout() {
         super.layout()
@@ -92,12 +97,19 @@ final class FeatheredEffectView: NSVisualEffectView {
         maskedSize = bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
         if let cardShapes {
-            // Flipped: the cards report frames from the top, as SwiftUI does.
-            maskImage = NSImage(size: bounds.size, flipped: true) { _ in
+            // One rounded area round all the cards, the headers and gaps
+            // between them too, as Notification Center blurs its whole
+            // column: blurring only the cards left the headers on a sharp
+            // desktop. Flipped: the cards report frames from the top.
+            let size = bounds.size
+            maskImage = NSImage(size: size, flipped: true) { _ in
+                guard let union = cardShapes.map(\.rect).reduce(nil, { $0?.union($1) ?? $1 }) else { return true }
+                let margin = Self.columnMargin
+                let rect = NSRect(x: union.minX - margin, y: union.minY - margin,
+                                  width: union.width + margin * 2,
+                                  height: max(size.height - Self.columnBottomGap, union.maxY + margin) - (union.minY - margin))
                 NSColor.black.setFill()
-                for shape in cardShapes {
-                    NSBezierPath(roundedRect: shape.rect, xRadius: shape.radius, yRadius: shape.radius).fill()
-                }
+                NSBezierPath(roundedRect: rect, xRadius: Self.columnRadius, yRadius: Self.columnRadius).fill()
                 return true
             }
             return

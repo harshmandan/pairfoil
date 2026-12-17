@@ -569,12 +569,17 @@ struct GlassNotificationsSection: View {
     let scope: PopoverScope
     let open: (DeviceViewModel, DeviceSection) -> Void
     @Environment(\.glassMenuOpenings) private var openings
+    /// Every notification, not just the first few, until the menu closes.
+    @State private var showsAll = false
     @State private var expanded: String?
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
         // Each opening starts with every card closed; what was typed stays.
-        content.onChange(of: openings) { expanded = nil }
+        content.onChange(of: openings) {
+            expanded = nil
+            showsAll = false
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -601,8 +606,22 @@ struct GlassNotificationsSection: View {
                 GlassEmptyStackIcon()
             }
         }
-        ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
+        let shown = showsAll ? all : Array(all.prefix(MenuBarFeed.rowsShown))
+        ForEach(shown, id: \.item.id) { device, item in
             card(item, on: device)
+        }
+        if all.count > shown.count {
+            // As Notification Center's: the rest, a click away.
+            Button {
+                withAnimation(GlassNotificationCard.animation) { showsAll = true }
+            } label: {
+                let more = all.count - shown.count
+                Text(more == 1 ? String(localized: "1 more notification") : String(localized: "\(more) more notifications"))
+                    .glassBarItem()
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
         }
         }
     }

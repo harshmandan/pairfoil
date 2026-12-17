@@ -66,6 +66,8 @@ struct PopoverMessageRow: View {
                                                                      snippet: item.snippet),
                        accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
                        alignment: .top,
+                       // Room for the hover pills under two lines of text.
+                       verticalPadding: 8,
                        action: open) {
                 HStack(alignment: .top, spacing: 10) {
                     InitialsAvatar(name: item.title, size: PopoverMetrics.iconSize, photo: item.photo,
@@ -200,6 +202,7 @@ struct PopoverNotificationRow: View {
                        accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
                        accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
                        alignment: item.code == nil ? .center : .top,
+                       verticalPadding: 8,
                        action: open) {
                 // Centred beside two lines; at the top once a code button
                 // makes the row taller.
@@ -225,7 +228,7 @@ struct PopoverNotificationRow: View {
             .overlay(alignment: .topTrailing) {
                 if showsDismiss {
                     PopoverDismissButton(action: dismiss)
-                        .offset(x: PopoverDismissButton.size / 2 - 2, y: -PopoverDismissButton.size / 2 + 5)
+                        .offset(x: PopoverDismissButton.size / 2, y: -PopoverDismissButton.size / 2 + 3)
                         .transition(.opacity)
                 }
             }

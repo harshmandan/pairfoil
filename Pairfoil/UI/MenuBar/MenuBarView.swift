@@ -66,10 +66,6 @@ struct MenuBarView: View {
         MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
     }
 
-    private var moreActions: PopoverMoreActions {
-        PopoverMoreActions(pairPhone: pairPhone, openPairfoil: openMainWindow, openSettings: openSettings)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: PopoverMetrics.sectionSpacing) {
             // Each section is a view of its own that reads only what it
@@ -80,18 +76,17 @@ struct MenuBarView: View {
             if showsTabs {
                 tabbed
             } else if let device = appModel.primaryDevice {
-                onePhone(device, moreInHeader: true)
+                onePhone(device)
             } else if let problem = appModel.identityProblem {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         PopoverIdentityProblem(message: problem)
                     }
-                    more
                 }
                 .staggeredEntrance(1)
             } else if let away = appModel.offlineDevices.first {
                 Group {
-                    PopoverPhoneHeader(device: away, tint: tint(for: away)) { open(.overview, on: away) } trailing: { more }
+                    PopoverPhoneHeader(device: away, tint: tint(for: away)) { open(.overview, on: away) } trailing: { EmptyView() }
                     PopoverPauseBanner()
                 }
                 .staggeredEntrance(1)
@@ -110,6 +105,10 @@ struct MenuBarView: View {
                     }
                 }
                 .staggeredEntrance(1)
+            }
+            if hasPhoneOrProblem {
+                appItems
+                    .staggeredEntrance(2)
             }
         }
         .padding(PopoverMetrics.padding)
@@ -144,6 +143,7 @@ struct MenuBarView: View {
             .accessibilityHidden(true)
         }
         .environment(\.popoverFocus, $focus)
+        .environment(\.menuIsClassic, true)
         .onPreferenceChange(MenuRowOrder.self) { order in
             MainActor.assumeIsolated { rowOrder = order }
         }
@@ -201,10 +201,10 @@ struct MenuBarView: View {
     /// One phone: its header, the pause banner, its quick actions, the
     /// separator, and its sections.
     @ViewBuilder
-    private func onePhone(_ device: DeviceViewModel, moreInHeader: Bool) -> some View {
+    private func onePhone(_ device: DeviceViewModel) -> some View {
         Group {
             PopoverPhoneHeader(device: device, tint: tint(for: device)) { open(.overview, on: device) } trailing: {
-                if moreInHeader { more }
+                EmptyView()
             }
             PopoverPauseBanner()
             PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
@@ -221,13 +221,10 @@ struct MenuBarView: View {
     /// merged sections, or one phone's panel.
     @ViewBuilder
     private var tabbed: some View {
-        HStack(spacing: 8) {
-            tabPicker
-            more
-        }
-        .staggeredEntrance(1)
+        tabPicker
+            .staggeredEntrance(1)
         if let device = shownDevice {
-            onePhone(device, moreInHeader: false)
+            onePhone(device)
         } else {
             Group {
                 PopoverPauseBanner()
@@ -296,8 +293,30 @@ struct MenuBarView: View {
         }
     }
 
-    private var more: some View {
-        PopoverMoreMenu(canPause: appModel.canPause, actions: moreActions)
+    /// Everything but the no-phone screen, which has its own list.
+    private var hasPhoneOrProblem: Bool {
+        showsTabs || appModel.primaryDevice != nil || appModel.identityProblem != nil
+            || !appModel.offlineDevices.isEmpty
+    }
+
+    /// The app's own items at the end, as a menu's: what the ⋯ button
+    /// held, now that the content above is grey on hover and these blue.
+    private var appItems: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PopoverSeparator().padding(.bottom, 5)
+            if let release = UpdateController.shared.availableRelease {
+                MenuRow(title: String(localized: "Update to Pairfoil \(release.version.description)…")) {
+                    UpdateController.shared.showWindow()
+                }
+            }
+            if KeepAwake.shared.isOn {
+                MenuRow(title: String(localized: "Let This Mac Sleep")) { KeepAwake.shared.turnOff() }
+            }
+            MenuRow(title: String(localized: "Open Pairfoil"), shortcut: "o", action: openMainWindow)
+            // ⌘, and ⌘Q are the popover's own keys (below); drawn here only.
+            MenuRow(title: String(localized: "Settings…"), detail: "⌘,", action: openSettings)
+            MenuRow(title: String(localized: "Quit Pairfoil"), detail: "⌘Q") { NSApp.terminate(nil) }
+        }
     }
 
     private func tint(for device: DeviceViewModel) -> Color {

@@ -72,25 +72,18 @@ struct GeneralSettings: View {
             SettingControlRow(icon: "menubar.rectangle", color: .blue,
                               text: SettingRowText(title: Text("Menu Style"),
                                                    description: Text("Glass cards, or the classic menu"))) {
-                Picker("Menu Style", selection: $menuStyle) {
-                    Text("Glass").tag(MenuStyle.glass)
-                    Text("Classic").tag(MenuStyle.classic)
-                }
-                .labelsHidden()
-                .fixedSize()
+                PictureChoices(selection: $menuStyle, choices: [
+                    PictureChoice(MenuStyle.glass, "Glass") { MenuStylePictures.Glass() },
+                    PictureChoice(MenuStyle.classic, "Classic") { MenuStylePictures.Classic() },
+                ])
             }
-            // The ring is the glass menu's; the classic menu has its own line.
-            if menuStyle == .glass {
-                SettingControlRow(icon: "circle.dashed", color: .blue,
-                                  text: SettingRowText(title: Text("Phone Status"),
-                                                       description: Text("Battery, Wi-Fi and signal in the menu"))) {
-                    Picker("Phone Status", selection: $statusStyle) {
-                        Text("Details").tag(GlassStatusStyle.details)
-                        Text("Ring").tag(GlassStatusStyle.ring)
-                    }
-                    .labelsHidden()
-                    .fixedSize()
-                }
+            SettingControlRow(icon: "circle.dashed", color: .blue,
+                              text: SettingRowText(title: Text("Phone Status"),
+                                                   description: Text("Battery and signal on their own, or in one ring"))) {
+                PictureChoices(selection: $statusStyle, choices: [
+                    PictureChoice(GlassStatusStyle.details, "Separate") { MenuStylePictures.Details() },
+                    PictureChoice(GlassStatusStyle.ring, "Ring") { MenuStylePictures.Ring() },
+                ])
             }
             SettingSwitchRow("Show Unread Texts", icon: "message.fill", color: .green,
                              description: "Answer them without opening the window",

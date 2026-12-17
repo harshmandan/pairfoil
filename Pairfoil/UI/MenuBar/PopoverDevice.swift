@@ -90,6 +90,8 @@ struct PopoverPhoneHeader<Trailing: View>: View {
         self.trailing = trailing()
     }
 
+    @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
+
     var body: some View {
         PopoverRow(focusID: "header",
                    accessibilityLabel: device.name,
@@ -97,6 +99,7 @@ struct PopoverPhoneHeader<Trailing: View>: View {
                    verticalPadding: 2,
                    action: open) {
             HStack(spacing: 10) {
+                let showsRing = statusStyle == .ring && device.isConnected
                 PhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(device.name)
@@ -108,7 +111,14 @@ struct PopoverPhoneHeader<Trailing: View>: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                PhoneMeters(items: device.popoverMeters)
+                // At the trailing edge: the stats on their own, or the
+                // one ring that holds them.
+                if showsRing {
+                    GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
+                                    signal: device.signalStrength, size: 32)
+                } else {
+                    PhoneMeters(items: device.popoverMeters)
+                }
             }
         } trailing: {
             trailing

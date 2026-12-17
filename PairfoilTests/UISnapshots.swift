@@ -271,7 +271,9 @@ import ScreenCaptureKit
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
             for (name, make, tab, hovered) in popovers {
+                // The test's own settings, never the person's.
                 let menu = MenuBarView(appModel: make(), initialTab: tab).environment(\.forcedHighlight, hovered)
+                    .defaultAppStorage(GlassMenuCapture<EmptyView>.store)
                 let size = MenuCapture.size(of: menu, dark: dark)
                 try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                                  to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
@@ -399,6 +401,11 @@ import ScreenCaptureKit
             let size = GlassMenuCapture.size(of: menu, dark: dark)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+            // The classic menu shows the same states, without glass.
+            let classic = MenuBarView(appModel: quietPhone(), initialTab: .all).defaultAppStorage(defaults)
+            let classicSize = MenuCapture.size(of: classic, dark: dark)
+            try await render(MenuCapture(menu: classic, dark: dark), size: classicSize, dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
         }
         for (name, make, tab, hovered, expanded, photos) in states {
             defaults.set(photos, forKey: RecentPhotos.settingKey)

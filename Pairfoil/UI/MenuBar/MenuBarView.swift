@@ -93,7 +93,6 @@ struct MenuBarView: View {
         .environment(\.popoverFocus, $focus)
         .environment(\.menuIsClassic, true)
         .environment(\.isOffScreen, !menu.isOpen)
-        .environment(\.glassMenuOpenings, menu.openings)
         .onPreferenceChange(MenuRowOrder.self) { order in
             MainActor.assumeIsolated { rowOrder = order }
         }
@@ -179,7 +178,7 @@ struct MenuBarView: View {
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
         PopoverMessagesSection(scope: scope, menu: menu)
-        PopoverNotificationsSection(scope: scope) { menu.open($1, on: $0) }
+        PopoverNotificationsSection(scope: scope, menu: menu)
         ForEach(scope.devices) { device in
             PopoverTransferSection(device: device) { menu.open($0, on: device) }
         }

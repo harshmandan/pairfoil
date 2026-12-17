@@ -53,6 +53,82 @@ struct MenuModelTests {
         #expect(menu.scope(for: phone).chip(for: phone.id) == nil)
     }
 
+    // MARK: - Messages and notifications
+
+    private static func item(_ threadId: Int64, on phone: DeviceViewModel) throws -> MenuBarFeed.MessageItem {
+        try #require(MenuBarFeed.messages(on: [phone]).first { $0.threadId == threadId })
+    }
+
+    @Test func aDismissedTextStaysOffUntilANewerOneComes() throws {
+        let appModel = PairfoilAppModel.mock()
+        let menu = Self.menu(appModel)
+        let phone = try #require(appModel.connectedDevices.first)
+        let scope = menu.scope(for: phone)
+        func shows(_ id: String) -> Bool {
+            menu.messages.content(of: scope, showsItems: true, hidesPreviews: false).items.contains { $0.id == id }
+        }
+        let text = try Self.item(104, on: phone)
+        #expect(shows(text.id))
+        menu.messages.dismiss(text, on: phone)
+        #expect(!shows(text.id))
+        // Still off at the next opening.
+        menu.opened()
+        #expect(!shows(text.id))
+        let index = try #require(phone.smsThreads.firstIndex { $0.threadId == 104 })
+        phone.smsThreads[index] = SMSConversation(threadId: 104, addresses: ["NORTHWIND"], messages: [
+            SMSMessage(body: "Welcome back", addresses: ["NORTHWIND"], date: .now, type: 1, threadId: 104, read: false)
+        ])
+        #expect(shows(text.id))
+    }
+
+    @Test func messagesTurnedOffLeaveOnlyTheUnreadCount() throws {
+        let appModel = PairfoilAppModel.mock()
+        let menu = Self.menu(appModel)
+        let phone = try #require(appModel.connectedDevices.first)
+        let content = menu.messages.content(of: menu.scope(for: phone), showsItems: false, hidesPreviews: false)
+        #expect(content.items.isEmpty)
+        #expect(content.unread == MenuBarFeed.unreadMessages(on: [phone]))
+        #expect(content.isEmpty == (content.unread == 0))
+    }
+
+    @Test func openingStartsFoldedAndKeepsWhatWasTyped() throws {
+        let appModel = PairfoilAppModel.mock()
+        let menu = Self.menu(appModel)
+        let phone = try #require(appModel.connectedDevices.first)
+        let note = try #require(phone.notifications.first { $0.id == "n1" })
+        menu.opened()
+        menu.notifications.showAll()
+        menu.notifications.openItem = note.id
+        menu.notifications.draft(for: note).wrappedValue = "On my way"
+        menu.messages.openItem = "a text"
+        menu.closed()
+        #expect(menu.messages.openItem == nil)
+        #expect(menu.notifications.openItem == nil)
+        #expect(!menu.notifications.showsAll)
+        #expect(menu.notifications.draft(for: note).wrappedValue == "On my way")
+        menu.notifications.send("On my way", to: note, on: phone)
+        #expect(menu.notifications.draft(for: note).wrappedValue.isEmpty)
+    }
+
+    @Test func theRestOfTheNotificationsAreAClickAway() {
+        let phone = DeviceViewModel.mockConnectedPhone()
+        phone.notifications = (0..<5).map {
+            PhoneNotification(id: "0|com.example|\($0)|tag|10", deviceId: phone.id, appName: "Example", title: "\($0)",
+                              text: "Text", date: .now, replyId: nil, isDismissable: $0 == 0)
+        }
+        let appModel = PairfoilAppModel.mockEmpty()
+        appModel.connectedDevices = [phone]
+        let menu = Self.menu(appModel)
+        var content = menu.notifications.content(of: menu.scope(for: phone), isPaused: false)
+        #expect(content.shown.count == MenuBarFeed.rowsShown)
+        #expect(content.moreTitle?.contains("2") == true)
+        #expect(content.clearTitle != nil)
+        menu.notifications.showAll()
+        content = menu.notifications.content(of: menu.scope(for: phone), isPaused: false)
+        #expect(content.shown.count == 5)
+        #expect(content.moreTitle == nil)
+    }
+
     // MARK: - Opening and closing
 
     @Test func looksForPhonesOnlyOnceOpened() {

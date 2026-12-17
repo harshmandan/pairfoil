@@ -39,6 +39,8 @@ final class MenuModel {
     private(set) var openings = 0
     /// What Send Clipboard would send, read when the menu opens.
     private(set) var clipboardPreview: String?
+    let messages: MenuMessages
+    let notifications = MenuNotifications()
     /// The photo shown large in place of the strip, if any.
     var enlargedPhoto: PhonePhoto?
     /// Files are being dragged over the menu.
@@ -50,6 +52,7 @@ final class MenuModel {
     init(appModel: PairfoilAppModel, actions: MenuActions = MenuActions(), pasteboard: NSPasteboard = .general) {
         self.appModel = appModel
         self.actions = actions
+        messages = MenuMessages(appModel: appModel)
         self.pasteboard = pasteboard
     }
 
@@ -123,6 +126,8 @@ final class MenuModel {
 
     /// Each opening starts with everything folded; what was typed stays.
     private func startFresh() {
+        messages.startFresh()
+        notifications.startFresh()
         if enlargedPhoto != nil { enlargedPhoto = nil }
         if isDropTargeted { isDropTargeted = false }
     }

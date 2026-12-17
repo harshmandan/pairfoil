@@ -89,8 +89,6 @@ struct GlassNotificationCard: View {
     @Environment(\.forcedExpansion) private var forcedExpansion
     @Environment(\.reducesMotion) private var reducesMotion
 
-    static let animation = Animation.smooth(duration: 0.25)
-
     private var showsHover: Bool { isHovering || forcedHighlight == id }
     /// Lines a closed card shows: two, or three when the second line is
     /// blank, as in "Offers on NOW!", a blank line, then "Shop again…".
@@ -355,11 +353,11 @@ struct GlassNotificationCard: View {
     }
 
     private func expand() {
-        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = true }
+        withAnimation(reducesMotion ? nil : MenuAnimation.rows) { isExpanded = true }
     }
 
     private func collapse() {
-        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = false }
+        withAnimation(reducesMotion ? nil : MenuAnimation.rows) { isExpanded = false }
     }
 }
 

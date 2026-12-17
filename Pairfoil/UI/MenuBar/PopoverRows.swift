@@ -69,8 +69,6 @@ struct PopoverMessageRow: View {
     /// Hovered, or drawn as hovered (the design catalogue).
     private var showsHover: Bool { isHovering || inheritedHighlight == "message-\(item.id)" }
     private var showsDismiss: Bool { showsHover && dismiss != nil && !(isReplying?.wrappedValue ?? false) }
-    /// Short, as macOS opens a banner's reply. Reduce Motion turns it off.
-    static let replyAnimation = Animation.smooth(duration: 0.25)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -121,7 +119,7 @@ struct PopoverMessageRow: View {
             .environment(\.forcedHighlight, isHovering ? "message-\(item.id)" : inheritedHighlight)
             // The button shows on hover only; VoiceOver can always reply.
             .accessibilityAction(named: Text("Reply")) {
-                withAnimation(Self.replyAnimation) { isReplying?.wrappedValue = true }
+                withAnimation(MenuAnimation.rows) { isReplying?.wrappedValue = true }
             }
 
             if let isReplying, isReplying.wrappedValue, let draft {
@@ -134,7 +132,7 @@ struct PopoverMessageRow: View {
                     InlineReplyField(placeholder: "Text Message", text: draft, isCompact: true) { _ in
                         send()
                     } onCancel: {
-                        withAnimation(Self.replyAnimation) { isReplying.wrappedValue = false }
+                        withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = false }
                     }
                 }
                 .padding(.horizontal, PopoverMetrics.textInset)
@@ -161,7 +159,7 @@ struct PopoverMessageRow: View {
         }
         if let isReplying {
             actions.append(HoverPillAction(String(localized: "Reply")) {
-                withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true }
+                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
             })
         }
         if item.isUnread, let markRead {
@@ -267,7 +265,7 @@ struct PopoverNotificationRow: View {
                     InlineReplyField(placeholder: "Reply to \(item.displayTitle)", text: draft, isCompact: true) { text in
                         send(text)
                     } onCancel: {
-                        withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = false }
+                        withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = false }
                     }
                 }
                 .padding(.horizontal, PopoverMetrics.textInset)
@@ -293,7 +291,7 @@ struct PopoverNotificationRow: View {
         }
         if let isReplying {
             actions.append(HoverPillAction(String(localized: "Reply")) {
-                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
             })
         }
         for action in item.actions {
@@ -321,7 +319,7 @@ struct PopoverNotificationRow: View {
     @ViewBuilder private var allActions: some View {
         if let isReplying {
             Button("Reply") {
-                withAnimation(PopoverMessageRow.replyAnimation) { isReplying.wrappedValue = true }
+                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
             }
         }
         ForEach(item.actions, id: \.self) { action in

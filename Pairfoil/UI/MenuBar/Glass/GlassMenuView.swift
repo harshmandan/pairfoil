@@ -141,7 +141,6 @@ struct GlassMenuRoot: View {
         // make Pairfoil the active app, and in an inactive app glass
         // buttons draw grey and the red badge loses its colour.
         .environment(\.isOffScreen, !menu.isOpen)
-        .environment(\.glassMenuOpenings, menu.openings)
         .environment(\.controlActiveState, .key)
         .environment(\.appearsActive, true)
         // No ring round whichever button takes focus when the menu opens
@@ -240,7 +239,7 @@ struct GlassMenuStack: View, Equatable {
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
         GlassMessagesSection(scope: scope, menu: menu)
-        GlassNotificationsSection(scope: scope) { menu.open($1, on: $0) }
+        GlassNotificationsSection(scope: scope, menu: menu)
         let transferring = scope.devices.filter { $0.activeTransfer != nil }
         if !transferring.isEmpty {
             GlassMenuSection {
@@ -362,178 +361,88 @@ struct GlassMenuStack: View, Equatable {
 
 // MARK: - Messages and notifications
 
-/// Texts, newest first, each a card; the count of unread ones on a red
-/// badge, and Open Messages.
-extension EnvironmentValues {
-    /// Counts the menu's openings, so its parts can start fresh each time.
-    @Entry var glassMenuOpenings = 0
-}
-
+/// Texts, newest first, each a card; the count of unread ones, and the way
+/// to Messages.
 struct GlassMessagesSection: View {
     let scope: PopoverScope
     let menu: MenuModel
     @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
-    @Environment(\.glassMenuOpenings) private var openings
-    /// Texts put away with ×, by conversation and time: a newer text in
-    /// the same conversation shows again.
-    @State private var hidden = Set<String>()
-    @State private var expanded: String?
 
     var body: some View {
-        // Each opening starts with every card closed; what was typed stays.
-        content.onChange(of: openings) { expanded = nil }
-    }
-
-    private var appModel: PairfoilAppModel { menu.appModel }
-
-    @ViewBuilder private var content: some View {
-        let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
-        let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
-            .filter { !hidden.contains(Self.hiddenKey($0)) }
-        let unread = MenuBarFeed.unreadMessages(on: devices)
-        if !items.isEmpty || unread > 0 {
+        let messages = menu.messages
+        let content = messages.content(of: scope, showsItems: showsMessages, hidesPreviews: hidesPreviews)
+        if !content.isEmpty {
             GlassMenuSection {
-            GlassSectionHeader(String(localized: "Messages"), count: unread,
-                               countLabel: String(localized: "\(unread) unread"),
-                               countDot: true,
-                               openTitle: { menu.openMessages(deviceId: devices.first?.id) },
-                               openHelp: String(localized: "Open Messages in the Pairfoil window"))
-            ForEach(items) { item in
-                card(item)
-            }
+                GlassSectionHeader(MenuMessages.title, count: content.unread, countLabel: content.unreadLabel,
+                                   countDot: true,
+                                   openTitle: { menu.openMessages(deviceId: content.devices.first?.id) },
+                                   openHelp: MenuMessages.openHelp)
+                ForEach(content.items) { item in
+                    card(item, in: messages)
+                }
             }
         }
     }
 
-    static func hiddenKey(_ item: MenuBarFeed.MessageItem) -> String {
-        "\(item.id)@\(item.date.timeIntervalSinceReferenceDate)"
-    }
-
-    private func card(_ item: MenuBarFeed.MessageItem) -> some View {
+    private func card(_ item: MenuBarFeed.MessageItem, in messages: MenuMessages) -> some View {
         let device = scope.device(item.deviceId)
-        let threadId = item.threadId
-        // The text's notifications on the phone: what × clears.
-        let notes = device.map { GlassMenuFeed.textNotifications(for: item, on: $0) } ?? []
-        var actions: [GlassCardAction] = []
-        if let code = item.code { actions.append(.copy(code)) }
-        // A business's sender ID takes no replies.
-        let canReply = threadId != nil && !item.isSenderID
-        if canReply { actions.append(.reply()) }
-        // Any unread text can be marked read, a code's too.
-        if item.isUnread, let threadId, let device {
-            actions.append(GlassCardAction(title: String(localized: "Mark as Read"),
-                                           kind: .perform { device.markThreadRead(threadId) }))
-        }
-        let reply = (canReply ? threadId : nil).map { threadId in
-            GlassCardReply(
-                placeholder: "Text Message",
-                draft: Binding(get: { appModel.quickReplyDraft(deviceId: item.deviceId, threadId: threadId) },
-                               set: { appModel.setQuickReplyDraft($0, deviceId: item.deviceId, threadId: threadId) }),
-                send: { _ in
-                    // The model sends its own copy of the draft.
-                    if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) {
-                        withAnimation(GlassNotificationCard.animation) { expanded = nil }
-                    }
-                })
-        }
         return GlassNotificationCard(
             id: "message-\(item.id)",
             title: item.title, text: item.snippet, date: item.date,
             chip: scope.chip(for: item.deviceId),
             avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
             badge: .messages,
-            actions: actions, reply: reply,
-            // Every text card has ×: it marks the text read, clears it on
-            // the phone, and takes it off the menu until another comes.
-            dismiss: {
-                for note in notes { device?.dismiss(note) }
-                if item.isUnread, let threadId { device?.markThreadRead(threadId) }
-                withAnimation(GlassNotificationCard.animation) { hidden.insert(Self.hiddenKey(item)) }
+            actions: messages.actions(for: item, on: device),
+            // The model sends its own copy of the draft.
+            reply: messages.draft(for: item).map { draft in
+                GlassCardReply(placeholder: "Text Message", draft: draft, send: { _ in messages.send(to: item) })
             },
-            open: { menu.openMessages(deviceId: item.deviceId, threadId: threadId) },
-            isExpanded: Binding($expanded, is: "message-\(item.id)"))
+            dismiss: { messages.dismiss(item, on: device) },
+            open: { menu.openMessages(deviceId: item.deviceId, threadId: item.threadId) },
+            isExpanded: Binding(Bindable(messages).openItem, is: item.id))
     }
 }
 
 /// Everything but texts, each a card, with Clear All.
 struct GlassNotificationsSection: View {
     let scope: PopoverScope
-    let open: (DeviceViewModel, DeviceSection) -> Void
-    @Environment(\.glassMenuOpenings) private var openings
-    /// Every notification, not just the first few, until the menu closes.
-    @State private var showsAll = false
-    @State private var expanded: String?
-    @State private var drafts: [String: String] = [:]
+    let menu: MenuModel
 
     var body: some View {
-        // Each opening starts with every card closed; what was typed stays.
-        content.onChange(of: openings) {
-            expanded = nil
-            showsAll = false
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
-        let all = MenuBarFeed.notifications(on: devices)
+        let notifications = menu.notifications
+        let content = notifications.content(of: scope, isPaused: PairfoilPause.shared.isPaused)
         GlassMenuSection {
-        GlassSectionHeader(String(localized: "Notifications"), count: all.count,
-                           countLabel: String(localized: "\(all.count) new"),
-                           action: all.contains(where: \.item.isDismissable) ? String(localized: "Clear All") : nil,
-                           actionHelp: String(localized: "Dismiss these notifications on the phone"),
-                           perform: { for (device, item) in all where item.isDismissable { device.dismiss(item) } },
-                           isClear: true,
-                           openTitle: { if let device = devices.first { open(device, .notifications) } },
-                           openHelp: String(localized: "Open notifications in the Pairfoil window"))
-        // Paused heads the section it holds back.
-        GlassPauseBanner()
-        let state = NotificationListState.of(count: all.count,
-                                             isLoading: devices.contains(where: \.isLoadingNotifications),
-                                             isPaused: PairfoilPause.shared.isPaused)
-        if state == .loading {
-            // Asked for, not all in yet: the protocol sends no "that's all".
-            GlassStateCard(title: String(localized: "Loading notifications…"),
-                           detail: devices.count == 1
-                               ? String(localized: "Getting what's on \(devices[0].name).")
-                               : String(localized: "Getting what's on your phones.")) {
-                ProgressView().controlSize(.small)
+            GlassSectionHeader(MenuNotifications.title, count: content.all.count, countLabel: content.countLabel,
+                               action: content.clearTitle,
+                               actionHelp: MenuNotifications.clearHelp,
+                               perform: content.clear,
+                               isClear: true,
+                               openTitle: { if let device = content.devices.first { menu.open(.notifications, on: device) } },
+                               openHelp: MenuNotifications.openHelp)
+            // Paused heads the section it holds back.
+            GlassPauseBanner()
+            MenuNotificationsStateCard(content: content)
+            ForEach(content.shown, id: \.item.id) { device, item in
+                card(item, on: device, in: notifications)
             }
-        } else if state == .empty {
-            // Shown even when empty, so it's clear nothing is waiting rather
-            // than that notifications aren't coming through.
-            GlassStateCard(title: String(localized: "No new notifications"),
-                           detail: devices.count == 1
-                               ? String(localized: "Notifications from \(devices[0].name) show up here.")
-                               : String(localized: "Notifications from your phones show up here.")) {
-                GlassEmptyStackIcon()
+            if let more = content.moreTitle {
+                Button(action: notifications.showAll) {
+                    Text(more)
+                        .glassBarItem()
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
             }
-        }
-        let shown = showsAll ? all : Array(all.prefix(MenuBarFeed.rowsShown))
-        ForEach(shown, id: \.item.id) { device, item in
-            card(item, on: device)
-        }
-        if all.count > shown.count {
-            // As Notification Center's: the rest, a click away.
-            Button {
-                withAnimation(GlassNotificationCard.animation) { showsAll = true }
-            } label: {
-                let more = all.count - shown.count
-                Text(more == 1 ? String(localized: "1 more notification") : String(localized: "\(more) more notifications"))
-                    .glassBarItem()
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity)
-        }
         }
     }
 
-    private func card(_ item: PhoneNotification, on device: DeviceViewModel) -> some View {
+    private func card(_ item: PhoneNotification, on device: DeviceViewModel,
+                      in notifications: MenuNotifications) -> some View {
         let icon = device.icon(for: item)
-        let id = "notification-\(item.id)"
         return GlassNotificationCard(
-            id: id,
+            id: "notification-\(item.id)",
             title: item.displayTitle,
             subject: item.groupName,
             text: item.text,
@@ -544,15 +453,11 @@ struct GlassNotificationsSection: View {
             actions: GlassMenuFeed.actions(for: item) { device.perform($0, on: item) },
             reply: item.replyId == nil ? nil : GlassCardReply(
                 placeholder: "Reply to \(item.displayTitle)",
-                draft: Binding(get: { drafts[item.id, default: ""] }, set: { drafts[item.id] = $0 }),
-                send: { text in
-                    device.reply(to: item, text: text)
-                    drafts[item.id] = nil
-                    withAnimation(GlassNotificationCard.animation) { expanded = nil }
-                }),
+                draft: notifications.draft(for: item),
+                send: { notifications.send($0, to: item, on: device) }),
             dismiss: item.isDismissable ? { device.dismiss(item) } : nil,
-            open: { open(device, .notifications) },
-            isExpanded: Binding($expanded, is: id))
+            open: { menu.open(.notifications, on: device) },
+            isExpanded: Binding(Bindable(notifications).openItem, is: item.id))
     }
 }
 

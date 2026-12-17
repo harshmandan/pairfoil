@@ -20,6 +20,9 @@ nonisolated struct ContactBook: Sendable, Equatable {
     /// Each number's last digits (see `indexKey(for:)`) to the contacts
     /// with a number ending that way.
     private var byNumber: [String: [Entry]] = [:]
+    /// The contacts' IDs by name, kept in order as contacts come and go, so
+    /// a search doesn't sort the whole address book at every keystroke.
+    private var sortedIDs: [String] = []
 
     private struct Entry: Sendable, Equatable {
         let id: String
@@ -28,6 +31,23 @@ nonisolated struct ContactBook: Sendable, Equatable {
 
     init(_ contacts: [String: Contact] = [:]) {
         for (id, contact) in contacts { set(contact, for: id) }
+    }
+
+    /// Where a contact goes, or is, in `sortedIDs`.
+    private func sortedIndex(of id: String, name: String) -> Int {
+        var low = 0, high = sortedIDs.count
+        while low < high {
+            let middle = (low + high) / 2
+            let other = sortedIDs[middle]
+            let order = (contacts[other]?.name ?? "").localizedCaseInsensitiveCompare(name)
+            // Same name: by ID, so the order is always the same.
+            if order == .orderedAscending || (order == .orderedSame && other < id) {
+                low = middle + 1
+            } else {
+                high = middle
+            }
+        }
+        return low
     }
 
     var isEmpty: Bool { contacts.isEmpty }
@@ -39,7 +59,15 @@ nonisolated struct ContactBook: Sendable, Equatable {
                 byNumber[key]?.removeAll { $0.id == id }
                 if byNumber[key]?.isEmpty == true { byNumber[key] = nil }
             }
+            let index = sortedIndex(of: id, name: old.name)
+            if sortedIDs.indices.contains(index), sortedIDs[index] == id {
+                sortedIDs.remove(at: index)
+            } else {
+                // The system's sorting changed since (a new language).
+                sortedIDs.removeAll { $0 == id }
+            }
         }
+        if let contact { sortedIDs.insert(id, at: sortedIndex(of: id, name: contact.name)) }
         contacts[id] = contact
         for number in contact?.numbers ?? [] {
             guard let key = Self.indexKey(for: number) else { continue }
@@ -54,7 +82,7 @@ nonisolated struct ContactBook: Sendable, Equatable {
         guard !query.isEmpty else { return [] }
         let digits = query.filter(\.isWholeNumber)
         var results: [(name: String, number: String)] = []
-        for contact in contacts.values.sorted(by: { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) {
+        for contact in sortedIDs.lazy.compactMap({ contacts[$0] }) {
             let nameMatches = contact.name.localizedCaseInsensitiveContains(query)
             for number in contact.numbers
             where nameMatches || (digits.count >= 3 && number.filter(\.isWholeNumber).contains(digits)) {
@@ -128,7 +156,7 @@ nonisolated struct ContactBook: Sendable, Equatable {
 
     /// Numbers that can match share this key: a short code's digits, or the
     /// last seven significant digits of a longer number.
-    private static func indexKey(for number: String) -> String? {
+    static func indexKey(for number: String) -> String? {
         guard let digits = digits(of: number) else { return nil }
         if digits.count < minimumMatchingDigits { return "short:" + digits }
         return String(withoutLeadingZeros(digits).suffix(minimumMatchingDigits))
@@ -140,15 +168,25 @@ nonisolated struct ContactBook: Sendable, Equatable {
 nonisolated enum VCard {
     /// Reads the parts Pairfoil shows. Android writes vCard 2.1 or 3.0, folding
     /// long lines (a photo is thousands of characters) onto lines that start
-    /// with a space.
+    /// with a space. A long quoted-printable value (a non-ASCII name) is
+    /// broken with a "=" at the end of the line instead.
     static func parse(_ text: String) -> Contact? {
         var lines: [String] = []
-        for raw in text.components(separatedBy: .newlines) {
-            if let first = raw.first, first == " " || first == "\t", !lines.isEmpty {
+        // Whether the last line ended in a quoted-printable break.
+        var isBroken = false
+        // One break per line: split at "\r" and "\n" apart, an empty line
+        // would come between a broken line and its rest.
+        for raw in text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines) {
+            if isBroken {
+                lines[lines.count - 1].removeLast()
+                lines[lines.count - 1] += raw
+            } else if let first = raw.first, first == " " || first == "\t", !lines.isEmpty {
                 lines[lines.count - 1] += raw.dropFirst()
             } else if !raw.isEmpty {
                 lines.append(raw)
             }
+            // Only there: base64 (a photo) can end in "=" too.
+            isBroken = lines.last.map { $0.hasSuffix("=") && isQuotedPrintable($0) } ?? false
         }
 
         var formattedName: String?
@@ -163,7 +201,7 @@ nonisolated enum VCard {
             let parts = head.split(separator: ";")
             guard let property = parts.first?.uppercased() else { continue }
             let parameters = parts.dropFirst().map { $0.uppercased() }
-            let decoded = parameters.contains("ENCODING=QUOTED-PRINTABLE") ? quotedPrintable(value) : unescape(value)
+            let decoded = parameters.contains(quotedPrintableParameter) ? quotedPrintable(value) : unescape(value)
 
             switch property {
             case "FN":
@@ -188,6 +226,13 @@ nonisolated enum VCard {
             return nil
         }
         return Contact(name: name, numbers: numbers, photo: photo)
+    }
+
+    private static let quotedPrintableParameter = "ENCODING=QUOTED-PRINTABLE"
+
+    private static func isQuotedPrintable(_ line: String) -> Bool {
+        guard let colon = line.firstIndex(of: ":") else { return false }
+        return line[..<colon].split(separator: ";").dropFirst().contains { $0.uppercased() == quotedPrintableParameter }
     }
 
     /// Base64 (vCard 2.1 and 3.0) or a data: URI (4.0).

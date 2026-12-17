@@ -44,6 +44,7 @@ struct GlassMenuRoot: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
     /// The end of a scrolling stack is in view: its own buttons show.
     @State private var reachedEnd = false
+    @State private var scrolledDown = false
     let appModel: PairfoilAppModel
     let state: GlassMenuState
     var actions = GlassMenuActions()
@@ -91,6 +92,9 @@ struct GlassMenuRoot: View {
                 } action: { _, atEnd in
                     reachedEnd = atEnd
                 }
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, down in
+                    scrolledDown = down
+                }
                 .onChange(of: state.openings) { scrollPosition.scrollTo(edge: .top) }
                 .onChange(of: state.scrollToEndRequests) { scrollPosition.scrollTo(edge: .bottom) }
                 .scrollIndicators(.never)
@@ -102,7 +106,10 @@ struct GlassMenuRoot: View {
                 .mask {
                     if overflows {
                         VStack(spacing: 0) {
-                            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            // Only once scrolled: at the top it dimmed the
+                            // status card's first line.
+                            LinearGradient(colors: [scrolledDown ? .clear : .black, .black],
+                                           startPoint: .top, endPoint: .bottom)
                                 .frame(height: Self.topFade)
                             Color.black
                             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
@@ -681,7 +688,7 @@ private struct GlassBarEffect: ViewModifier {
     func body(content: Content) -> some View {
         // Brighter under the pointer, as the glass buttons in the headers.
         let shape = circle ? AnyShape(.circle) : AnyShape(.capsule)
-        glass(content.background(.primary.opacity(isHovering ? 0.1 : 0), in: shape))
+        glass(content.background(.primary.opacity(isHovering ? 0.2 : 0), in: shape))
             .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.12), value: isHovering)
     }

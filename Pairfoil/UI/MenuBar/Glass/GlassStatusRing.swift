@@ -51,7 +51,7 @@ struct GlassStatusRing: View {
         // The arc stops either side of the number, its round ends an equal
         // gap from the digits.
         let halfGap = number.map { path -> Double in
-            let half = path.boundingRect.width / 2 + size * 0.025 + line / 2
+            let half = path.boundingRect.width / 2 + size * 0.05 + line / 2
             return asin(min(half / radius, 1)) * 180 / .pi
         } ?? 0
         let top = Self.start + Self.sweep / 2
@@ -63,7 +63,7 @@ struct GlassStatusRing: View {
             ForEach(segments.indices, id: \.self) { index in
                 let (from, to) = segments[index]
                 arc(from: from, to: to)
-                    .stroke(.primary.opacity(0.3), style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .stroke(Color.primary.opacity(0.3), style: StrokeStyle(lineWidth: line, lineCap: .round))
                 if let battery, filled > from {
                     arc(from: from, to: min(to, filled))
                         .stroke(Self.batteryStyle(battery, charging: isCharging),
@@ -76,10 +76,13 @@ struct GlassStatusRing: View {
                 let box = number.boundingRect
                 number
                     .offsetBy(dx: size / 2 - box.midX, dy: inset - box.midY)
-                    .fill(.primary)
+                    // A solid colour: the hierarchical .primary gets the
+                    // glass's vibrancy and reads grey.
+                    .fill(Color.primary)
             }
             Image(systemName: "wifi")
                 .font(.system(size: size * 0.34, weight: .bold))
+                .foregroundStyle(Color.primary)
                 .offset(y: size * 0.02)
             dots(radius: radius, line: line)
         }
@@ -125,7 +128,7 @@ struct GlassStatusRing: View {
                 // Spread round the bottom, at the arc's radius, left to right.
                 let angle = Angle.degrees(90 + (1.5 - Double(index)) * 21)
                 Circle()
-                    .fill(index < (signal ?? 0) ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.35)))
+                    .fill(index < (signal ?? 0) ? Color.primary : Color.primary.opacity(0.35))
                     .frame(width: dot, height: dot)
                     .offset(x: cos(angle.radians) * radius, y: sin(angle.radians) * radius)
             }

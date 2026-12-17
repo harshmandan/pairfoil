@@ -136,6 +136,7 @@ struct GlassMenuSection<Content: View>: View {
 /// and its action as a glass capsule at the trailing edge.
 struct GlassSectionHeader<Accessory: View>: View {
     @Environment(\.glassSectionHovered) private var sectionHovered
+    private var showsAction: Bool { sectionHovered && action != nil && perform != nil }
     let title: String
     var count: Int?
     var countLabel: String?
@@ -165,18 +166,24 @@ struct GlassSectionHeader<Accessory: View>: View {
                 GlassCountBadge(count: count, label: countLabel)
             }
             Spacer(minLength: 8)
-            accessory
-            if let action, let perform {
-                // Only while the pointer is on the section, as Notification
-                // Center's Clear All; VoiceOver still finds it.
-                Button(action, action: perform)
-                    .glassMenuButton()
-                    .buttonBorderShape(.capsule)
-                    .help(actionHelp ?? action)
-                    .opacity(sectionHovered ? 1 : 0)
-                    .allowsHitTesting(sectionHovered)
-                    .animation(.easeOut(duration: 0.15), value: sectionHovered)
+            // The accessory (such as "Updated now") and the button share one
+            // place: the button replaces it under the pointer, so nothing
+            // sits off to the side while the button is hidden.
+            ZStack(alignment: .trailing) {
+                accessory
+                    .opacity(showsAction ? 0 : 1)
+                if let action, let perform {
+                    // Only while the pointer is on the section, as Notification
+                    // Center's Clear All; VoiceOver still finds it.
+                    Button(action, action: perform)
+                        .glassMenuButton()
+                        .buttonBorderShape(.capsule)
+                        .help(actionHelp ?? action)
+                        .opacity(showsAction ? 1 : 0)
+                        .allowsHitTesting(showsAction)
+                }
             }
+            .animation(.easeOut(duration: 0.15), value: showsAction)
         }
         .lineLimit(1)
         .frame(minHeight: 28)
@@ -547,16 +554,23 @@ struct GlassPhoneListCard: View {
 /// What the phone is playing as a full-width card: artwork, track,
 /// transport, and a scrubber under them.
 struct GlassNowPlayingCard: View {
+    /// The text and progress column's height, which the artwork matches.
+    @State private var infoHeight: CGFloat = GlassMetrics.avatarSize
     let device: DeviceViewModel
     var chip: PhoneChip.Info?
     let open: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Button(action: open) {
-                    HStack(spacing: 12) {
-                        art
+        HStack(spacing: 12) {
+            // The artwork as tall as the card's content, as Control
+            // Center's Now Playing.
+            Button(action: open) { art.frame(width: infoHeight, height: infoHeight) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text([device.nowPlayingTitle, device.nowPlayingArtist]
+                    .compactMap { $0 }.joined(separator: ", ")))
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 12) {
+                    Button(action: open) {
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
                                 Text(device.nowPlayingTitle ?? "")
@@ -570,28 +584,28 @@ struct GlassNowPlayingCard: View {
                             }
                         }
                         .lineLimit(1)
-                        Spacer(minLength: 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
                     }
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                    .accessibilityHidden(true)
+                    transport
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text([device.nowPlayingTitle, device.nowPlayingArtist]
-                    .compactMap { $0 }.joined(separator: ", ")))
-                transport
+                if let track = device.nowPlayingTrack, track.length > 0 {
+                    MediaProgress(track: track, onSeek: track.canSeek ? { device.seekMedia(toMilliseconds: $0) } : nil)
+                        .controlSize(.mini)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
-            if let track = device.nowPlayingTrack, track.length > 0 {
-                MediaProgress(track: track, onSeek: track.canSeek ? { device.seekMedia(toMilliseconds: $0) } : nil)
-                    .controlSize(.mini)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { infoHeight = $0 }
         }
         .padding(GlassMetrics.cardPadding)
         .glassMenuCard()
     }
 
     private var transport: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 14) {
             Button("Previous", systemImage: "backward.fill") { device.previousMedia() }
             Button(device.nowPlayingIsPlaying ? "Pause" : "Play",
                    systemImage: device.nowPlayingIsPlaying ? "pause.fill" : "play.fill") {
@@ -607,21 +621,24 @@ struct GlassNowPlayingCard: View {
         .foregroundStyle(.primary)
     }
 
-    @ViewBuilder private var art: some View {
-        Group {
-            if let image = device.albumArt {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Image(systemName: "music.note")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.primary.opacity(0.1))
+    /// On a clear square, so the picture's own size doesn't set the
+    /// card's height: the text and progress beside it do.
+    private var art: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image = device.albumArt {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: "music.note")
+                        .font(.system(size: 22, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.primary.opacity(0.1))
+                }
             }
-        }
-        .frame(width: GlassMetrics.avatarSize, height: GlassMetrics.avatarSize)
-        .clipShape(.rect(cornerRadius: 10, style: .continuous))
-        .accessibilityHidden(true)
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 

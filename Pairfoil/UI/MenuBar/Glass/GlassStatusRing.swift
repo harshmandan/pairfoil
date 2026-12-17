@@ -70,15 +70,17 @@ struct GlassStatusRing: View {
                                 style: StrokeStyle(lineWidth: line, lineCap: .round))
                 }
             }
-            if let number {
-                // The glyphs' own box centred on the arc's line, so no
-                // descender or side bearing pushes them off.
-                let box = number.boundingRect
-                number
-                    .offsetBy(dx: size / 2 - box.midX, dy: inset - box.midY)
-                    // A solid colour: the hierarchical .primary gets the
-                    // glass's vibrancy and reads grey.
-                    .fill(Color.primary)
+            if let battery, let number {
+                // Real text, which draws as bright as the other labels (a
+                // filled shape came out dim on the glass), moved so the
+                // digits' own box, not the line's, sits on the arc's line.
+                let fix = Self.glyphOffset(String(battery), size: size * 0.3, glyphBox: number.boundingRect)
+                Text(verbatim: "\(battery)")
+                    .font(.system(size: size * 0.3, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.primary)
+                    .fixedSize()
+                    .position(x: size / 2 + fix.width, y: inset + fix.height)
             }
             Image(systemName: "wifi")
                 .font(.system(size: size * 0.34, weight: .bold))
@@ -98,6 +100,18 @@ struct GlassStatusRing: View {
             .inset(by: inset)
             .trim(from: 0, to: max(to - from, 0) / 360)
             .rotation(.degrees(from))
+    }
+
+    /// How far the digits' own box sits from the centre of their text
+    /// frame, turned round: what moves the frame so the digits centre.
+    static func glyphOffset(_ text: String, size: CGFloat, glyphBox: CGRect) -> CGSize {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .bold)
+        let width = NSAttributedString(string: text, attributes: [.font: font]).size().width
+        // The text frame runs from the ascender down to the descender;
+        // glyphBox is in the same top-down terms, from the baseline.
+        let frameMidY = (font.ascender - font.descender) / 2
+        let glyphMidY = font.ascender + glyphBox.midY
+        return CGSize(width: width / 2 - glyphBox.midX, height: frameMidY - glyphMidY)
     }
 
     /// The digits as one path, laid out as text but filled as a shape, in

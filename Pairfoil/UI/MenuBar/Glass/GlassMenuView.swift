@@ -92,7 +92,7 @@ struct GlassMenuRoot: View {
                 } action: { _, atEnd in
                     reachedEnd = atEnd
                 }
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, down in
+                .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY > 1 } action: { _, down in
                     scrolledDown = down
                 }
                 .onChange(of: state.openings) { scrollPosition.scrollTo(edge: .top) }

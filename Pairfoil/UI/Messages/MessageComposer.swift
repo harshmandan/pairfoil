@@ -51,6 +51,11 @@ enum MessageDrafts {
         setAttachments([], for: oldKey)
         return attached
     }
+    /// Drops a draft and its files once they're sent.
+    static func clear(_ key: String) {
+        texts[key] = nil
+        files[key] = nil
+    }
     /// Drops an unpaired device's half-typed messages.
     static func forget(deviceId: String) {
         texts = texts.filter { !$0.key.hasPrefix("\(deviceId):") }
@@ -79,7 +84,9 @@ struct MessageComposer: View {
     /// carries words only: no files, and no SIM to pick.
     var isRCSReply = false
     var isFocused: FocusState<Bool>.Binding
-    let send: (ComposedMessage) -> Void
+    /// Returns why it wasn't sent, to show here, or nil when it was. What
+    /// was written stays if it wasn't.
+    let send: (ComposedMessage) -> String?
 
     @State private var draft = ""
     @State private var sim: Int64?
@@ -172,7 +179,11 @@ struct MessageComposer: View {
             draft = MessageDrafts.switching(draft, from: oldKey, to: draftKey)
             attachments = MessageDrafts.switching(attachments, from: oldKey, to: draftKey)
         }
-        .onChange(of: draft) { MessageDrafts.set(draft, for: draftKey) }
+        .onChange(of: draft) {
+            MessageDrafts.set(draft, for: draftKey)
+            // Why the last try failed. A problem with files stays until they change.
+            if attachments.isEmpty { problem = nil }
+        }
         // An `sms:` link put text in this draft while it was showing.
         .onChange(of: device.messages.prefillRevision) {
             draft = MessageDrafts.text(for: draftKey)
@@ -197,9 +208,9 @@ struct MessageComposer: View {
         let chosenSIM = device.sims.count > 1 ? sim : nil
         // Files attached before the thread turned to RCS can't go along.
         guard !attachments.isEmpty, !isRCSReply else {
-            send(ComposedMessage(text: text, sim: chosenSIM, attachments: []))
-            draft = ""
-            isFocused.wrappedValue = true
+            problem = send(ComposedMessage(text: text, sim: chosenSIM, attachments: []))
+            if problem != nil { return }
+            finishSending()
             return
         }
         // Shrinking a large photo takes a moment, so it's done off the main
@@ -213,16 +224,26 @@ struct MessageComposer: View {
             isPreparing = false
             switch result {
             case .success(let fitted):
-                send(ComposedMessage(text: text, sim: chosenSIM, attachments: fitted))
-                draft = ""
+                problem = send(ComposedMessage(text: text, sim: chosenSIM, attachments: fitted))
+                if problem != nil { return }
                 attachments = []
-                isFocused.wrappedValue = true
+                finishSending()
             case .failure(.tooLarge):
                 problem = String(localized: "These files are too large to send in a text. Together they can be at most 1 MB.")
             case .failure(.unreadableImage(let name)):
                 problem = String(localized: "“\(name)” couldn’t be prepared to send.")
             }
         }
+    }
+
+    /// Empties the field after sending. The kept draft goes directly too:
+    /// sending a new message can open its conversation, which takes this
+    /// composer away before `onChange` runs, and the sent text then came
+    /// back in the conversation's own field.
+    private func finishSending() {
+        MessageDrafts.clear(draftKey)
+        draft = ""
+        isFocused.wrappedValue = true
     }
 
     /// Reads files to attach, off the main thread. Folders are skipped, and

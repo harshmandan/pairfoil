@@ -293,8 +293,7 @@ final class PairfoilAppModel {
         let knownIds = connectedIds.union(Set(trustStore.pairedDevices.keys).subtracting(unverifiedIds))
         for info in nearby.values where !knownIds.contains(info.deviceId) {
             let vm = device(id: info.deviceId, name: info.deviceName, type: info.deviceType, status: .available)
-            let key = service.outgoingPairingKeys[info.deviceId]
-            if vm.pairingVerificationKey != key { vm.pairingVerificationKey = key }
+            vm.pairingKeyChanged(to: service.outgoingPairingKeys[info.deviceId])
             available.append(vm)
         }
 
@@ -440,11 +439,7 @@ final class PairfoilAppModel {
                 update(dev, \.networkType, signal.networkType)
                 update(dev, \.signalStrength, signal.strength)
             }
-            let sims = (on(.connectivityReport) ? service.connectivityReportPlugin.subscriptions[id] ?? [:] : [:])
-                .sorted { $0.key < $1.key }
-                .enumerated()
-                .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
-            update(dev, \.sims, sims)
+            update(dev, \.sims, on(.connectivityReport) ? service.phoneSIMs(id) : [])
             update(dev, \.phoneDoNotDisturb, on(.dnd) ? service.doNotDisturbPlugin.states[id] : nil)
             update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
             update(dev, \.incomingBatch, on(.share) ? service.sharePlugin.incomingBatches[id] : nil)
@@ -598,8 +593,8 @@ final class PairfoilAppModel {
         // An RCS chat is answered only through its notification, never by SMS.
         switch device.replyMode(for: thread) {
         case .sms:
-            device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
-                           subId: device.defaultSIM(for: thread))
+            guard device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
+                                 subId: device.defaultSIM(for: thread)) == nil else { return false }
         case .notification(let notification):
             guard device.replyInRCSChat(text, thread: thread, through: notification) else { return false }
         case .unavailable:

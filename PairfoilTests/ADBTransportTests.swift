@@ -18,6 +18,8 @@ private nonisolated final class FakeADB: ADBCommandRunning, @unchecked Sendable 
     private var commands: [[String]] = []
     private var stopped: Set<String> = []
     private var offlineOnce = false
+    /// `adb connect` fails, as after wireless debugging restarts on a new port.
+    var isUnreachable = false
     /// Bytes a `cat` sends before waiting to be stopped; nil sends it all.
     var catSendsOnly: Int?
 
@@ -30,6 +32,7 @@ private nonisolated final class FakeADB: ADBCommandRunning, @unchecked Sendable 
     func run(_ arguments: [String], stdin: FileHandle?, stdout: FileHandle?,
              started: @escaping @Sendable (_ stop: @escaping @Sendable () -> Void) -> Void) async throws -> ADBOutput {
         lock.withLock { commands.append(arguments) }
+        if arguments.first == "connect", isUnreachable { return ADBOutput(status: 0, stdout: Data("failed to connect\n".utf8), stderr: "") }
         if arguments.first == "connect" { return ADBOutput(status: 0, stdout: Data("connected to \(arguments[1])\n".utf8), stderr: "") }
         if arguments.contains("get-state") { return ADBOutput(status: 0, stdout: Data("device\n".utf8), stderr: "") }
         guard arguments.count == 4 else { return ADBOutput(status: 1, stdout: Data(), stderr: "bad call") }
@@ -149,5 +152,57 @@ struct ADBTransportTests {
         #expect(try await transport.info("/sdcard/a").size == 1)
         #expect(adb.ran.filter { $0.first == "connect" }.count == 2)
         await transport.close()
+    }
+
+    /// Shows before anything is copied, so the drive can use SFTP instead.
+    @Test func anUnreachablePhoneRefusesAnUploadAtOnce() async throws {
+        let adb = FakeADB()
+        adb.isUnreachable = true
+        let transport = ADBTransport(address: "10.0.0.2:5555", runner: adb, cacheRoot: cacheRoot)
+        await #expect(throws: ADBError.self) { _ = try await transport.beginUpload(folder: "/sdcard", name: "a") }
+    }
+
+    // MARK: Renaming and deleting, with the real shell
+
+    private func runInShell(_ command: String) throws -> (status: Int32, error: String) {
+        let process = Process(), errors = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        process.standardError = errors
+        try process.run()
+        let data = errors.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    @Test func renamesAndDeletesNeverEraseAFolder() throws {
+        let files = FileManager.default
+        defer { try? files.removeItem(at: cacheRoot) }
+        func path(_ name: String) -> String { cacheRoot.appendingPathComponent(name).path }
+        for folder in ["A it's", "Full", "Empty", "Leftover"] { try files.createDirectory(atPath: path(folder), withIntermediateDirectories: true) }
+        for file in ["A it's/in", "Full/keep", "new", "old", "Leftover/" + PhoneUpload.temporaryName(for: "x")] {
+            try Data(file.utf8).write(to: URL(fileURLWithPath: path(file)))
+        }
+        func move(_ from: String, _ to: String) throws -> (status: Int32, error: String) {
+            try runInShell(ADBTransport.moveCommand(path(from), to: path(to)))
+        }
+
+        var result = try move("A it's", "Full")
+        #expect(result.status != 0 && result.error.contains("not empty"))
+        result = try move("new", "Full")
+        #expect(result.status != 0 && result.error.contains("Is a directory"))
+        result = try move("A it's", "old")
+        #expect(result.status != 0 && result.error.contains("Not a directory"))
+        result = try runInShell(ADBTransport.removeFolderCommand(path("Full")))
+        #expect(result.status != 0 && result.error.contains("not empty"))
+        #expect(files.fileExists(atPath: path("Full/keep")) && files.fileExists(atPath: path("new")))
+
+        #expect(try move("A it's", "Empty").status == 0)
+        #expect(files.fileExists(atPath: path("Empty/in")) && !files.fileExists(atPath: path("A it's")))
+        #expect(try move("new", "old").status == 0)
+        #expect(try String(contentsOfFile: path("old"), encoding: .utf8) == "new")
+        #expect(try move("old", "elsewhere").status == 0)
+        #expect(try runInShell(ADBTransport.removeFolderCommand(path("Leftover"))).status == 0)
+        #expect(!files.fileExists(atPath: path("Leftover")))
     }
 }

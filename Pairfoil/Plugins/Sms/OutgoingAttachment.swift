@@ -101,13 +101,9 @@ nonisolated enum MMSAttachments {
         // Down to 160 px, below which a photo is no use; a picture already
         // smaller than that is still tried once at its own size.
         while side >= min(160, longest) {
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: side,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-            ] as CFDictionary) else { return nil }
+            guard let image = ImageScaler.scaled(source, maxPixels: side) else { return nil }
             for quality in [0.85, 0.7, 0.55, 0.4] {
-                if let jpeg = jpegData(image, quality: quality), jpeg.count <= maxBytes { return jpeg }
+                if let jpeg = ImageScaler.encoded(image, as: .jpeg, quality: quality), jpeg.count <= maxBytes { return jpeg }
             }
             side = side * 3 / 4
         }
@@ -117,13 +113,7 @@ nonisolated enum MMSAttachments {
     /// A small preview of a picture, as the phone sends its own
     /// (`encoded_thumbnail`), for the copy shown while the text is sent.
     static func thumbnail(of data: Data, maxPixels: Int = 400) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                  kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: maxPixels,
-                  kCGImageSourceCreateThumbnailWithTransform: true,
-              ] as CFDictionary) else { return nil }
-        return jpegData(image, quality: 0.7)
+        ImageScaler.scaled(data, maxPixels: maxPixels).flatMap { ImageScaler.encoded($0, as: .jpeg, quality: 0.7) }
     }
 
     /// Width and height as shown, after the picture's own rotation.
@@ -135,15 +125,6 @@ nonisolated enum MMSAttachments {
         // Orientations 5 to 8 turn the picture on its side.
         let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
         return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-    }
-
-    private static func jpegData(_ image: CGImage, quality: Double) -> Data? {
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil)
-        else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
     }
 
     /// "IMG_0042.HEIC" becomes "IMG_0042.jpg".

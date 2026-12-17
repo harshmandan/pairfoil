@@ -58,7 +58,7 @@ import ScreenCaptureKit
                 try await render(MessagesPane(device: phone, startsComposing: true), size: CGSize(width: 820, height: 560),
                                  dark: dark, to: dir.appendingPathComponent("messages-compose-\(suffix).png"))
             }
-            try await render(MenuBarView(appModel: .mock()), size: CGSize(width: 340, height: 700), dark: dark,
+            try await render(MenuBarView(menu: .shown(.mock())), size: CGSize(width: 340, height: 700), dark: dark,
                              titled: false, to: dir.appendingPathComponent("menubar-\(suffix).png"))
         }
 
@@ -89,7 +89,7 @@ import ScreenCaptureKit
                          dark: false, titled: false, to: dir.appendingPathComponent("pair-request-light.png"))
         try await render(ConnectByIPSheet { _ in true }, size: CGSize(width: 400, height: 200),
                          dark: false, titled: false, to: dir.appendingPathComponent("connect-ip-light.png"))
-        try await render(MenuBarView(appModel: .mockPairRequest()), size: CGSize(width: 320, height: 560), dark: false,
+        try await render(MenuBarView(menu: .shown(.mockPairRequest())), size: CGSize(width: 320, height: 560), dark: false,
                          titled: false, to: dir.appendingPathComponent("menubar-pair-light.png"))
         try await render(SettingsView(viewModel: .mock()), size: CGSize(width: 600, height: 540), dark: false,
                          to: dir.appendingPathComponent("settings-light.png"))
@@ -103,6 +103,7 @@ import ScreenCaptureKit
         let updateStates: [(String, UpdateController.State)] = [
             ("available", .available(release)),
             ("installing", .installing(release, .downloading(received: 1_200_000, expected: 2_900_000))),
+            ("installed", .installed(release)),
             ("uptodate", .upToDate),
             ("failed", .failed("Couldn't check for updates. The Internet connection appears to be offline.")),
         ]
@@ -207,7 +208,7 @@ import ScreenCaptureKit
         ]
         for dark in [false, true] {
             for (name, appModel, height) in popovers {
-                try await render(MenuBarView(appModel: appModel), size: CGSize(width: 340, height: height), dark: dark,
+                try await render(MenuBarView(menu: .shown(appModel)), size: CGSize(width: 340, height: height), dark: dark,
                                  titled: false, to: dir.appendingPathComponent("empty-menubar-\(name)-\(dark ? "dark" : "light").png"))
             }
         }
@@ -281,7 +282,7 @@ import ScreenCaptureKit
             let look = dark ? "dark" : "light"
             for (name, make, tab, hovered) in popovers {
                 // The test's own settings, never the person's.
-                let menu = MenuBarView(appModel: make(), initialTab: tab).environment(\.forcedHighlight, hovered)
+                let menu = MenuBarView(menu: .shown(make(), tab: tab)).environment(\.forcedHighlight, hovered)
                     .defaultAppStorage(GlassMenuCapture<EmptyView>.store)
                 let size = MenuCapture.size(of: menu, dark: dark)
                 try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
@@ -372,8 +373,7 @@ import ScreenCaptureKit
         do {
             let state = GlassMenuState()
             state.maxHeight = 600
-            let menu = GlassMenuRoot(appModel: onePhone(), state: state, initialTab: .all,
-                                     blending: .withinWindow, scrolls: true)
+            let menu = GlassMenuRoot(menu: .shown(onePhone()), state: state, scrolls: true)
             let size = CGSize(width: GlassMenuRoot.width + GlassMenuCapture<GlassMenuRoot>.margin * 2,
                               height: 600 + GlassMenuCapture<GlassMenuRoot>.menuBar)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
@@ -405,13 +405,12 @@ import ScreenCaptureKit
         for (name, on, feed) in photoStates {
             defaults.set(on, forKey: RecentPhotos.settingKey)
             RecentPhotos.shared.showFeed(feed, for: "mock_phone")
-            let menu = GlassMenuRoot(appModel: quietPhone(), state: GlassMenuState(), initialTab: .all,
-                                     blending: .withinWindow, scrolls: false)
+            let menu = GlassMenuRoot(menu: .shown(quietPhone()), state: GlassMenuState(), scrolls: false)
             let size = GlassMenuCapture.size(of: menu, dark: dark)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
             // The classic menu shows the same states, without glass.
-            let classic = MenuBarView(appModel: quietPhone(), initialTab: .all).defaultAppStorage(defaults)
+            let classic = MenuBarView(menu: .shown(quietPhone())).defaultAppStorage(defaults)
             let classicSize = MenuCapture.size(of: classic, dark: dark)
             try await render(MenuCapture(menu: classic, dark: dark), size: classicSize, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
@@ -419,14 +418,58 @@ import ScreenCaptureKit
         for (name, make, tab, hovered, expanded, photos) in states {
             defaults.set(photos, forKey: RecentPhotos.settingKey)
             if photos { RecentPhotos.shared.showDemo(for: "mock_phone") }
-            let menu = GlassMenuRoot(appModel: make(), state: GlassMenuState(), initialTab: tab,
-                                     blending: .withinWindow, scrolls: false)
+            let menu = GlassMenuRoot(menu: .shown(make(), tab: tab), state: GlassMenuState(), scrolls: false)
                 .environment(\.forcedHighlight, hovered)
                 .environment(\.forcedExpansion, expanded)
             let size = GlassMenuCapture.size(of: menu, dark: dark)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
             PairfoilPause.shared.showForScreenshot(pausedFor: nil)
+        }
+
+        // Both styles: the status ring on Wi-Fi and over Tailscale, a
+        // battery at 20 %, files held over the menu, and two phones
+        // transferring. Files: catalogue-glass-… and catalogue-menubar-….
+        defaults.set(false, forKey: RecentPhotos.settingKey)
+        defer { defaults.removeObject(forKey: GlassStatusStyle.settingKey) }
+        func tailscale() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            phone.isViaTailscale = true
+            return connected([phone])
+        }
+        func lowBattery() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            phone.batteryPercent = LowBattery.threshold
+            phone.isCharging = false
+            return connected([phone])
+        }
+        func twoTransfers() -> PairfoilAppModel {
+            let phones = [DeviceViewModel.mockConnectedPhone(), .mockConnectedTablet()]
+            for (index, phone) in phones.enumerated() {
+                phone.transfers = [TransferItem(deviceId: phone.id, deviceName: phone.name, filename: "Holiday \(index + 1).mov",
+                                                totalBytes: 80_000_000, transferredBytes: 30_000_000, direction: .incoming,
+                                                status: .transferring, progress: 0.375)]
+            }
+            return connected(phones)
+        }
+        let shared: [(String, () -> PairfoilAppModel, GlassStatusStyle, Bool)] = [
+            ("19-ring", onePhone, .ring, false),
+            ("20-ring-tailscale", tailscale, .ring, false),
+            ("21-ring-low-battery", lowBattery, .ring, false),
+            ("22-low-battery", lowBattery, .details, false),
+            ("23-files-over-menu", onePhone, .details, true),
+            ("24-two-transfers", twoTransfers, .details, false),
+        ]
+        for (name, make, status, isDropping) in shared {
+            defaults.set(status.rawValue, forKey: GlassStatusStyle.settingKey)
+            let model = MenuModel.shown(make())
+            model.isDropTargeted = isDropping
+            let glass = GlassMenuRoot(menu: model, state: GlassMenuState(), scrolls: false)
+            try await render(GlassMenuCapture(menu: glass, dark: dark), size: GlassMenuCapture.size(of: glass, dark: dark),
+                             dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+            let classic = MenuBarView(menu: model).defaultAppStorage(defaults)
+            try await render(MenuCapture(menu: classic, dark: dark), size: MenuCapture.size(of: classic, dark: dark),
+                             dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
         }
     }
 
@@ -466,7 +509,7 @@ import ScreenCaptureKit
             let photosModel = PairfoilAppModel.mockEmpty()
             photosModel.connectedDevices = [.mockConnectedPhone()]
             photosModel.devicesChanged()
-            let withPhotos = MenuBarView(appModel: photosModel)
+            let withPhotos = MenuBarView(menu: .shown(photosModel))
             try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
                              dark: dark, titled: false, to: file("menubar-10-recent-photos", look))
 

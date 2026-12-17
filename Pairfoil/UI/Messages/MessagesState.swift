@@ -59,7 +59,7 @@ final class MessagesState {
     func showLink(in device: DeviceViewModel) {
         guard let link else { return }
         self.link = nil
-        let existing = link.recipients.isEmpty ? nil : device.smsThreads.first { $0.isWith(link.recipients) }
+        let existing = SMSConversation.thread(with: link.recipients, in: device.smsThreads)
         if let body = link.body {
             MessageDrafts.set(body, for: MessageDrafts.key(deviceId: device.id, threadId: existing?.threadId))
         }

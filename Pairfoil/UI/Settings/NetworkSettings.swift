@@ -132,7 +132,7 @@ private struct TailscaleSection: View {
             // Changeable while Tailscale is off, so it can be set ahead of time.
             Toggle(isOn: $viewModel.isTailscaleDiscoveryEnabled) {
                 Text("Find your phones over Tailscale")
-                if !isRunning {
+                if viewModel.isTailscaleDiscoveryEnabled, !isRunning {
                     Text("Takes effect when Tailscale is running on this Mac.")
                 }
             }
@@ -154,6 +154,8 @@ private struct TailscaleSection: View {
     }
 
     private var statusText: String {
+        // Tailscale isn't asked while this is off, so there's nothing to tell.
+        guard viewModel.isTailscaleDiscoveryEnabled else { return String(localized: "Off") }
         switch viewModel.tailscaleStatus {
         case .notInstalled:
             return String(localized: "Not installed")

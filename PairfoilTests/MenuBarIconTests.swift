@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import Observation
 import Testing
 @testable import Pairfoil
 
@@ -37,4 +38,37 @@ import Testing
         #expect(a !== b)
         #expect(a === MenuBarIcon.cachedImage(count: 1, isConnected: true, battery: 50))
     }
+
+    @Test func theBatteryIsFollowedOnceItsSettingIsTurnedOn() throws {
+        let name = "MenuBarIconTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let phone = DeviceViewModel.mockConnectedPhone()
+        phone.batteryPercent = 50
+        let appModel = PairfoilAppModel.mockEmpty()
+        appModel.connectedDevices = [phone]
+        let icon = MenuBarIconState(appModel: appModel, defaults: defaults)
+
+        /// Whether the icon would be drawn again after `change`.
+        func redraws(_ change: () -> Void) -> Bool {
+            let changed = ChangeFlag()
+            withObservationTracking { _ = icon.look } onChange: { changed.isSet = true }
+            change()
+            return changed.isSet
+        }
+        #expect(icon.look.battery == nil)
+        #expect(!redraws { phone.batteryPercent = 49 })
+        #expect(redraws {
+            defaults.set(true, forKey: MenuBarIcon.batterySettingKey)
+            icon.readSetting()
+        })
+        #expect(icon.look.battery == 49)
+        #expect(redraws { phone.batteryPercent = 48 })
+        #expect(icon.look.battery == 48)
+    }
+}
+
+/// Set from an observation's callback, which runs on this same thread.
+private final class ChangeFlag: @unchecked Sendable {
+    var isSet = false
 }

@@ -83,6 +83,7 @@ actor PhotoLibrary {
     private var unreadableVideos = Set<String>()
 
     private final class Fetch {
+        let id = UUID()
         let task: Task<URL, Error>
         var waiters = 0
         var givenUp = 0
@@ -349,11 +350,18 @@ actor PhotoLibrary {
     /// a thumbnail scrolled away), so it doesn't spend the phone's data on
     /// a photo nobody wants any more.
     private func fetch(_ photo: PhonePhoto, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+        let key = photo.cacheKey
+        // One being stopped can't be joined: it ends in a cancellation this
+        // caller never asked for. It's waited for, as both write one file.
+        while let stopping = fetches[key], stopping.task.isCancelled {
+            _ = await stopping.task.result
+            if fetches[key] === stopping { fetches[key] = nil }
+            try Task.checkCancellation()
+        }
         if let cached = cache.existing(cache.fileURL(for: photo)) {
             cache.touch(cached)
             return cached
         }
-        let key = photo.cacheKey
         let fetch: Fetch
         if let running = fetches[key] {
             fetch = running
@@ -362,18 +370,19 @@ actor PhotoLibrary {
             fetches[key] = fetch
         }
         fetch.waiters += 1
-        let task = fetch.task
+        let task = fetch.task, id = fetch.id
         let result = await withTaskCancellationHandler {
             await task.result
         } onCancel: {
-            Task { await self.giveUp(key) }
+            Task { await self.giveUp(key, id) }
         }
         if fetches[key] === fetch { fetches[key] = nil }
         return try result.get()
     }
 
-    private func giveUp(_ key: String) {
-        guard let fetch = fetches[key] else { return }
+    /// Only on the fetch that was waited for: by now another may have begun.
+    private func giveUp(_ key: String, _ id: UUID) {
+        guard let fetch = fetches[key], fetch.id == id else { return }
         fetch.givenUp += 1
         if fetch.givenUp >= fetch.waiters { fetch.task.cancel() }
     }

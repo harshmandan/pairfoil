@@ -148,6 +148,16 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// A verified connection: the device was seen now, and may have been
+    /// renamed since it was paired (KDE Connect's updateTrustedDeviceInfo).
+    func noteConnected(deviceId: String, name: String, type: DeviceType) {
+        update(deviceId: deviceId) {
+            $0.deviceName = name
+            $0.deviceType = type
+            $0.lastSeenDate = Date()
+        }
+    }
+
     /// Changes several of a device's settings at once, as Restore Defaults does.
     func update(deviceId: String, _ change: (inout PairedDevice) -> Void) {
         modify {

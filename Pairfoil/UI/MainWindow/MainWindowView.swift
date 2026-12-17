@@ -169,6 +169,11 @@ struct MainWindowView: View {
                 section: device.isConnected ? route.section : .overview,
                 onSelectSection: { appModel.show($0, of: device.id) }
             )
+            // Each phone's page starts afresh: kept, one phone's half-written
+            // message showed under the other, and Photos never listed the
+            // second phone. What should last (the section, the open
+            // conversation, saved drafts) is in the models, by phone.
+            .id(device.id)
         } else if !appModel.hasPairedPhone {
             // Also with phones nearby: its Add Phone… lists them, and it's
             // where the window goes back to once the last is unpaired.
@@ -261,18 +266,23 @@ private struct DeviceSidebarRow: View {
     let device: DeviceViewModel
     @Binding var isExpanded: Bool
     let onUnpair: () -> Void
-    /// Read here so the Photos row comes and goes with the setting, which
-    /// `shows` reads from the defaults.
+    /// Read here so the Photos row comes and goes with the setting.
     @AppStorage(RecentPhotos.settingKey) private var showsPhotos = false
 
     /// The sections under a device. Its own row is the overview.
     private static let childSections = DeviceSection.allCases.filter { $0 != .overview }
 
+    /// A page whose plugin is turned off for the device isn't listed.
+    private var shownSections: [DeviceSection] {
+        Self.childSections.filter {
+            $0 == .photos ? RecentPhotos.isShown(for: device, isOn: showsPhotos) : device.shows($0)
+        }
+    }
+
     var body: some View {
         if device.isConnected {
             DisclosureGroup(isExpanded: $isExpanded) {
-                // A page whose plugin is turned off for the device isn't listed.
-                ForEach(Self.childSections.filter { device.shows($0) && ($0 != .photos || showsPhotos) }) { section in
+                ForEach(shownSections) { section in
                     // The sidebar colours the icon itself: the accent colour,
                     // and white while the row is selected.
                     Label(section.title, systemImage: section.systemImage)

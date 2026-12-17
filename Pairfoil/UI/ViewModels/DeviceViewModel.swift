@@ -117,11 +117,10 @@ final class DeviceViewModel: Identifiable, Hashable {
         _ = notifications; _ = smsThreads; _ = contacts
         let key = TextMatchKey(notes: textMatchRevision, threads: summaryInputsRevision, smsEnabled: smsEnabled)
         if let cached = textMatchCache, cached.key == key { return cached.matches }
-        let threads = smsEnabled ? smsThreads : []
+        let index = SMSNotificationMatcher.Index(smsEnabled ? smsThreads : [], contacts: contacts)
         var matches: [String: Int64] = [:]
         for note in notifications where MenuBarFeed.isText(note) {
-            if let threadId = SMSNotificationMatcher.threadId(title: note.title, text: note.text,
-                                                              threads: threads, contacts: contacts) {
+            if let threadId = index.threadId(title: note.title, text: note.text) {
                 matches[note.id] = threadId
             }
         }
@@ -163,6 +162,15 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.
     var pairingVerificationKey: String?
+
+    /// The service shows a key for as long as the request is open, so the
+    /// key going means the device declined, or the request ran out: the wait
+    /// is over then, not when `pairingTimeout` says so.
+    func pairingKeyChanged(to key: String?) {
+        guard pairingVerificationKey != key else { return }
+        pairingVerificationKey = key
+        if key == nil { isAwaitingPairing = false }
+    }
     /// Whether the device accepts lock requests. KDE Connect for Android has no
     /// lock feature, so this is only true for desktops running KDE Connect.
     /// Whether there's anything to set the volume of: on Android, a media app
@@ -190,7 +198,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         case .files: isPluginEnabled(.share) || isPluginEnabled(.sftp)
         // Photos come over the Filesystem plugin's SFTP server, and only
         // once the user has turned them on.
-        case .photos: isPluginEnabled(.sftp) && RecentPhotos.isEnabled(in: .standard)
+        case .photos: RecentPhotos.isShown(for: self, isOn: RecentPhotos.isEnabled(in: .standard))
         case .commands: isPluginEnabled(.runcommand)
         }
     }
@@ -236,13 +244,14 @@ final class DeviceViewModel: Identifiable, Hashable {
     }
 
 
-    // Actions
+    // Actions. The ones that send something return why it wasn't sent, or nil
+    // when it was: show it, with RefusalNotice where there's no window.
     func ping() { actions?.sendPing(to: id) }
-    func sendClipboard() { actions?.sendClipboard(to: id) }
+    @discardableResult func sendClipboard() -> ShareRefusal? { actions?.sendClipboard(to: id) ?? nil }
     func copyReceivedClipboard(_ text: String) { actions?.copyReceivedClipboard(text) }
     func cancelTransfer(_ transferId: UUID) { actions?.cancelTransfer(transferId) }
-    func sendFiles(_ urls: [URL]) { actions?.sendFiles(urls, to: id) }
-    func findMyPhone() { actions?.ringPhone(id) }
+    @discardableResult func sendFiles(_ urls: [URL]) -> ShareRefusal? { actions?.sendFiles(urls, to: id) ?? nil }
+    @discardableResult func findMyPhone() -> ShareRefusal? { actions?.ringPhone(id) ?? nil }
     func typeOnPhone(_ key: RemoteKey) { actions?.typeOnPhone([key], deviceId: id) }
     func pasteOnPhone() { actions?.pasteOnPhone(id) }
     func sendPointer(_ command: PointerCommand) { actions?.sendPointer(command, deviceId: id) }
@@ -261,9 +270,10 @@ final class DeviceViewModel: Identifiable, Hashable {
     func executeCommand(id commandId: String) { actions?.executeCommand(commandId, on: id) }
     func saveCommand(_ command: RemoteCommand) { actions?.saveCommand(command, on: id) }
     func deleteCommand(id commandId: String) { actions?.deleteCommand(commandId, on: id) }
+    @discardableResult
     func sendSMS(to addresses: [String], message: String, threadId: Int64?, subId: Int64? = nil,
-                 attachments: [OutgoingAttachment] = []) {
-        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id)
+                 attachments: [OutgoingAttachment] = []) -> ShareRefusal? {
+        actions?.sendSMS(message, to: addresses, threadId: threadId, subId: subId, attachments: attachments, from: id) ?? nil
     }
     /// Sends a failed text again, in place of the failed copy.
     func retrySMS(_ message: SMSMessage) { actions?.retrySMS(message.id, threadId: message.threadId, on: id) }
@@ -457,7 +467,7 @@ final class DeviceViewModel: Identifiable, Hashable {
 
     func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
     /// Read from the shared preferences, which views observe, so a mute
-    /// made from a banner shows here at once.
+    /// made elsewhere shows here at once.
     func isMuted(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isMuted(notification) }
     func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
         if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }

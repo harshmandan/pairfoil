@@ -97,17 +97,8 @@ final class NotificationImages {
         guard !data.isEmpty, data.count <= Self.maximumPayloadSize,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 128,
-                kCGImageSourceCreateThumbnailWithTransform: true
-              ] as CFDictionary) else { return nil }
-
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
+              let image = ImageScaler.scaled(source, maxPixels: 128) else { return nil }
+        return ImageScaler.encoded(image, as: .png)
     }
 
     /// Retains a picture that `normalized` produced.
@@ -163,7 +154,7 @@ final class NotificationImages {
     nonisolated static func isIconOnClearBackground(_ data: Data) -> Bool {
         // Asked from view bodies on every render; the answer for a picture
         // never changes, and finding it means decoding the picture.
-        let key = "\(data.count):\(data.hashValue)" as NSString
+        let key = data.contentKey as NSString
         if let known = iconAnswers.object(forKey: key) { return known.boolValue }
         let answer = measureIconOnClearBackground(data)
         iconAnswers.setObject(NSNumber(value: answer), forKey: key)
@@ -185,17 +176,7 @@ final class NotificationImages {
         default: break
         }
         let side = 16
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return false }
+        guard let pixels = ImageScaler.pixels(of: image, side: side) else { return false }
         let solid = stride(from: 3, to: pixels.count, by: 4).filter { pixels[$0] > 128 }.count
         return Double(solid) / Double(side * side) < 0.6
     }
@@ -204,17 +185,7 @@ final class NotificationImages {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
         let side = 32
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ) else { return false }
-            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
-        }
-        guard drawn else { return false }
+        guard let pixels = ImageScaler.pixels(of: image, side: side) else { return false }
 
         var transparent = 0
         var solid = 0
@@ -331,6 +302,15 @@ struct NotificationImageTracker {
         let token = UUID()
         revisions[key] = Revision(packetId: packetId, token: token, hash: hash, waiting: waiting)
         return token
+    }
+
+    /// A repost that doesn't alert. An alert of the same notification that's
+    /// still on its way, waiting for its picture or just being posted, stays
+    /// due: the repost only changes what it will say.
+    mutating func refresh(_ key: Key, packetId: Int64, hash: String? = nil) -> UUID {
+        guard let current = revisions[key] else { return begin(key, packetId: packetId, hash: hash, waiting: false) }
+        revisions[key] = Revision(packetId: packetId, token: current.token, hash: hash, waiting: current.waiting)
+        return current.token
     }
 
     func token(for key: Key, packetId: Int64, hash: String? = nil) -> UUID? {

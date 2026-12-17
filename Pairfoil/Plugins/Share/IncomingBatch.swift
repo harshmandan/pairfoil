@@ -39,6 +39,9 @@ nonisolated struct IncomingBatch: Equatable, Sendable {
     /// Whether another file belongs to this batch rather than starting one.
     var isOpen: Bool { finished.count < numberOfFiles }
 
+    /// Whether a file announced so far is still on its way.
+    var hasFileInProgress: Bool { received.count > finished.count }
+
     /// The file being received is the one after those already done.
     var currentFile: Int { min(finishedFiles + 1, numberOfFiles) }
     var finishedFiles: Int { finished.count }

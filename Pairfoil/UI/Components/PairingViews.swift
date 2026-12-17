@@ -161,36 +161,3 @@ struct PhoneSearchButton: View {
         }
     }
 }
-
-/// A phone asking to pair, in a window: who, the code to compare, and
-/// Decline and Pair. The menu bar shows the same request as menu rows.
-struct PairRequestPanel: View {
-    let request: PairRequestViewModel
-    let appModel: PairfoilAppModel
-
-    var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    DeviceSymbol(type: request.deviceType)
-                        .font(.title2)
-                        .frame(width: 28)
-                    Text("\(request.deviceName) wants to pair")
-                        .font(.headline)
-                }
-                // The same key KDE Connect shows on the phone; comparing the
-                // two is what makes pairing safe on a shared network.
-                if let key = request.verificationKey {
-                    VerificationKeyView(key: key, deviceName: request.deviceName, compact: true)
-                }
-                HStack {
-                    Spacer()
-                    Button("Decline") { appModel.rejectIncomingPairRequest() }
-                    Button("Pair") { appModel.acceptIncomingPairRequest(request) }
-                        .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding(6)
-        }
-    }
-}

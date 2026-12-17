@@ -32,7 +32,37 @@ actor FakePhone: PhoneFileTransport {
     var heldUploadCount: Int { heldUploads.count }
 
     func setHoldUploads(_ hold: Bool) { holdUploads = hold }
-    func add(_ path: String, _ data: Data) { files[path] = data }
+    func add(_ path: String, _ data: Data, modified: Date? = nil) {
+        files[path] = data
+        dates[path] = modified
+    }
+    func add(folder path: String) { directories.insert(path) }
+    func removeBehindTheMacsBack(_ path: String) { files[path] = nil }
+
+    private var dates: [String: Date] = [:]
+    /// What `info` fails with, while set.
+    private var infoFailure: SFTPError?
+    func setInfoFailure(_ error: SFTPError?) { infoFailure = error }
+    private var failMoves = false
+    func setFailMoves(_ value: Bool) { failMoves = value }
+    private(set) var listCount = 0
+    private(set) var downloadCount = 0
+    private(set) var invalidated: [String] = []
+    /// While set, listings and downloads are read at once but answered only
+    /// after `releaseAnswers()`.
+    private var holdAnswers = false
+    private var heldAnswers: [CheckedContinuation<Void, Never>] = []
+    var heldAnswerCount: Int { heldAnswers.count }
+    func setHoldAnswers(_ value: Bool) { holdAnswers = value }
+    func releaseAnswers() {
+        holdAnswers = false
+        heldAnswers.forEach { $0.resume() }
+        heldAnswers.removeAll()
+    }
+    private func answer() async {
+        if holdAnswers { await withCheckedContinuation { heldAnswers.append($0) } }
+    }
+    func invalidate(_ path: String) async { invalidated.append(path) }
 
     func releaseUploads() {
         holdUploads = false
@@ -48,23 +78,28 @@ actor FakePhone: PhoneFileTransport {
         }
         guard let data = files[path] else { return nil }
         return RemoteFile(path: path, name: (path as NSString).lastPathComponent, isDirectory: false,
-                          size: Int64(data.count), modified: nil)
+                          size: Int64(data.count), modified: dates[path])
     }
 
     func list(_ path: String) async throws -> [RemoteFile] {
         let folder = path == PhoneFiles.rootPath ? Self.volume : path
         guard directories.contains(folder) else { throw SFTPError.noSuchFile }
-        let children = Set(files.keys).union(directories).filter { $0 != folder && parent($0) == folder }
-        return children.compactMap(entry)
+        listCount += 1
+        let children = Set(files.keys).union(directories).filter { $0 != folder && parent($0) == folder }.compactMap(entry)
+        await answer()
+        return children
     }
 
     func info(_ path: String) async throws -> RemoteFile {
+        if let infoFailure { throw infoFailure }
         guard let file = entry(path) else { throw SFTPError.noSuchFile }
         return file
     }
 
     func download(_ path: String, to fileDescriptor: Int32) async throws {
         guard let data = files[path] else { throw SFTPError.noSuchFile }
+        downloadCount += 1
+        await answer()
         _ = data.withUnsafeBytes { pwrite(fileDescriptor, $0.baseAddress, $0.count, 0) }
     }
 
@@ -98,7 +133,7 @@ actor FakePhone: PhoneFileTransport {
     func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
         let temporary = joinPath(folder, PhoneUpload.temporaryName(for: name))
         files[temporary] = Data()
-        return FakeWriter(phone: self, temporary: temporary, streams: streamsUploads)
+        return FakeWriter(phone: self, path: joinPath(folder, name), temporary: temporary, streams: streamsUploads)
     }
 
     fileprivate func write(_ data: Data, at offset: Int64, to path: String) async throws {
@@ -111,9 +146,8 @@ actor FakePhone: PhoneFileTransport {
         files[path] = contents
     }
 
-    fileprivate func finish(_ temporary: String, from fileDescriptor: Int32?, size: Int64,
-                            folder: String, name: String) async throws -> RemoteFile {
-        let path = joinPath(folder, name)
+    fileprivate func finish(_ temporary: String, begunAs begun: String, from fileDescriptor: Int32?, size: Int64,
+                            target: PhoneUpload.Target) async throws -> RemoteFile {
         if holdUploads { await withCheckedContinuation { heldUploads.append($0) } }
         if let fileDescriptor {
             var data = Data(count: Int(size))
@@ -122,8 +156,11 @@ actor FakePhone: PhoneFileTransport {
         } else if let contents = files[temporary], contents.count > Int(size) {
             files[temporary] = contents.prefix(Int(size))
         }
-        uploads[path] = files[temporary]
+        uploads[begun] = files[temporary]
         if failFinishing { throw SFTPError.failure("the phone is full") }
+        guard files[temporary] != nil else { throw SFTPError.noSuchFile }
+        let (folder, name) = try await target()
+        let path = joinPath(folder, name)
         changes.append("upload \(path)")
         files[path] = files.removeValue(forKey: temporary)
         return entry(path)!
@@ -144,6 +181,8 @@ actor FakePhone: PhoneFileTransport {
     }
 
     func delete(_ path: String, isDirectory: Bool) async throws {
+        guard entry(path) != nil else { throw SFTPError.noSuchFile }
+        if isDirectory, !children(of: path).isEmpty { throw PhoneFileError.notEmpty }
         changes.append("delete \(path)")
         files.removeValue(forKey: path)
         directories.remove(path)
@@ -151,10 +190,25 @@ actor FakePhone: PhoneFileTransport {
 
     func move(_ path: String, toFolder folder: String, name: String) async throws -> RemoteFile {
         let destination = joinPath(folder, name)
+        if failMoves { throw SFTPError.failure("refused") }
+        guard let source = entry(path) else { throw SFTPError.noSuchFile }
+        if let target = entry(destination), source.isDirectory || target.isDirectory {
+            guard source.isDirectory == target.isDirectory, children(of: destination).isEmpty else { throw PhoneFileError.notEmpty }
+        }
         changes.append("move \(path) \(destination)")
-        if let data = files.removeValue(forKey: path) { files[destination] = data }
-        if directories.remove(path) != nil { directories.insert(destination) }
+        for (old, data) in files where isPath(old, in: path) {
+            files[old] = nil
+            files[destination + old.dropFirst(path.count)] = data
+        }
+        for old in directories where isPath(old, in: path) {
+            directories.remove(old)
+            directories.insert(destination + old.dropFirst(path.count))
+        }
         return entry(destination)!
+    }
+
+    private func children(of path: String) -> [String] {
+        Set(files.keys).union(directories).filter { parent($0) == path }
     }
 
     func close() async {}
@@ -162,11 +216,14 @@ actor FakePhone: PhoneFileTransport {
 
 actor FakeWriter: PhoneFileWriter {
     let phone: FakePhone
+    /// The folder and name it was begun with.
+    let path: String
     let temporary: String
     nonisolated let writesAsItGoes: Bool
 
-    init(phone: FakePhone, temporary: String, streams: Bool) {
+    init(phone: FakePhone, path: String, temporary: String, streams: Bool) {
         self.phone = phone
+        self.path = path
         self.temporary = temporary
         writesAsItGoes = streams
     }
@@ -177,8 +234,12 @@ actor FakeWriter: PhoneFileWriter {
 
     func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
                 modified: Date?) async throws -> RemoteFile {
-        try await phone.finish(temporary, from: writesAsItGoes ? nil : fileDescriptor, size: size,
-                               folder: folder, name: name)
+        try await finish(from: fileDescriptor, size: size, modified: modified) { (folder, name) }
+    }
+
+    func finish(from fileDescriptor: Int32, size: Int64, modified: Date?,
+                target: @escaping PhoneUpload.Target) async throws -> RemoteFile {
+        try await phone.finish(temporary, begunAs: path, from: writesAsItGoes ? nil : fileDescriptor, size: size, target: target)
     }
 
     func abort() async {
@@ -193,6 +254,8 @@ actor FakeRouter: PhoneFileRouting {
     func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T {
         try await operation(phone)
     }
+
+    func invalidate(_ path: String) async { await phone.invalidate(path) }
 }
 
 // MARK: - A minimal RPC client
@@ -298,7 +361,8 @@ enum NFSTest {
     static let program: UInt32 = 100003
     static let mountProgram: UInt32 = 100005
 
-    static let ok: UInt32 = 0, noEntry: UInt32 = 2, access: UInt32 = 13, invalid: UInt32 = 22, nameTooLong: UInt32 = 63
+    static let ok: UInt32 = 0, noEntry: UInt32 = 2, io: UInt32 = 5, access: UInt32 = 13, notDirectory: UInt32 = 20
+    static let isDirectory: UInt32 = 21, invalid: UInt32 = 22, nameTooLong: UInt32 = 63, notEmpty: UInt32 = 66, stale: UInt32 = 70
 
     /// sattr3 with nothing set.
     static func noAttributes(_ writer: inout XDRWriter) {
@@ -348,6 +412,33 @@ struct MountedServer {
 
     func lookup(_ name: String, in folder: Data? = nil) throws -> UInt32 {
         try nfs(3) { $0.opaque(folder ?? root); $0.string(name) }.status
+    }
+
+    /// A file's or folder's handle.
+    func handle(_ name: String, in folder: Data? = nil) throws -> Data {
+        var (status, body) = try nfs(3) { $0.opaque(folder ?? root); $0.string(name) }
+        guard status == NFSTest.ok else { throw RPCTestClient.Failure(reason: "LOOKUP \(name): \(status)") }
+        return try body.opaque()
+    }
+
+    func read(_ handle: Data, offset: UInt64 = 0, count: UInt32 = 1 << 17, on client: RPCTestClient? = nil) throws -> Data {
+        var (status, body) = try nfs(6, on: client) { $0.opaque(handle); $0.uint64(offset); $0.uint32(count) }
+        guard status == NFSTest.ok else { throw RPCTestClient.Failure(reason: "READ: \(status)") }
+        if try body.bool() { _ = try body.fixed(84) }
+        _ = try body.uint32()
+        _ = try body.bool()
+        return try body.opaque()
+    }
+
+    /// SETATTR of the size alone.
+    func truncate(_ handle: Data, to size: UInt64) throws -> UInt32 {
+        try nfs(2) {
+            $0.opaque(handle)
+            for _ in 0..<3 { $0.uint32(0) }
+            $0.uint32(1); $0.uint64(size)
+            $0.uint32(0); $0.uint32(0)
+            $0.uint32(0)
+        }.status
     }
 
     /// CREATE (UNCHECKED); returns the status and, on success, the new handle.
@@ -690,16 +781,19 @@ private nonisolated final class EventLog: @unchecked Sendable {
     private let lock = NSLock()
     private var failures: [String] = []
     private var counts: [Int] = []
+    private var unfinishedNames: [String] = []
 
     func record(_ event: PhoneNFSServer.UploadEvent) {
         lock.withLock {
             switch event {
             case .count(let count): counts.append(count)
             case .failed(let name, _): failures.append(name)
+            case .unfinished(let names): unfinishedNames += names
             }
         }
     }
 
+    var unfinished: [String] { lock.withLock { unfinishedNames } }
     var failed: [String] { lock.withLock { failures } }
     var lastCount: Int? { lock.withLock { counts.last } }
 }

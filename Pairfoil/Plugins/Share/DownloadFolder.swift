@@ -9,7 +9,6 @@
 //
 
 import AppKit
-import UserNotifications
 
 @MainActor
 @Observable
@@ -24,6 +23,7 @@ final class DownloadFolder {
     nonisolated static let pathKey = "receivedFilesFolderPath"
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let trustStore: TrustStore
     /// The folder chosen in Settings; nil means Downloads.
     private(set) var chosen: URL?
     /// The chosen folder, when it couldn't be used the last time it was
@@ -33,8 +33,10 @@ final class DownloadFolder {
     /// folder doesn't post a banner for every file.
     @ObservationIgnored private var announcedUnavailable: Set<URL> = []
 
-    init(defaults: UserDefaults = .standard) {
+    /// Tests pass their own stores.
+    init(defaults: UserDefaults = .standard, trustStore: TrustStore = .shared) {
         self.defaults = defaults
+        self.trustStore = trustStore
         chosen = Self.loadChosen(from: defaults)
         unavailable = Self.resolve(chosen: chosen, downloads: .downloadsDirectory).unavailable
     }
@@ -68,10 +70,9 @@ final class DownloadFolder {
         if let missing = unavailable, !announcedUnavailable.contains(missing) {
             announcedUnavailable.insert(missing)
             PairfoilLog("[DownloadFolder] \(missing.path) isn't available; saving to Downloads")
-            let content = UNMutableNotificationContent()
-            content.title = String(localized: "Saving to Downloads")
-            content.body = String(localized: "The folder \(missing.lastPathComponent) can't be found, so received files go to Downloads. You can choose another folder in Settings › Files.")
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            Banner.post(title: String(localized: "Saving to Downloads"),
+                        body: String(localized: "The folder \(missing.lastPathComponent) can't be found, so received files go to Downloads. You can choose another folder in Settings › Files."),
+                        deviceId: nil)
         }
         return folder
     }
@@ -106,32 +107,69 @@ final class DownloadFolder {
 
     /// Asks for a phone's folder; cancelling keeps the one there is.
     func chooseWithPanel(for deviceId: String, deviceName: String) {
+        let message = String(localized: "Choose where to save files from \(deviceName)")
+        if let url = Self.askForFolder(message: message, startingAt: chosen(for: deviceId) ?? refresh()) { choose(url, for: deviceId) }
+    }
+
+    private static func askForFolder(message: String, startingAt folder: URL) -> URL? {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = chosen(for: deviceId) ?? refresh()
+        panel.directoryURL = folder
         panel.prompt = String(localized: "Choose")
-        panel.message = String(localized: "Choose where to save files from \(deviceName)")
-        if panel.runModal() == .OK, let url = panel.url { choose(url, for: deviceId) }
+        panel.message = message
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
-    /// Where a file from this device goes: its own folder if it has one
-    /// that can be used, else the folder for all phones (or Downloads), and
-    /// inside that a folder named after the device when it's set to.
+    /// Where this phone's files go now: its own folder if it has one that
+    /// can be used, else the folder for all phones (or Downloads), and
+    /// inside that a folder named after the phone when it's set to.
+    /// `unavailable` is the chosen folder that's being done without.
+    ///
+    /// Only looks: nothing is made, announced or remembered, so a view can
+    /// ask, and redraws when a choice changes. A folder named after the phone
+    /// may not exist until its first file arrives; `showInFinder(for:)`
+    /// copes with that.
+    func destination(for deviceId: String, deviceName: String) -> Resolution {
+        // Read so that a view asking is redrawn when either is changed.
+        _ = (changes, chosen)
+        let base = baseFolder(for: deviceId)
+        let isNamed = trustStore.pairedDevice(for: deviceId)?.savesInDeviceFolder ?? false
+        return Resolution(folder: Self.receivedFolder(base: base.folder, deviceName: isNamed ? deviceName : nil),
+                          unavailable: base.unavailable)
+    }
+
+    /// `destination`, before any folder named after the phone.
+    private func baseFolder(for deviceId: String) -> Resolution {
+        let shared = Self.resolve(chosen: Self.loadChosen(from: defaults), downloads: downloads)
+        guard let own = chosen(for: deviceId) else { return shared }
+        return Self.resolve(chosen: own, downloads: shared.folder)
+    }
+
+    /// Opens the folder this phone's files go to, or the one it will be
+    /// made in.
+    func showInFinder(for deviceId: String, deviceName: String) {
+        let folder = destination(for: deviceId, deviceName: deviceName).folder
+        let exists = FileManager.default.fileExists(atPath: folder.path)
+        NSWorkspace.shared.open(exists ? folder : folder.deletingLastPathComponent())
+    }
+
+    /// `destination`, ready for a file: a folder named after the phone is
+    /// made, and a missing folder for all phones is told about.
     func folderForReceivedFile(deviceId: String, deviceName: String) -> URL {
-        let shared = folderForReceivedFile()
-        let device = TrustStore.shared.pairedDevice(for: deviceId)
-        let base = Self.resolve(chosen: chosen(for: deviceId), downloads: shared).folder
-        let folder = Self.receivedFolder(base: base, deviceName: (device?.savesInDeviceFolder ?? false) ? deviceName : nil)
-        guard folder != base else { return base }
+        let base = baseFolder(for: deviceId)
+        // Only when it's the one that would have been used.
+        if base.unavailable != nil || chosen(for: deviceId) == nil { _ = folderForReceivedFile() }
+        let folder = destination(for: deviceId, deviceName: deviceName).folder
+        guard folder != base.folder else { return folder }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             return folder
         } catch {
             PairfoilLog("[DownloadFolder] Couldn't make the phone's folder; saving beside it: \(error.localizedDescription)")
-            return base
+            return base.folder
         }
     }
 
@@ -169,15 +207,8 @@ final class DownloadFolder {
 
     /// Asks for a folder; cancelling keeps the one there is.
     func chooseWithPanel() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = refresh()
-        panel.prompt = String(localized: "Choose")
-        panel.message = String(localized: "Choose where to save files from your phones")
-        if panel.runModal() == .OK, let url = panel.url { choose(url) }
+        let message = String(localized: "Choose where to save files from your phones")
+        if let url = Self.askForFolder(message: message, startingAt: refresh()) { choose(url) }
     }
 
     // MARK: - Resolving

@@ -3,9 +3,9 @@
 //  Pairfoil
 //
 //  The status card's other style for the phone's stats, as a Duo status
-//  ring: the battery as an arc over the top with its number inside, Wi-Fi
-//  in the middle (Pairfoil reaches the phone over the network), and the
-//  carrier's signal as four dots in the arc's gap.
+//  ring: the battery as an arc over the top with its number inside, how the
+//  phone is reached (Wi-Fi or Tailscale) in the middle, and the carrier's
+//  signal as four dots in the arc's gap.
 //
 
 import SwiftUI
@@ -27,17 +27,34 @@ struct GlassStatusRing: View {
     let isCharging: Bool
     /// The carrier's bars, 0...4, when the phone reports them.
     let signal: Int?
-    var size: CGFloat = 40
+    let isViaTailscale: Bool
+    let size: CGFloat
+
+    init(battery: Int?, isCharging: Bool, signal: Int?, isViaTailscale: Bool = false, size: CGFloat = 40) {
+        self.battery = battery
+        self.isCharging = isCharging
+        self.signal = signal
+        self.isViaTailscale = isViaTailscale
+        self.size = size
+    }
+
+    init(device: DeviceViewModel, size: CGFloat) {
+        self.init(battery: device.batteryPercent, isCharging: device.isCharging, signal: device.signalStrength,
+                  isViaTailscale: device.isViaTailscale, size: size)
+    }
 
     /// The arc runs from bottom left over the top to bottom right; the gap
     /// under it holds the signal dots.
     private static let start: Double = 150
     private static let sweep: Double = 240
 
+    /// Named and drawn as the status line does.
+    private var connection: DeviceStatusItem { .connection(viaTailscale: isViaTailscale) }
+
     /// Red when low, green while charging, else the text's colour.
     static func batteryStyle(_ percent: Int, charging: Bool) -> Color {
         if charging { return .green }
-        return percent <= 20 ? .red : .primary
+        return LowBattery.isLow(percent, charging: charging) ? .red : .primary
     }
 
     /// Keeps the stroke inside the frame.
@@ -82,7 +99,7 @@ struct GlassStatusRing: View {
                     .fixedSize()
                     .position(x: size / 2 + fix.width, y: inset + fix.height)
             }
-            Image(systemName: "wifi")
+            Image(systemName: connection.systemImage ?? "wifi")
                 .font(.system(size: size * 0.34, weight: .bold))
                 .foregroundStyle(Color.primary)
                 .offset(y: size * 0.02)
@@ -149,8 +166,8 @@ struct GlassStatusRing: View {
         }
     }
 
-    private var spoken: String {
-        var parts: [String] = [String(localized: "Wi-Fi")]
+    var spoken: String {
+        var parts: [String] = [connection.text]
         if let battery {
             parts.append(String(localized: "battery \(MenuBarIcon.batteryText(battery))")
                 + (isCharging ? ", " + String(localized: "charging") : ""))

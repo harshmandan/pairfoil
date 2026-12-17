@@ -131,6 +131,34 @@ struct RCSChatUpdateTests {
         #expect(chat.messages.last?.isOutgoing == true)
     }
 
+    @Test func someoneKnownSayingTheSameWordsIsHeard() throws {
+        // In a person's chat the sender is enough.
+        var chat = RCSNotifications.applying(try update(notification(title: "Alex", conversation: [("Alex", "Lunch?")])), to: nil)
+        chat = RCSNotifications.sending("ok", in: chat, date: start.addingTimeInterval(5))
+        chat = RCSNotifications.applying(try update(notification(title: "Alex", conversation: [("Alex", "Lunch?"), ("Alex", "ok")],
+                                                                 date: start.addingTimeInterval(9))), to: chat)
+        #expect(chat.messages.map(\.body) == ["Lunch?", "ok", "ok"])
+        #expect(chat.messages.map(\.isOutgoing) == [false, true, false])
+
+        // In a group, someone who has written before.
+        func group(_ lines: [(String, String)], at offset: TimeInterval) throws -> RCSChatUpdate {
+            try update(notification(title: "Climbing", groupName: "Climbing", conversation: lines,
+                                    date: start.addingTimeInterval(offset)))
+        }
+        var climbing = RCSNotifications.applying(try group([("Jo", "Saturday?")], at: 0), to: nil)
+        climbing = RCSNotifications.sending("ok", in: climbing, date: start.addingTimeInterval(5))
+        climbing = RCSNotifications.applying(try group([("Jo", "Saturday?"), ("Jo", "ok")], at: 9), to: climbing)
+        #expect(climbing.messages.map(\.isOutgoing) == [false, true, false])
+        // Someone new, where the phone names its owner in a way known here.
+        climbing = RCSNotifications.applying(try group([("Jo", "ok"), ("Sam", "ok"), ("You", "ok")], at: 12), to: climbing)
+        #expect(climbing.messages.map(\.sender) == ["Jo", nil, "Jo", "Sam"])
+        // In another language the owner's echo, under a name never seen, is still an echo.
+        var german = RCSNotifications.applying(try group([("Jo", "Samstag?")], at: 0), to: nil)
+        german = RCSNotifications.sending("ok", in: german, date: start.addingTimeInterval(5))
+        german = RCSNotifications.applying(try group([("Jo", "Samstag?"), ("Unbekannt", "ok")], at: 6), to: german)
+        #expect(german.messages.count == 2)
+    }
+
     @Test func keepsGroupSenders() throws {
         let group = try update(notification(title: "Climbing", groupName: "Climbing",
                                             conversation: [("Sam", "Saturday?"), ("You", "Yes"), ("Jo", "In")]))
@@ -189,6 +217,18 @@ struct RCSThreadsTests {
         let later = RCSThreads.merging([chat("Alex Rivera", [("Alex Rivera", "See you at 5")], at: 600)],
                                        into: [10: thread], contacts: contacts)
         #expect(later[10]?.messages.filter(\.isRCS).count == 1)
+    }
+
+    @Test func tellsWhoATextCouldBeFrom() {
+        func couldBe(_ address: String, _ name: String) -> Bool {
+            RCSThreads.couldBe(address, named: name, contacts: contacts)
+        }
+        #expect(couldBe("+15552345678", "Alex Rivera"))
+        #expect(couldBe("+15552345678", "alex"))
+        #expect(!couldBe("+15552345678", "Alex Smith"))
+        #expect(!couldBe("+15552345678", "Mom"))
+        #expect(couldBe("+15559999999", "Mom"))
+        #expect(!couldBe("+15559999999", "+1 555 888 8888"))
     }
 
     @Test func putsAPersonsChatInTheirSMSThread() throws {
@@ -388,8 +428,69 @@ struct RCSChatStoreTests {
         text.phoneId = 4
         store.dropSMSCopies(deviceId: "phone", threads: [SMSConversation(threadId: 10, addresses: ["+15552345678"],
                                                                          messages: [text])],
-                            now: start.addingTimeInterval(5))
+                            contacts: ContactBook(), now: start.addingTimeInterval(5))
         #expect(store.chats(for: "phone").first?.messages.map(\.body) == ["An RCS"])
+    }
+
+    @Test func aTextFromSomeoneElseLeavesTheChatAlone() async throws {
+        let (store, root, defaults, suite) = try makeStore()
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        store.setEnabled(true, deviceId: "phone")
+        store.preload("phone")
+        await settle()
+        store.apply(line("ok"), deviceId: "phone")
+        let contacts = ContactBook(["a": Contact(name: "Alex", numbers: ["+15550000001"], photo: nil),
+                                    "m": Contact(name: "Mom", numbers: ["+15550000002"], photo: nil)])
+        func thread(_ id: Int64, _ address: String) -> SMSConversation {
+            var text = SMSMessage(body: "ok", addresses: [address], date: start.addingTimeInterval(2),
+                                  type: 1, threadId: id, read: false)
+            text.phoneId = id
+            return SMSConversation(threadId: id, addresses: [address], messages: [text])
+        }
+        let now = start.addingTimeInterval(5)
+        // With and without an SMS thread of Alex's to tell it by.
+        store.dropSMSCopies(deviceId: "phone", threads: [thread(2, "+15550000002")], contacts: contacts, now: now)
+        #expect(store.chats(for: "phone").first?.messages.count == 1)
+        store.dropSMSCopies(deviceId: "phone", threads: [thread(2, "+15550000002"),
+                                                         SMSConversation(threadId: 1, addresses: ["+15550000001"])],
+                            contacts: contacts, now: now)
+        #expect(store.chats(for: "phone").first?.messages.count == 1)
+        // Alex's own does go.
+        store.dropSMSCopies(deviceId: "phone", threads: [thread(1, "+15550000001")], contacts: contacts, now: now)
+        #expect(store.chats(for: "phone").first?.messages.isEmpty == true)
+    }
+
+    @Test func theSameWordsAfterTheNotificationWentAreANewMessage() async throws {
+        let (store, root, defaults, suite) = try makeStore()
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        store.setEnabled(true, deviceId: "phone")
+        store.preload("phone")
+        await settle()
+        func count() -> Int? { store.chats(for: "phone").first?.messages.count }
+        store.apply(line("ok"), deviceId: "phone", now: start)
+        // Resent on reconnecting, or updated with nothing new.
+        store.apply(line("ok"), deviceId: "phone", now: start.addingTimeInterval(60))
+        store.apply(line("ok", at: 70), deviceId: "phone", now: start.addingTimeInterval(70))
+        #expect(count() == 1)
+
+        store.notificationRemoved("n1", deviceId: "phone", now: start.addingTimeInterval(80))
+        // Taken down and put straight back up by the app.
+        store.apply(line("ok", at: 80), deviceId: "phone", now: start.addingTimeInterval(80.5))
+        #expect(count() == 1)
+
+        store.notificationRemoved("n1", deviceId: "phone", now: start.addingTimeInterval(90))
+        store.apply(line("ok", at: 100), deviceId: "phone", now: start.addingTimeInterval(100))
+        #expect(count() == 2)
+        #expect(store.chats(for: "phone").first?.messages.map(\.read) == [true, false])
+        // And that one resent is still one message.
+        store.apply(line("ok", at: 100), deviceId: "phone", now: start.addingTimeInterval(200))
+        #expect(count() == 2)
+    }
+
+    @Test func readsChatsSavedBeforeTheRemovalTimeWasKept() throws {
+        let saved = #"{"key":"k","title":"Alex","isGroup":false,"messages":[],"lastLines":[],"notificationId":"n1"}"#
+        let chat = try JSONDecoder().decode(RCSChat.self, from: Data(saved.utf8))
+        #expect(chat.removedAt == nil)
     }
 }
 

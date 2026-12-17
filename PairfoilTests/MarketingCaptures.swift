@@ -36,7 +36,7 @@ import AppKit
                               size: CGSize(width: 1120, height: 720), dark: dark, to: dir.appendingPathComponent("window-messages-\(theme).png"))
             try await capture(MainWindowView(appModel: .mock(), initialSection: .notifications),
                               size: CGSize(width: 1120, height: 720), dark: dark, to: dir.appendingPathComponent("window-notifications-\(theme).png"))
-            try await capture(MenuBarView(appModel: .mock()).fixedSize(),
+            try await capture(MenuBarView(menu: .shown(.mock())).fixedSize(),
                               size: nil, dark: dark, titled: false, to: dir.appendingPathComponent("menubar-\(theme).png"))
             // 4x: the graphics enlarge this one.
             try await capture(SettingsView(viewModel: .mock()),

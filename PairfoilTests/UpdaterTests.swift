@@ -50,6 +50,58 @@ struct ReleaseFeedTests {
     }
 }
 
+struct UpdateChecksTests {
+    private func macOS(_ major: Int, _ minor: Int = 0, _ patch: Int = 0) -> OperatingSystemVersion {
+        OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: patch)
+    }
+
+    @Test func refusesAReleaseForANewerMacOS() {
+        #expect(UpdateInstaller.newerMacOSNeeded(minimum: "26.0", running: macOS(15, 6, 1)) == "26.0")
+        #expect(UpdateInstaller.newerMacOSNeeded(minimum: "15.2", running: macOS(15, 1)) == "15.2")
+        #expect(UpdateInstaller.newerMacOSNeeded(minimum: "15.0", running: macOS(15)) == nil)
+        #expect(UpdateInstaller.newerMacOSNeeded(minimum: "15.0", running: macOS(26, 1)) == nil)
+        #expect(UpdateInstaller.newerMacOSNeeded(minimum: nil, running: macOS(15)) == nil)
+    }
+
+    @Test func doesntOfferAReleaseForANewerMacOS() throws {
+        func manifest(_ minimum: String) throws -> UpdateManifest {
+            let zip = #"{"name": "P.zip", "size": 1, "sha256": "a"}"#
+            let json = #"{"version": "9.0", "tag": "v9.0", "notes": "", "minimumMacOS": "\#(minimum)", "#
+                + #""archives": {"AppleSilicon": \#(zip), "Intel": \#(zip)}}"#
+            return try JSONDecoder().decode(UpdateManifest.self, from: Data(json.utf8))
+        }
+        #expect(ReleaseFeed.available(from: try manifest("999.0")) == nil)
+        #expect(ReleaseFeed.available(from: try manifest("15.0")) != nil)
+    }
+
+    /// Cancel while the download is being checked: the running app stays.
+    @Test func cancellingWhileVerifyingLeavesTheAppAlone() async throws {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("pairfoil-update-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: root) }
+        let installed = root.appendingPathComponent("Applications/Pairfoil.app", isDirectory: true)
+        let staging = root.appendingPathComponent("Staging", isDirectory: true)
+        let new = root.appendingPathComponent("New/Pairfoil.app", isDirectory: true)
+        for folder in [installed, staging, new] { try fileManager.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try Data("old".utf8).write(to: installed.appendingPathComponent("marker"))
+        try Data("new".utf8).write(to: new.appendingPathComponent("marker"))
+        let zip = staging.appendingPathComponent("new.zip")
+        let ditto = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"), arguments: ["-c", "-k", "--keepParent", new.path, zip.path])
+        ditto.waitUntilExit()
+
+        let installer = UpdateInstaller(bundleURL: installed, stagingDirectory: staging)
+        let release = AvailableRelease(version: AppVersion("9.0")!, tag: "v9.0", notes: "", pageURL: ReleaseFeed.releasesPage,
+                                       archiveURL: ReleaseFeed.releasesPage, archiveSize: 1, archiveSHA256: nil)
+        let install = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await installer.replace(with: zip, digest: "", release: release) { _ in }
+        }
+        // Not wrongApp, which is what checking this app would end in.
+        await #expect(throws: CancellationError.self) { try await install.value }
+        #expect(try String(contentsOf: installed.appendingPathComponent("marker"), encoding: .utf8) == "old")
+    }
+}
+
 /// Installs a real signed build over another, end to end. Needs fixtures that
 /// scripts/test-updater.sh builds, so it's skipped otherwise:
 ///

@@ -67,12 +67,13 @@ enum DeviceAction: CaseIterable {
 
     func perform(on device: DeviceViewModel) {
         switch self {
-        case .findPhone: device.findMyPhone()
+        case .findPhone: RefusalNotice.post(device.findMyPhone())
         case .sendFiles:
             // The file panel needs Pairfoil in front, from the popover too.
             NSApp.activate()
-            device.sendFiles(FilePicker.chooseFiles(sendingTo: device.name))
-        case .sendClipboard: device.sendClipboard()
+            let files = FilePicker.chooseFiles(sendingTo: device.name)
+            if !files.isEmpty { RefusalNotice.post(device.sendFiles(files)) }
+        case .sendClipboard: RefusalNotice.post(device.sendClipboard())
         case .ping: device.ping()
         }
     }

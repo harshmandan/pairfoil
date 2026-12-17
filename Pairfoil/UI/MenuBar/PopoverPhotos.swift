@@ -13,14 +13,12 @@ import SwiftUI
 
 struct PopoverRecentPhotos: View {
     let device: DeviceViewModel
-    /// Opens the phone's Photos page in the main window.
-    let showAll: () -> Void
+    let menu: MenuModel
     var photos = RecentPhotos.shared
     /// The glass menu's look: the header on the backdrop, the rest on a card.
     var isGlass = false
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
-    /// The photo shown large in place of the strip, if any.
-    @State private var previewing: PhonePhoto?
+    @Environment(\.isOffScreen) private var isOffScreen
 
     /// Up to fifteen in a row that scrolls sideways; Show All has the rest.
     static let photosShown = PhotoScan.limit
@@ -48,9 +46,9 @@ struct PopoverRecentPhotos: View {
                             .help("Load photos over Tailscale, which may use your phone's mobile data")
                     }
                     .padding(.horizontal, PopoverMetrics.textInset)
-                } else if let photo = previewing, feed.photos.contains(photo) {
+                } else if let photo = menu.enlargedPhoto, feed.photos.contains(photo) {
                     PhotoPreview(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
-                        previewing = nil
+                        menu.enlargedPhoto = nil
                     }
                     .padding(.horizontal, PopoverMetrics.textInset)
                 } else if feed.photos.isEmpty {
@@ -117,7 +115,11 @@ struct PopoverRecentPhotos: View {
             }
             // Show All on the classic header while the pointer is on the strip.
             .modifier(PopoverSectionHover())
-            .task(id: device.id) { if isOn { photos.refreshIfStale(device) } }
+            // Each opening is a look at the phone, as is choosing its tab; it
+            // throttles itself.
+            .task(id: isOffScreen ? nil : device.id) {
+                if isOn, !isOffScreen { photos.refreshIfStale(device) }
+            }
         }
     }
 
@@ -127,7 +129,7 @@ struct PopoverRecentPhotos: View {
         GlassSectionHeader(String(localized: "Recent Photos"),
                            action: isOn && !feed.photos.isEmpty ? String(localized: "Show All") : nil,
                            actionHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
-                           perform: showAll) {
+                           perform: { menu.open(.photos, on: device) }) {
             if !isOn {
                 EmptyView()
             } else if feed.isRefreshing {
@@ -140,13 +142,7 @@ struct PopoverRecentPhotos: View {
                 }
                 .accessibilityElement(children: .combine)
             } else if let last = feed.lastRefresh {
-                // Short, as the cards' times: "Updated now", "Updated 2m".
-                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
-                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                UpdatedText(date: last)
             }
         }
     }
@@ -155,7 +151,7 @@ struct PopoverRecentPhotos: View {
         PopoverSectionHeader(String(localized: "Recent Photos"),
                              link: isOn && !feed.photos.isEmpty ? String(localized: "Show All") : nil,
                              linkHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
-                             action: showAll) {
+                             action: { menu.open(.photos, on: device) }) {
             // When the strip was last looked for, or a spinner while it is.
             // Opening the popover looks again once it's half a minute old.
             if !isOn {
@@ -165,13 +161,7 @@ struct PopoverRecentPhotos: View {
                     .controlSize(.mini)
                     .accessibilityLabel(Text("Looking for photos"))
             } else if let last = feed.lastRefresh {
-                // Short, as the cards' times: "Updated now", "Updated 2m".
-                TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in
-                    Text("Updated \(MenuBarFeed.shortTime(last, now: context.date))")
-                        .monospacedDigit()
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                UpdatedText(date: last)
             }
         }
     }
@@ -181,7 +171,7 @@ struct PopoverRecentPhotos: View {
             LazyHStack(spacing: Self.thumbnailSpacing) {
                 ForEach(feed.photos.prefix(Self.photosShown)) { photo in
                     PhotoThumb(photo: photo, deviceId: device.id, thumbnail: feed.thumbnails[photo.id]) {
-                        previewing = photo
+                        menu.enlargedPhoto = photo
                     }
                 }
             }
@@ -197,6 +187,21 @@ struct PopoverRecentPhotos: View {
                                    .init(color: .clear, location: 1)],
                            startPoint: .leading, endPoint: .trailing)
         }
+    }
+}
+
+/// Short, as the cards' times: "Updated now", "Updated 2m".
+private struct UpdatedText: View {
+    let date: Date
+    @Environment(\.isOffScreen) private var isOffScreen
+
+    var body: some View {
+        TimelineView(RelativeTimeSchedule(date: date, cadence: .relative).paused(isOffScreen)) { context in
+            Text("Updated \(MenuBarFeed.shortTime(date, now: context.date))")
+                .monospacedDigit()
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
     }
 }
 
@@ -227,6 +232,8 @@ private struct PhotoThumb: View {
     let thumbnail: URL?
     let show: () -> Void
     var photos = RecentPhotos.shared
+    /// For its shape. Held here, as the cache may drop it.
+    @State private var loaded: Thumbnail?
 
     var body: some View {
         Button(action: show) {
@@ -242,6 +249,7 @@ private struct PhotoThumb: View {
         .contextMenu { PhotoMenu(photo: photo, deviceId: deviceId, show: show) }
         .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
         .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
+        .task(id: thumbnail) { loaded = await ThumbnailImages.load(thumbnail) }
     }
 
     @ViewBuilder private var badge: some View {
@@ -263,7 +271,7 @@ private struct PhotoThumb: View {
     /// photo is for that, within reason for a panorama.
     private var width: CGFloat {
         let size = PopoverRecentPhotos.thumbnailSize
-        guard let thumbnail, let image = ThumbnailImages.image(at: thumbnail),
+        guard let image = ThumbnailImages.shown(loaded, at: thumbnail)?.image,
               image.size.height > 0 else { return size }
         return min(max(size * image.size.width / image.size.height, size * 0.45), size * 2.2).rounded()
     }
@@ -363,14 +371,7 @@ private struct PhotoPreview: View {
     private func load() async {
         image = nil
         guard !photo.isVideo, let url = try? await photos.file(for: photo, on: deviceId) else { return }
-        let picture = await Task.detached { () -> CGImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 800,
-            ] as CFDictionary)
-        }.value
+        let picture = await Task.detached { ImageScaler.scaled(url, maxPixels: 800) }.value
         if let picture, !Task.isCancelled { image = NSImage(cgImage: picture, size: .zero) }
     }
 }

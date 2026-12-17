@@ -106,10 +106,17 @@ final class RecentPhotos {
     }
     #endif
 
-    /// Whether the phone's photos may be read now: the setting is on, the
-    /// phone is connected, and its Filesystem plugin is on.
+    /// Whether the phone's photos are shown anywhere: the setting is on and
+    /// so is the phone's Phone Files. Views pass their own `@AppStorage` copy
+    /// of the setting, so they redraw when it changes.
+    static func isShown(for device: DeviceViewModel, isOn: Bool) -> Bool {
+        isOn && device.isPluginEnabled(.sftp)
+    }
+
+    /// Whether the phone's photos may be read now: shown, and the phone is
+    /// connected.
     func isAvailable(on device: DeviceViewModel) -> Bool {
-        Self.isEnabled(in: storage.defaults) && device.isConnected && device.isPluginEnabled(.sftp)
+        device.isConnected && Self.isShown(for: device, isOn: Self.isEnabled(in: storage.defaults))
     }
 
     /// Whether photos wait for the phone to be on the local network. Over
@@ -171,8 +178,12 @@ final class RecentPhotos {
         feeds[deviceId, default: Feed()].isRefreshing = true
         refreshes[deviceId] = Task {
             defer {
-                refreshes[deviceId] = nil
-                feeds[deviceId]?.isRefreshing = false
+                // Not once forgotten: Photos turned off and on again may
+                // have a new refresh running by now.
+                if libraries[deviceId] === library {
+                    refreshes[deviceId] = nil
+                    feeds[deviceId]?.isRefreshing = false
+                }
             }
             do {
                 let photos = try await library.scan(choice)
@@ -188,9 +199,10 @@ final class RecentPhotos {
                 // left and the phone's server has one read to answer.
                 for photo in photos where feeds[deviceId]?.thumbnails[photo] == nil {
                     guard libraries[deviceId] === library, !Task.isCancelled else { return }
-                    if let url = try? await library.thumbnail(for: photo), libraries[deviceId] === library {
-                        feeds[deviceId]?.thumbnails[photo] = url
-                    }
+                    guard let url = try? await library.thumbnail(for: photo) else { continue }
+                    // Decoded first, so the strip has nothing to read.
+                    _ = await ThumbnailImages.load(url)
+                    if libraries[deviceId] === library { feeds[deviceId]?.thumbnails[photo] = url }
                 }
             } catch {
                 guard libraries[deviceId] === library, !(error is CancellationError) else { return }
@@ -225,7 +237,9 @@ final class RecentPhotos {
     /// it shows what was there at once while it looks for new photos.
     func gallery(for deviceId: String) -> PhotoGallery {
         if let gallery = galleries[deviceId] { return gallery }
-        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId))
+        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId)) { [weak self] in
+            self?.folders(for: deviceId) ?? PhotoFolderChoice()
+        }
         galleries[deviceId] = gallery
         return gallery
     }
@@ -264,12 +278,12 @@ final class RecentPhotos {
     }
 
     func copy(_ photo: PhonePhoto, on deviceId: String) {
-        withFile(photo, on: deviceId) { url in Self.writeToPasteboard([(photo, url)]) }
+        withFile(photo, on: deviceId) { url in await Self.writeToPasteboard([(photo, url)]) }
     }
 
     func save(_ photo: PhonePhoto, on deviceId: String) {
         withFile(photo, on: deviceId) { url in
-            _ = try await RecentPhotos.shared.saveCopies([(photo, url)])
+            _ = try await RecentPhotos.shared.saveCopies([(photo, url)], from: deviceId)
         }
     }
 
@@ -290,28 +304,37 @@ final class RecentPhotos {
 
     /// Puts photos on the clipboard: as files for Finder and Mail, and a
     /// single photo also as a picture for apps that take one.
-    static func writeToPasteboard(_ photos: [(photo: PhonePhoto, url: URL)]) {
-        let items = photos.map { photo, url in
+    static func writeToPasteboard(_ photos: [(photo: PhonePhoto, url: URL)]) async {
+        var picture: [(type: UTType, data: Data)] = []
+        if photos.count == 1, let (photo, url) = photos.first, !photo.isVideo {
+            picture = await Task.detached { pictureData(of: photo, at: url) }.value
+        }
+        let items = photos.map { _, url in
             let item = NSPasteboardItem()
             item.setString(url.absoluteString, forType: .fileURL)
-            if photos.count == 1, !photo.isVideo, let data = try? Data(contentsOf: url) {
-                item.setData(data, forType: NSPasteboard.PasteboardType(photo.contentType.identifier))
-                // Apps that don't read HEIC or WebP read TIFF.
-                if !photo.contentType.conforms(to: .jpeg) && !photo.contentType.conforms(to: .png),
-                   let tiff = NSImage(data: data)?.tiffRepresentation {
-                    item.setData(tiff, forType: .tiff)
-                }
-            }
+            for (type, data) in picture { item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) }
             return item
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(items)
     }
 
-    /// Saves copies where received files go (Settings › Files), dated as
-    /// on the phone. Returns where they went.
-    func saveCopies(_ photos: [(photo: PhonePhoto, url: URL)]) async throws -> [URL] {
-        let folder = DownloadFolder.shared.folderForReceivedFile()
+    /// The photo as a picture for the clipboard: its own bytes, and a TIFF
+    /// for apps that don't read HEIC or WebP. Off the main thread: making
+    /// the TIFF decodes the whole photo.
+    nonisolated static func pictureData(of photo: PhonePhoto, at url: URL) -> [(type: UTType, data: Data)] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let type = photo.contentType
+        guard !type.conforms(to: .jpeg), !type.conforms(to: .png),
+              let tiff = NSImage(data: data)?.tiffRepresentation else { return [(type, data)] }
+        return [(type, data), (.tiff, tiff)]
+    }
+
+    /// Saves copies where files from this phone go, dated as on the phone.
+    /// Returns where they went.
+    func saveCopies(_ photos: [(photo: PhonePhoto, url: URL)], from deviceId: String) async throws -> [URL] {
+        let name = TrustStore.shared.pairedDevice(for: deviceId)?.deviceName ?? "Phone"
+        let folder = DownloadFolder.shared.folderForReceivedFile(deviceId: deviceId, deviceName: name)
         var destinations: [URL] = []
         for (photo, url) in photos {
             let destination = try await Task.detached {

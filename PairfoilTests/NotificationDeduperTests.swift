@@ -114,6 +114,32 @@ struct NotificationDeduperTests {
         #expect(deduper.removed(id: first.id, deviceId: "pixel", listedItem: first) == nil)
     }
 
+    /// The one it copied changed its words, so the copy says something of its own.
+    @Test func aCopyIsListedOnceNothingListedSaysTheSame() {
+        var deduper = NotificationDeduper()
+        let first = item("1"), updated = item("1", text: "Here now")
+        for id in ["2", "3"] { _ = deduper.handle(item(id), previous: nil, listed: [first], silent: false, now: start) }
+        #expect(deduper.hasCopies(of: first))
+        #expect(!deduper.hasCopies(of: updated))
+        #expect(deduper.takeStrays(deviceId: "pixel", listed: [first]).isEmpty)
+
+        let strays = deduper.takeStrays(deviceId: "pixel", listed: [updated])
+        #expect(strays.map(\.id) == [item("3").id])
+        // The other is a copy of that one now.
+        #expect(deduper.isHidden(id: item("2").id, deviceId: "pixel"))
+        #expect(deduper.takeStrays(deviceId: "pixel", listed: [updated] + strays).isEmpty)
+    }
+
+    /// An app that posts everything twice: the copy follows the update.
+    @Test func aCopyUpdatedWithItsOriginalStaysHidden() {
+        var deduper = NotificationDeduper()
+        let first = item("1"), updated = item("1", text: "2 new")
+        _ = deduper.handle(item("2"), previous: nil, listed: [first], silent: false, now: start)
+        _ = deduper.handle(updated, previous: first, listed: [first], silent: false, now: start)
+        #expect(deduper.handle(item("2", text: "2 new"), previous: nil, listed: [updated], silent: false, now: start) == .hide)
+        #expect(deduper.takeStrays(deviceId: "pixel", listed: [updated]).isEmpty)
+    }
+
     @Test func forgettingADeviceClearsIt() {
         var deduper = NotificationDeduper()
         let first = item("1")

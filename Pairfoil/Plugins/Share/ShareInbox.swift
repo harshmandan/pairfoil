@@ -3,12 +3,10 @@
 //  Pairfoil
 //
 //  Receives what the "Pairfoil" Share-menu extension hands over and sends it to
-//  the connected phone. The writing side is PairfoilShare/ShareHandoff.swift;
-//  the names below must match it.
+//  the connected phone. The writing side is PairfoilShare/ShareHandoff.swift.
 //
 
 import AppKit
-import UserNotifications
 
 @MainActor
 final class ShareInbox {
@@ -16,23 +14,13 @@ final class ShareInbox {
 
     /// Held once: AppKit makes a new object for each lookup by name, and
     /// `leaks` reports the ones it lets go of.
-    private static let pasteboard = NSPasteboard(name: .init("com.harshmandan.Pairfoil.share"))
+    private static let pasteboard = NSPasteboard(name: ShareHandoffNames.itemsPasteboard)
     /// Connected devices, published for the extension's "Send to" chooser.
-    private static let devicesPasteboard = NSPasteboard(name: .init("com.harshmandan.Pairfoil.devices"))
-    private static let notificationName = Notification.Name("com.harshmandan.Pairfoil.shareRequest")
+    private static let devicesPasteboard = NSPasteboard(name: ShareHandoffNames.devicesPasteboard)
     /// Items older than this are ignored, so a stale hand-off is never replayed.
     private static let maximumAge: TimeInterval = 120
 
-    private enum Key {
-        static let kind = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.kind")
-        static let created = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.created")
-        static let path = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.path")
-        static let data = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.data")
-        static let name = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.name")
-        static let value = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.value")
-        static let device = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.device")
-        static let devices = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.devices")
-    }
+    private typealias Key = ShareHandoffNames.Key
 
     private var observer: NSObjectProtocol?
     private var publishedDevices: [[String: String]]?
@@ -42,8 +30,9 @@ final class ShareInbox {
     /// symbols and that switch; nothing sensitive.
     func publishConnectedDevices(_ devices: [DeviceViewModel]) {
         let list = devices.map {
-            ["id": $0.id, "name": $0.name, "symbol": $0.deviceType.systemImageName,
-             "share": $0.isPluginEnabled(.share) ? "on" : "off"]
+            [ShareHandoffNames.DeviceField.id: $0.id, ShareHandoffNames.DeviceField.name: $0.name,
+             ShareHandoffNames.DeviceField.symbol: $0.deviceType.systemImageName,
+             ShareHandoffNames.DeviceField.share: $0.isPluginEnabled(.share) ? "on" : "off"]
         }
         guard list != publishedDevices,
               let json = try? JSONSerialization.data(withJSONObject: list) else { return }
@@ -53,27 +42,44 @@ final class ShareInbox {
         pasteboard.setData(json, forType: Key.devices)
     }
 
-    /// Shared data (e.g. photos) is written here before sending.
-    private var outgoingDirectory: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PairfoilOutgoing", isDirectory: true)
-    }
-
     func start() {
         guard observer == nil else { return }
-        removeOldOutgoingFiles()
+        OutgoingStaging.removeOld()
         observer = DistributedNotificationCenter.default().addObserver(
-            forName: Self.notificationName, object: nil, queue: .main
+            forName: ShareHandoffNames.notification, object: nil, queue: .main
         ) { _ in
             Task { @MainActor in ShareInbox.shared.drain() }
         }
-        // The extension launches Pairfoil when it isn't running; pick up what it left.
-        // Give discovery a moment so a known phone has reconnected first.
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            drain()
-        }
+        Task { await sendWhatLaunchedPairfoil() }
     }
+
+    /// The extension launches Pairfoil when it isn't running; this picks up
+    /// what it left, once the phone it's for has reconnected. Asking too
+    /// early would refuse the items and lose them.
+    private func sendWhatLaunchedPairfoil() async {
+        let launched = ContinuousClock.now
+        // With no phone paired there's none to wait for.
+        while !TrustStore.shared.pairedDevices.isEmpty,
+              let items = Self.pasteboard.pasteboardItems, !items.isEmpty {
+            let chosen = items.lazy.compactMap { $0.string(forType: Key.device) }.first
+            let connected = PairfoilAppModel.shared.connectedDevices.map(\.id)
+            guard Self.waits(for: chosen, connected: connected, elapsed: ContinuousClock.now - launched) else { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        drain()
+    }
+
+    /// Whether to keep waiting, at launch, for the device something was
+    /// shared to. With none chosen, the first few seconds are waited out
+    /// anyway, so that of several phones the main one has time to connect.
+    nonisolated static func waits(for chosen: String?, connected: [String], elapsed: Duration) -> Bool {
+        if elapsed >= launchWait { return false }
+        if let chosen { return !connected.contains(chosen) }
+        return connected.isEmpty || elapsed < .seconds(4)
+    }
+
+    /// A phone asleep in a pocket can take this long to answer.
+    nonisolated static let launchWait: Duration = .seconds(30)
 
     private func drain() {
         let pasteboard = Self.pasteboard
@@ -96,11 +102,14 @@ final class ShareInbox {
         guard let device = targetDevice(chosen: shared.deviceId) else { return }
 
         PairfoilLog("[ShareInbox] Sending \(shared.files.count) file(s), \(shared.links.count) link(s), \(shared.texts.count) text(s) to \(device.name)")
-        if !shared.files.isEmpty { device.sendFiles(shared.files) }
-        for link in shared.links { PairfoilService.shared.sendURL(link, to: device.id) }
-        for text in shared.texts { PairfoilService.shared.sendText(text, to: device.id) }
+        let service = PairfoilService.shared
+        var refusals: [ShareRefusal?] = []
+        if !shared.files.isEmpty { refusals.append(service.sendFiles(shared.files, to: device.id)) }
+        refusals += shared.links.map { service.sendURL($0, to: device.id) }
+        refusals += shared.texts.map { service.share(text: $0, to: device.id) }
+        if let refusal = refusals.compactMap({ $0 }).first { return RefusalNotice.post(refusal) }
 
-        notify(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count))
+        Banner.post(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count), deviceId: device.id)
     }
 
     /// What the share extension handed over, still fresh enough to send.
@@ -120,30 +129,28 @@ final class ShareInbox {
             }
             guard let created = string(Key.created).flatMap(Double.init),
                   now - created < Self.maximumAge,
-                  let kind = string(Key.kind) else { continue }
+                  let kind = string(Key.kind).flatMap(ShareHandoffNames.Kind.init) else { continue }
             shared.deviceId = shared.deviceId ?? string(Key.device)
 
             switch kind {
-            case "file":
+            case .file:
                 // Folders too: SharePlugin sends them whole, or zips a package.
                 guard let path = string(Key.path), FileManager.default.fileExists(atPath: path) else { continue }
                 shared.files.append(URL(fileURLWithPath: path))
-            case "data":
+            case .data:
                 if let data = item[Key.data],
                    let url = writeOutgoing(data, name: string(Key.name) ?? "Shared") {
                     shared.files.append(url)
                 }
-            case "url":
+            case .url:
                 if let url = string(Key.value).flatMap(URL.init(string:)),
                    ["http", "https"].contains(url.scheme?.lowercased()) {
                     shared.links.append(url)
                 }
-            case "text":
+            case .text:
                 if let text = string(Key.value), !text.isEmpty {
                     shared.texts.append(text)
                 }
-            default:
-                continue
             }
         }
         return shared
@@ -168,7 +175,7 @@ final class ShareInbox {
         }
         if let refusal = ShareRefusal.reason(for: target) {
             PairfoilLog("[ShareInbox] Not sending: \(refusal)")
-            notify(title: refusal.title, body: refusal.message)
+            RefusalNotice.post(refusal)
             return nil
         }
         return device
@@ -184,7 +191,9 @@ final class ShareInbox {
     }
 
     private func writeOutgoing(_ data: Data, name: String) -> URL? {
-        let directory = outgoingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // Pairfoil can run for weeks, so not only at launch.
+        OutgoingStaging.removeOld()
+        let directory = OutgoingStaging.newFolder()
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = SafeFilename.uniqueURL(in: directory, for: name)
@@ -194,24 +203,5 @@ final class ShareInbox {
             PairfoilLog("[ShareInbox] Could not stage shared data: \(error)")
             return nil
         }
-    }
-
-    /// Staged copies are only needed until they're sent; clear out old ones.
-    private func removeOldOutgoingFiles() {
-        let cutoff = Date().addingTimeInterval(-24 * 3600)
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: outgoingDirectory, includingPropertiesForKeys: [.contentModificationDateKey]
-        )) ?? []
-        for url in contents {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            if modified < cutoff { try? FileManager.default.removeItem(at: url) }
-        }
-    }
-
-    private func notify(title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

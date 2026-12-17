@@ -56,6 +56,15 @@ struct PhoneChoiceTests {
         #expect(chosen == oldPhone)
     }
 
+    /// What the service said is what Shortcuts shows.
+    @Test func aRefusalIsThrownInItsOwnWords() throws {
+        try PhoneIntentError.check(nil)
+        let refusal = ShareRefusal.pluginOff(plugin: "Find My Phone", name: "Pixel")
+        #expect(throws: PhoneIntentError.refused(refusal)) { try PhoneIntentError.check(refusal) }
+        let words = String(localized: PhoneIntentError.refused(refusal).localizedStringResource)
+        #expect(words.contains(refusal.title) && words.contains(refusal.message))
+    }
+
     @Test func aNamedPhoneThatWasUnpairedIsAnErrorNotAnotherPhone() {
         #expect(throws: PhoneIntentError.phoneNotPaired) {
             try PhoneChoice.resolve(requested: "gone", among: [pixel], preferred: nil)

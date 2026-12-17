@@ -55,25 +55,14 @@ nonisolated enum PhotoThumbnailer {
     /// A thumbnail of a whole photo on disk, upright. Read through ImageIO
     /// from the file, so a large photo isn't loaded into memory to shrink it.
     static func thumbnail(ofFileAt url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
-        ] as CFDictionary)
+        ImageScaler.scaled(url, maxPixels: maxPixels)
     }
 
     /// A thumbnail as the JPEG kept in the cache. A video's length goes in
     /// its EXIF user comment, so it lives and dies with the thumbnail.
     static func jpegData(_ image: CGImage, videoDuration: Double? = nil) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        var properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.8]
-        if let videoDuration {
-            properties[kCGImagePropertyExifDictionary] = [kCGImagePropertyExifUserComment: VideoDuration.tag(videoDuration)]
-        }
-        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
-        return CGImageDestinationFinalize(destination) ? data as Data : nil
+        let exif = videoDuration.map { [kCGImagePropertyExifDictionary: [kCGImagePropertyExifUserComment: VideoDuration.tag($0)]] }
+        return ImageScaler.encoded(image, as: .jpeg, quality: 0.8, properties: exif ?? [:])
     }
 
     /// The video length written into a thumbnail by `jpegData`, if any.
@@ -146,25 +135,27 @@ nonisolated enum PhotoThumbnailer {
         guard u16(2) == 42, let first = u32(4), let ifd0 = readIFD(first), ifd0.next > 0,
               let ifd1 = readIFD(ifd0.next),
               let offset = value(ifd1.tags[0x0201]), let length = value(ifd1.tags[0x0202]),
-              length > 0, offset + length <= tiff.count,
+              // Two bytes at least: the JPEG marker read next.
+              length >= 2, offset + length <= tiff.count,
               tiff[offset] == 0xFF, tiff[offset + 1] == 0xD8 else { return nil }
         let orientation = value(ifd0.tags[0x0112]).flatMap { CGImagePropertyOrientation(rawValue: UInt32($0)) } ?? .up
         return (Data(tiff[offset..<(offset + length)]), orientation)
     }
 
+    /// Not turned upright: the orientation is in the photo, not here.
     private static func decode(_ data: Data, maxPixels: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
-        ] as CFDictionary)
+        ImageScaler.scaled(data, maxPixels: maxPixels, upright: false)
     }
+
+    /// Costly to make, and safe to share between threads: kept for every
+    /// turned thumbnail.
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
 
     /// Turns the thumbnail the way the photo is shown: phones store photos
     /// as the sensor saw them and say in EXIF how to turn them.
     private static func upright(_ image: CGImage, _ orientation: CGImagePropertyOrientation) -> CGImage? {
         guard orientation != .up else { return image }
         let turned = CIImage(cgImage: image).oriented(orientation)
-        return CIContext(options: [.useSoftwareRenderer: false]).createCGImage(turned, from: turned.extent)
+        return context.createCGImage(turned, from: turned.extent)
     }
 }

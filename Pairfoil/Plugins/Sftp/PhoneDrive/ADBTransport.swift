@@ -8,7 +8,7 @@
 //  address and port shown under Developer options › Wireless debugging.
 //
 //  ADB gives full access to the phone, so this only runs file commands
-//  (find, stat, cat, mkdir, rm, mv) on paths Finder asked for, each quoted.
+//  (find, stat, cat, mkdir, rm, rmdir, mv) on paths Finder asked for, each quoted.
 //
 
 import Foundation
@@ -170,6 +170,9 @@ actor ADBTransport: PhoneFileTransport {
             let output = (stdout == nil ? String(decoding: result.stdout, as: UTF8.self) : "") + result.stderr
             if output.contains("No such file") { throw SFTPError.noSuchFile }
             if output.contains("Permission denied") { throw SFTPError.permissionDenied }
+            if output.contains("not empty") { throw PhoneFileError.notEmpty }
+            if output.contains("Is a directory") { throw PhoneFileError.isDirectory }
+            if output.contains("Not a directory") { throw PhoneFileError.notDirectory }
             if Self.meansNotConnected(output) || output.contains("closed") {
                 isConnected = false
                 throw ADBError.unreachable(output.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -383,20 +386,23 @@ actor ADBTransport: PhoneFileTransport {
         }
     }
 
-    /// Drops the cached copy of a path that changed.
-    private func invalidate(_ path: String) {
-        discard(path)
+    /// Drops the cached copies of a path that changed, and of what's in it.
+    func invalidate(_ path: String) async { discardAll(in: path) }
+
+    private func discardAll(in path: String) {
+        for key in streams.keys where isPath(key, in: path) { discard(key) }
     }
 
     func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
-        ADBFileWriter(transport: self, temporary: joinPath(Self.resolve(folder), PhoneUpload.temporaryName(for: name)))
+        // Nothing is sent until the end, so a phone that can't be reached has
+        // to show now, while the caller can still use SFTP instead.
+        try await ensureConnected()
+        return ADBFileWriter(transport: self, temporary: joinPath(Self.resolve(folder), PhoneUpload.temporaryName(for: name)))
     }
 
     /// Sends a whole file to `temporary`, checks it, and moves it over the target.
     fileprivate func upload(from fileDescriptor: Int32, size: Int64, temporary: String,
-                            to folder: String, name: String) async throws -> RemoteFile {
-        let path = joinPath(Self.resolve(folder), name)
-        invalidate(path)
+                            target: PhoneUpload.Target) async throws -> RemoteFile {
         lseek(fileDescriptor, 0, SEEK_SET)
         let source = FileHandle(fileDescriptor: fileDescriptor, closeOnDealloc: false)
         _ = try await shell("cat > \(Self.quote(temporary))", stdin: source)
@@ -405,8 +411,10 @@ actor ADBTransport: PhoneFileTransport {
             _ = try? await shell("rm -f \(Self.quote(temporary))")
             throw ADBError.failed("The upload to the phone stopped early.")
         }
-        // mv replaces the target in one step.
-        _ = try await shell("mv -f \(Self.quote(temporary)) \(Self.quote(path))")
+        let (folder, name) = try await target()
+        let path = joinPath(Self.resolve(folder), name)
+        discardAll(in: path)
+        _ = try await shell(Self.moveCommand(temporary, to: path))
         return try await info(path)
     }
 
@@ -421,16 +429,34 @@ actor ADBTransport: PhoneFileTransport {
     }
 
     func delete(_ path: String, isDirectory: Bool) async throws {
-        invalidate(path)
-        _ = try await shell((isDirectory ? "rm -rf " : "rm -f ") + Self.quote(path))
+        discardAll(in: path)
+        _ = try await shell(isDirectory ? Self.removeFolderCommand(path) : "rm -f \(Self.quote(path))")
     }
 
     func move(_ path: String, toFolder folder: String, name: String) async throws -> RemoteFile {
         let destination = joinPath(Self.resolve(folder), name)
-        invalidate(path)
-        invalidate(destination)
-        _ = try await shell("mv \(Self.quote(path)) \(Self.quote(destination))")
+        discardAll(in: path)
+        discardAll(in: destination)
+        _ = try await shell(Self.moveCommand(path, to: destination))
         return try await info(destination)
+    }
+
+    /// Renames as rename(2) does. On its own, `mv` puts the source inside a
+    /// folder that has the target's name. `mv -f` replaces a file in one step;
+    /// rmdir deletes a folder only if it's empty. "-ef" is the same file under
+    /// another spelling: Android's shared storage ignores case.
+    nonisolated static func moveCommand(_ source: String, to destination: String) -> String {
+        let from = quote(source), to = quote(destination)
+        return "if [ -e \(to) ] && ! [ \(from) -ef \(to) ]; then "
+            + "if [ -d \(from) ]; then [ -d \(to) ] || { echo 'Not a directory' >&2; exit 1; }; \(removeFolderCommand(destination)) || exit 1; "
+            + "elif [ -d \(to) ]; then echo 'Is a directory' >&2; exit 1; fi; fi; "
+            + "mv -f \(from) \(to)"
+    }
+
+    /// Deletes a folder if it's empty but for what cut-off uploads left there,
+    /// which the drive never shows.
+    nonisolated static func removeFolderCommand(_ path: String) -> String {
+        "{ rm -f \(quote(path))/.pairfoil-*.part; rmdir \(quote(path)); }"
     }
 
     func space(_ path: String) async throws -> PhoneSpace? {
@@ -475,7 +501,12 @@ actor ADBFileWriter: PhoneFileWriter {
 
     func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
                 modified: Date?) async throws -> RemoteFile {
-        try await transport.upload(from: fileDescriptor, size: size, temporary: temporary, to: folder, name: name)
+        try await finish(from: fileDescriptor, size: size, modified: modified) { (folder, name) }
+    }
+
+    func finish(from fileDescriptor: Int32, size: Int64, modified: Date?,
+                target: @escaping PhoneUpload.Target) async throws -> RemoteFile {
+        try await transport.upload(from: fileDescriptor, size: size, temporary: temporary, target: target)
     }
 
     func abort() async {

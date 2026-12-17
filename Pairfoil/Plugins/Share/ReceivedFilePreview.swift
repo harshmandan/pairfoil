@@ -21,19 +21,37 @@ enum ReceivedFilePreview {
     /// Look can't draw one (or not in time). Only a real thumbnail: a
     /// generic file icon adds nothing to the banner.
     static func attachment(for file: URL) async -> UNNotificationAttachment? {
-        let thumbnail = await withTaskGroup(of: URL?.self) { group in
-            group.addTask { await thumbnailFile(for: file) }
-            group.addTask {
-                try? await Task.sleep(for: wait)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        let thumbnail = await first(within: wait, discarding: { try? FileManager.default.removeItem(at: $0) }) {
+            await thumbnailFile(for: file)
         }
         guard let thumbnail else { return nil }
         // The notification centre moves the file into its own store.
         return try? UNNotificationAttachment(identifier: "preview", url: thumbnail, options: nil)
+    }
+
+    /// What `work` returns, or nil once `limit` has passed. Not a task
+    /// group: that waits for all its tasks, and Quick Look doesn't stop when
+    /// its task is cancelled, so a slow file held the banner back for as long
+    /// as it took. A result that comes too late goes to `discarding`.
+    nonisolated static func first<Value: Sendable>(within limit: Duration, discarding: @escaping @Sendable (Value) -> Void,
+                                                   of work: @escaping @Sendable () async -> Value?) async -> Value? {
+        let answered = OnceFlag()
+        return await withCheckedContinuation { continuation in
+            let working = Task.detached {
+                let value = await work()
+                if answered.take() {
+                    continuation.resume(returning: value)
+                } else if let value {
+                    discarding(value)
+                }
+            }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                guard answered.take() else { return }
+                continuation.resume(returning: nil)
+                working.cancel()
+            }
+        }
     }
 
     /// Draws the thumbnail into a temporary PNG, off the main thread.

@@ -36,23 +36,23 @@ extension SharePlugin {
     }
 
     /// Sends a folder, with one row for all of it. Runs on the send queue
-    /// and returns when the folder is done, so sends stay in order.
-    nonisolated func sendFolderSynchronously(_ folder: URL, target: SendTarget) {
+    /// and returns when the folder is done, so sends stay in order, with
+    /// what went wrong if it wasn't sent whole.
+    nonisolated func sendFolderSynchronously(_ folder: URL, target: SendTarget) -> Error? {
         let rowId = UUID()
         let item = TransferItem(id: rowId, deviceId: target.deviceId, deviceName: target.deviceName,
                                 filename: folder.lastPathComponent, totalBytes: 0, direction: .outgoing,
                                 status: .transferring, localURL: folder, folder: FolderProgress(), isPreparing: true)
-        let job = SendJob()
-        lock.withLock { activeJobs[rowId] = job }
-        DispatchQueue.main.async { self.addTransfer(item) }
+        guard let job = begin(item, target: target) else { return PayloadError.cancelled }
         defer { unregister(rowId) }
 
-        let staging = PackageZip.stagingFolder()
+        let staging = OutgoingStaging.newFolder()
         defer { try? FileManager.default.removeItem(at: staging) }
         let walk = Self.prepare(FolderWalk.walk(folder), zippingInto: staging, job: job)
-        guard !job.isCancelled else { return finish(rowId, .cancelled) }
+        guard !job.isCancelled else { return cancelled(rowId) }
         guard !walk.files.isEmpty else {
-            return finish(rowId, .failed(String(localized: "There are no files in it to send.")))
+            finish(rowId, .failed(String(localized: "There are no files in it to send.")))
+            return nil
         }
         PairfoilLog("[SharePlugin] Sending a folder of \(walk.files.count) file(s), \(walk.totalBytes) bytes, \(walk.skipped.count) left out")
         updateTransfer(rowId) {
@@ -61,6 +61,13 @@ extension SharePlugin {
             $0.folder?.filesSkipped = walk.skipped.count
         }
 
+        // A phone that has gone has no storage to reach either.
+        guard liveConnection(of: target, job: job) != nil else {
+            if job.isCancelled { return cancelled(rowId) }
+            let error = SendProblem.phoneGone(name: target.deviceName)
+            finish(rowId, .failed(error.localizedDescription))
+            return error
+        }
         if let storage = target.phoneStorage() {
             switch uploadOverSFTP(walk, storage: storage, rowId: rowId, job: job) {
             case .done(let path):
@@ -69,32 +76,34 @@ extension SharePlugin {
                     $0.folder?.route = .phoneFolder(path)
                     $0.folder?.filesDone = walk.files.count
                 }
-                return finish(rowId, .completed)
+                finish(rowId, .completed)
+                return nil
             case .cancelled:
-                return finish(rowId, .cancelled)
+                return cancelled(rowId)
             case .failed(let error, let filesDone):
                 PairfoilLog("[SharePlugin] Folder copy stopped after \(filesDone) file(s): \(error)")
-                return finish(rowId, .failed(String(localized: "\(filesDone) of \(walk.files.count) files were copied. \(error.localizedDescription)")))
+                finish(rowId, .failed(String(localized: "\(filesDone) of \(walk.files.count) files were copied. \(error.localizedDescription)")))
+                return error
             case .unavailable(let error):
                 // Nothing reached the phone, so sending the files another way
                 // can't leave two copies.
                 PairfoilLog("[SharePlugin] Phone storage unavailable for a folder (\(error)); sending its files one by one")
             }
         }
-        guard !job.isCancelled else { return finish(rowId, .cancelled) }
-        sendFlat(walk, rowId: rowId, job: job, target: target)
+        guard !job.isCancelled else { return cancelled(rowId) }
+        return sendFlat(walk, rowId: rowId, job: job, target: target)
     }
 
     /// Ends a folder's row.
     nonisolated private func finish(_ rowId: UUID, _ status: TransferStatus) {
         updateTransfer(rowId) {
-            $0.isPreparing = false
-            $0.status = status
-            if status == .completed {
-                $0.progress = 1
-                $0.transferredBytes = $0.totalBytes
-            }
+            if status == .completed { $0.complete(bytes: $0.totalBytes) } else { $0.end(status) }
         }
+    }
+
+    nonisolated private func cancelled(_ rowId: UUID) -> Error {
+        finish(rowId, .cancelled)
+        return PayloadError.cancelled
     }
 
     /// Zips the packages in a walked folder, each to be sent as one file in
@@ -154,7 +163,7 @@ extension SharePlugin {
     /// Sends the folder's files as ordinary shares in one batch. The phone
     /// saves each in its download folder, so they land side by side; the
     /// row and a notification say the folders weren't kept.
-    nonisolated private func sendFlat(_ walk: FolderWalk, rowId: UUID, job: SendJob, target: SendTarget) {
+    nonisolated private func sendFlat(_ walk: FolderWalk, rowId: UUID, job: SendJob, target: SendTarget) -> Error? {
         // Read up front: a file that can't be read must not be counted in
         // the batch, or the phone waits for a file that never comes.
         var files: [(file: FolderWalk.File, attributes: [FileAttributeKey: Any])] = []
@@ -178,6 +187,7 @@ extension SharePlugin {
             $0.totalBytes = batch.totalPayloadSize
         }
         DispatchQueue.main.async {
+            guard !job.isCancelled else { return }
             self.notify(title: String(localized: "Sending \(name) without its folders"),
                         body: String(localized: "\(target.deviceName)'s file server can't be reached, so its \(count) files arrive side by side in the phone's download folder. To keep the folders, turn on Filesystem expose in KDE Connect on the phone."),
                         userInfo: ["deviceId": target.deviceId])
@@ -185,12 +195,10 @@ extension SharePlugin {
 
         var bytesDone: Int64 = 0
         for (index, entry) in files.enumerated() {
-            guard !job.isCancelled else { return finish(rowId, .cancelled) }
-            let uploaderId = UUID()
-            job.onCancel { [weak self] in self?.cancelUploader(uploaderId) }
+            guard !job.isCancelled else { return cancelled(rowId) }
             let size = entry.file.size, base = bytesDone, total = batch.totalPayloadSize
             let result = uploadAnnouncingAgain(file: entry.file.source, name: entry.file.name, attributes: entry.attributes,
-                                               batch: batch, uploaderId: uploaderId, target: target) { [weak self] fraction in
+                                               batch: batch, job: job, target: target) { [weak self] fraction in
                 let bytes = base + Int64(Double(size) * fraction)
                 self?.updateTransfer(rowId) {
                     $0.transferredBytes = bytes
@@ -198,19 +206,17 @@ extension SharePlugin {
                 }
             }
             if case .failure(let error) = result {
-                if job.isCancelled { return finish(rowId, .cancelled) }
+                if job.isCancelled { return cancelled(rowId) }
                 // The phone gives up on the rest of a batch when one file of
                 // it fails, so carrying on would send files it drops.
                 PairfoilLog("[SharePlugin] Folder send stopped after \(index) file(s): \(error)")
-                return finish(rowId, .failed(String(localized: "\(index) of \(count) files were sent. \(error.localizedDescription)")))
+                finish(rowId, .failed(String(localized: "\(index) of \(count) files were sent. \(error.localizedDescription)")))
+                return error
             }
             bytesDone += size
             updateTransfer(rowId) { $0.folder?.filesDone = index + 1 }
         }
         finish(rowId, .completed)
-    }
-
-    nonisolated private func cancelUploader(_ id: UUID) {
-        lock.withLock { activeUploaders.removeValue(forKey: id) }?.cancel()
+        return nil
     }
 }

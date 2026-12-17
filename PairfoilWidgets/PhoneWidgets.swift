@@ -33,7 +33,7 @@ private struct BatteryView: View {
             if let battery = device.battery {
                 Image(systemName: symbol(for: battery))
                     .font(.title2)
-                    .foregroundStyle(battery.level <= 20 && !battery.isCharging ? Color.red : Color.primary)
+                    .foregroundStyle(LowBattery.isLow(battery.level, charging: battery.isCharging) ? Color.red : Color.primary)
                 Text("\(battery.level)%")
                     .font(.system(size: 34, weight: .semibold, design: .rounded))
                     .monospacedDigit()

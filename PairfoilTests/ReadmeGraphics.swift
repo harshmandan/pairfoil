@@ -38,7 +38,7 @@ import ScreenCaptureKit
                                         size: CGSize(width: 1040, height: 660)),
             notifications: try await capture(MainWindowView(appModel: .mock(), initialSection: .notifications),
                                              size: CGSize(width: 1040, height: 660)),
-            popover: try await capture(MenuBarView(appModel: .mock()).fixedSize(), size: nil, titled: false),
+            popover: try await capture(MenuBarView(menu: .shown(.mock())).fixedSize(), size: nil, titled: false),
             // A real Finder window on the mounted phone, captured outside the
             // test: PAIRFOIL_README_FINDER is its PNG.
             finder: ProcessInfo.processInfo.environment["PAIRFOIL_README_FINDER"].flatMap { NSImage(contentsOfFile: $0) }

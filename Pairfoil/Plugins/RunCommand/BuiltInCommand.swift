@@ -185,9 +185,8 @@ struct SystemMacControls: MacControls {
     }
 
     func lockScreen() -> Bool {
-        guard allowed("lock"), let lock = Self.lockScreenImmediate else { return false }
-        _ = lock()
-        return true
+        guard allowed("lock") else { return false }
+        return ScreenLock.lock()
     }
 
     func sleepDisplay() -> Bool {
@@ -250,16 +249,6 @@ struct SystemMacControls: MacControls {
 
     // MARK: Helpers
 
-    private typealias LockScreen = @convention(c) () -> Int32
-
-    /// The lock that Control-Command-Q uses. Private, but it needs no
-    /// permission, unlike pressing those keys or scripting the menu.
-    private static let lockScreenImmediate: LockScreen? = {
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
-              let symbol = dlsym(handle, "SACLockScreenImmediate") else { return nil }
-        return unsafeBitCast(symbol, to: LockScreen.self)
-    }()
-
     private static let pmsetPath = "/usr/bin/pmset"
 
     /// pmset with a fixed argument, no shell: it sleeps the display or the
@@ -280,21 +269,14 @@ struct SystemMacControls: MacControls {
     nonisolated static func appearanceScript(toggle: Bool) async -> DarkModeResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 var lines = ["tell application \"System Events\" to tell appearance preferences"]
                 if toggle { lines.append("set dark mode to not dark mode") }
                 lines += ["return dark mode", "end tell"]
-                process.arguments = lines.flatMap { ["-e", $0] }
-                let out = Pipe(), err = Pipe()
-                process.standardOutput = out
-                process.standardError = err
-                guard (try? process.run()) != nil else { return continuation.resume(returning: .failed) }
-                let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                process.waitUntilExit()
-                continuation.resume(returning: darkModeResult(exitCode: process.terminationStatus,
-                                                              stdout: stdout, stderr: stderr))
+                guard let result = Subprocess.run("/usr/bin/osascript", lines.flatMap { ["-e", $0] }) else {
+                    return continuation.resume(returning: .failed)
+                }
+                continuation.resume(returning: darkModeResult(exitCode: result.status, stdout: result.text,
+                                                              stderr: result.errorText))
             }
         }
     }

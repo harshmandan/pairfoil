@@ -27,7 +27,7 @@ struct RingPhoneIntent: AppIntent {
 
     @MainActor func perform() async throws -> some IntentResult & ProvidesDialog {
         let device = try await PhoneDevices.connected(phone)
-        PairfoilService.shared.ringPhone(device.id)
+        try PhoneIntentError.check(PairfoilService.shared.ringPhone(device.id))
         return .result(dialog: "Ringing \(device.name).")
     }
 }
@@ -150,11 +150,7 @@ struct SendTextToPhoneIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw PhoneIntentError.emptyText }
         let device = try await PhoneDevices.connected(phone)
-        if let url = SharedText.link(in: text) {
-            PairfoilService.shared.sendURL(url, to: device.id)
-        } else {
-            PairfoilService.shared.sendText(text, to: device.id)
-        }
+        try PhoneIntentError.check(PairfoilService.shared.share(text: text, to: device.id))
         return .result()
     }
 }
@@ -174,7 +170,7 @@ struct SendClipboardToPhoneIntent: AppIntent {
             throw PhoneIntentError.clipboardEmpty
         }
         let device = try await PhoneDevices.connected(phone)
-        PairfoilService.shared.sendClipboard(to: device.id)
+        try PhoneIntentError.check(PairfoilService.shared.sendClipboard(to: device.id))
         return .result()
     }
 }
@@ -193,18 +189,23 @@ struct SendFileToPhoneIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         guard !files.isEmpty else { throw PhoneIntentError.noFiles }
         let device = try await PhoneDevices.connected(phone)
-        let urls = try Self.stage(files)
-        PairfoilService.shared.sendFiles(urls, to: device.id)
+        let folder = OutgoingStaging.newFolder(in: OutgoingStaging.shortcutSends)
+        do {
+            let urls = try Self.stage(files, in: folder)
+            try PhoneIntentError.check(PairfoilService.shared.sendFiles(urls, to: device.id))
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        // Pairfoil can run for weeks, so not only at launch.
+        DispatchQueue.global(qos: .utility).async { OutgoingStaging.removeOld(in: OutgoingStaging.shortcutSends) }
         return .result()
     }
 
     /// Copies each file somewhere it outlives the shortcut. Sending reads
     /// the files after this returns, and Shortcuts may delete what it
     /// handed over (or hand over only data) as soon as the action ends.
-    @MainActor private static func stage(_ files: [IntentFile]) throws -> [URL] {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Shortcut Sends", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    @MainActor private static func stage(_ files: [IntentFile], in folder: URL) throws -> [URL] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return try files.enumerated().map { index, file in
             let name = file.filename.isEmpty ? "File \(index + 1)" : file.filename
@@ -260,7 +261,8 @@ struct SendSMSIntent: AppIntent {
         }
         let sms = try SMSIntentValidation.validate(
             number: number, message: message, simNumber: sim, sims: service.phoneSIMs(device.id))
-        service.sendSMS(sms.text, to: [sms.address], threadId: nil, subId: sms.subId, attachments: [], from: device.id)
+        try PhoneIntentError.check(service.sendSMS(sms.text, to: [sms.address], threadId: nil, subId: sms.subId,
+                                                   attachments: [], from: device.id))
         return .result(dialog: "Sent from \(device.name).")
     }
 }

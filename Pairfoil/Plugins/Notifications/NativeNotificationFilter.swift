@@ -29,13 +29,9 @@ enum NativeNotificationFilter {
     }
 
     static func isWhatsApp(appName: String, notificationId: String) -> Bool {
-        // KDE Connect normally forwards StatusBarNotification.key:
-        // userId|packageName|notificationId|tag|uid. Prefer its package over a
-        // display name, so similarly named apps / WhatsApp Business stay distinct.
-        let fields = notificationId.split(separator: "|", omittingEmptySubsequences: false)
-        if fields.count >= 5, Int(fields[0]) != nil, Int(fields[2]) != nil {
-            return fields[1] == "com.whatsapp"
-        }
+        // Prefer the key's package over a display name, so similarly named
+        // apps / WhatsApp Business stay distinct.
+        if let key = AndroidNotificationKey(notificationId) { return key.package == "com.whatsapp" }
         // Older / compatible senders can use opaque IDs with only appName.
         return appName.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare("WhatsApp") == .orderedSame

@@ -208,12 +208,16 @@ struct MMSAttachmentTests {
     @Test func groupConversationsAreFoundByEveryone() {
         let group = SMSConversation(threadId: 1, addresses: ["+33 6 12 34 56 78", "+33698765432"])
         let withMe = SMSConversation(threadId: 2, addresses: ["+33612345678", "+33698765432", "+33611111111"])
+        let pair = ["+33612345678", "+33698765432"]
         let single = SMSConversation(threadId: 3, addresses: ["+33612345678"])
 
         #expect(group.isWith(["06 12 34 56 78", "+33698765432"]))
         #expect(group.isWith(["+33698765432", "+33612345678"]))
-        // A group can also list this phone's own number.
-        #expect(withMe.isWith(["+33612345678", "+33698765432"]))
+        // A group can also list this phone's own number, but any other
+        // extra address is a third person.
+        #expect(withMe.isWith(pair, ownNumber: "06 11 11 11 11"))
+        #expect(!withMe.isWith(pair))
+        #expect(!withMe.isWith(pair, ownNumber: "+33622222222"))
         // One person is never a group they're in.
         #expect(!group.isWith(["+33612345678"]))
         #expect(single.isWith(["+33612345678"]))
@@ -221,5 +225,50 @@ struct MMSAttachmentTests {
         #expect(!group.isWith([]))
         // The same person twice is one person.
         #expect(single.isWith(["+33612345678", "06 12 34 56 78"]))
+    }
+
+    private func thread(_ id: Int64, _ addresses: String..., from sender: String? = nil) -> SMSConversation {
+        SMSConversation(threadId: id, addresses: addresses, messages: sender.map {
+            [SMSMessage(body: "Hi", addresses: [$0], date: .now, type: 1, threadId: id, read: true)]
+        } ?? [])
+    }
+
+    private var pair: [String] { ["+15550000001", "+15550000002"] }
+
+    @Test func aTextToTwoPeopleNeverGoesToAGroupWithAThird() {
+        let three = thread(1, "+15550000001", "+15550000002", "+15550000003")
+        // Alone, nothing says whose the third number is.
+        #expect(SMSConversation.thread(with: pair, in: [three]) == nil)
+        // The thread with just them wins wherever it is in the list.
+        let two = thread(2, "+15550000002", "(555) 000-0001")
+        #expect(SMSConversation.thread(with: pair, in: [three, two])?.threadId == 2)
+        // A third person who isn't in the other group isn't this phone.
+        let other = thread(3, "+15550000004", "+15550000005")
+        #expect(SMSConversation.thread(with: pair, in: [three, other]) == nil)
+        #expect(SMSConversation.thread(with: [], in: [three, two]) == nil)
+        #expect(SMSConversation.thread(with: ["+15550000001"], in: [two, three]) == nil)
+    }
+
+    @Test func aGroupListingThisPhonesNumberIsFound() {
+        let group = thread(1, "+15550000001", "+15550000002", "+15550000009")
+        let other = thread(2, "+15550000003", "+15550000009", "+15550000004")
+        #expect(SMSConversation.ownNumber(in: [group, other]) == "+15550000009")
+        #expect(SMSConversation.thread(with: pair, in: [group, other])?.threadId == 1)
+
+        // Someone in every group who has written, or has a thread of their
+        // own, is a person.
+        #expect(SMSConversation.thread(with: pair, in: [group, other, thread(3, "+15550000009")]) == nil)
+        let wrote = thread(2, "+15550000003", "+15550000009", from: "+15550000009")
+        #expect(SMSConversation.thread(with: pair, in: [group, wrote]) == nil)
+        // Two numbers in every group: either could be a friend.
+        let friends = thread(2, "+15550000001", "+15550000009", "+15550000004")
+        #expect(SMSConversation.ownNumber(in: [group, friends]) == nil)
+    }
+
+    @Test func anRCSChatIsNeverPickedForAText() {
+        var chat = thread(-5, "+15550000001")
+        chat.rcsTitle = "+1 555 000 0001"
+        #expect(SMSConversation.thread(with: ["+15550000001"], in: [chat]) == nil)
+        #expect(SMSConversation.thread(with: ["+15550000001"], in: [chat, thread(7, "+15550000001")])?.threadId == 7)
     }
 }

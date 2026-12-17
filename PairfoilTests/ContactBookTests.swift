@@ -38,6 +38,46 @@ struct ContactBookTests {
         #expect(try #require(VCard.parse(card)).name == "अमित")
     }
 
+    /// Android breaks a long quoted-printable value with "=" at the end of
+    /// the line; the name used to stop there.
+    @Test(arguments: ["\n", "\r\n"])
+    func joinsBrokenQuotedPrintableNames(newline: String) throws {
+        let card = ["BEGIN:VCARD", "VERSION:2.1",
+                    "N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E0=A4=85=E0=A4=AE=E0=A4=BF=",
+                    "=E0=A4=A4;=E0=A4=85;;;",
+                    "FN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=E0=A4=85=",
+                    "=E0=A4=AE=",
+                    "=E0=A4=BF=E0=A4=A4",
+                    "TEL;CELL:9876543210", "END:VCARD"].joined(separator: newline)
+        let contact = try #require(VCard.parse(card))
+        #expect(contact.name == "अमित")
+        #expect(contact.numbers == ["9876543210"])
+    }
+
+    @Test func leavesValuesThatEndInAnEqualsSignAlone() throws {
+        let card = ["BEGIN:VCARD", "VERSION:2.1", "PHOTO;ENCODING=BASE64;JPEG:/9j/4AA=", "FN:Sam", "NOTE:a=",
+                    "TEL;CELL:9876543210", "END:VCARD"].joined(separator: "\r\n")
+        let contact = try #require(VCard.parse(card))
+        #expect(contact.name == "Sam")
+        #expect(contact.numbers == ["9876543210"])
+        #expect(contact.photo == Data(base64Encoded: "/9j/4AA="))
+    }
+
+    @Test func searchesInNameOrderAsContactsChange() {
+        var book = ContactBook(["1": Contact(name: "Zoe", numbers: ["5550000001"], photo: nil),
+                                "2": Contact(name: "alex", numbers: ["5550000002"], photo: nil),
+                                "3": Contact(name: "Émile", numbers: ["5550000003"], photo: nil),
+                                "4": Contact(name: "Alex", numbers: ["5550000004", "5550000005"], photo: nil)])
+        // The same name twice: by ID, so the order never changes.
+        #expect(book.search("555").map(\.number) == ["5550000002", "5550000004", "5550000005", "5550000003", "5550000001"])
+        #expect(book.search("555", limit: 2).map(\.number) == ["5550000002", "5550000004"])
+        #expect(book.search("zo").map(\.name) == ["Zoe"])
+
+        book.set(Contact(name: "Aaron", numbers: ["5550000001"], photo: nil), for: "1")
+        book.set(nil, for: "2")
+        #expect(book.search("555").map(\.name) == ["Aaron", "Alex", "Alex", "Émile"])
+    }
+
     @Test func fallsBackToStructuredName() throws {
         let card = "BEGIN:VCARD\nVERSION:3.0\nN:Kumar;Priya;;;\nTEL:+1 555 0100\nEND:VCARD"
         #expect(try #require(VCard.parse(card)).name == "Priya Kumar")

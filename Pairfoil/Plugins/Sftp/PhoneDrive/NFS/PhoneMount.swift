@@ -36,9 +36,13 @@ nonisolated enum MountError: LocalizedError {
 @MainActor
 final class PhoneMount {
     let deviceId: String
+    /// The phone's name as it was when mounted.
+    let phoneName: String
+    /// The drive's name: the phone's, or "Pixel 9 2" for a second one.
     let name: String
     let mountPoint: URL
     private let server: PhoneNFSServer
+    private let router: PhoneFilesRouter
     private var hostName: LocalHostName?
     private var watcher: Process?
 
@@ -61,15 +65,24 @@ final class PhoneMount {
     /// Its existence also tells PhoneFilesController a drive was mounted before.
     static var mountsDirectory: URL { DeviceStorage.standard.mountsRoot }
 
-    init(deviceId: String, name: String, router: PhoneFilesRouter) {
+    /// `driveName` is from `driveName(for:paired:inUse:)`.
+    init(deviceId: String, phoneName: String, driveName: String, router: PhoneFilesRouter) {
         self.deviceId = deviceId
-        self.name = Self.mountName(name)
+        self.phoneName = phoneName
+        self.router = router
+        name = driveName
         mountPoint = Self.mountsDirectory.appendingPathComponent(self.name, isDirectory: true)
         server = PhoneNFSServer(name: self.name, deviceId: deviceId, router: router)
     }
 
     func mount() async throws {
-        let port = try await server.start()
+        let port: UInt16
+        do {
+            port = try await server.start()
+        } catch {
+            await server.stop()
+            throw error
+        }
 
         let host = LocalHostName.register(for: name)
         hostName = host
@@ -112,7 +125,7 @@ final class PhoneMount {
         output.contains("can't resolve host") || output.contains("no usable addresses")
     }
 
-    /// Finishes the uploads under way without waiting for Finder to go quiet.
+    /// Returns once every upload under way is done or has failed.
     func finishUploads() async {
         await server.finishUploads()
     }
@@ -153,23 +166,34 @@ final class PhoneMount {
         watcher = nil
     }
 
+    /// Takes the drive out of Finder. Its server still runs, for the files on
+    /// their way to the phone; `close` must follow.
     func unmount() async {
         // Off the main thread: a polite unmount waits for the drive to flush,
         // and answering the drive can need the main thread.
         stopWatcher()
         let mountPoint = mountPoint
-        _ = await Task.detached { Self.forceUnmount(mountPoint) }.value
-        await stopAfterEject()
+        let cleanly = await Task.detached { () -> Bool in
+            if Self.politeUnmount(mountPoint) { return true }
+            Self.forceUnmount(mountPoint)
+            return false
+        }.value
+        await server.driveUnmounted(cleanly: cleanly)
         PairfoilLog("[Files] Unmounted \(name)")
     }
 
-    /// Cleans up after the drive was ejected from outside Pairfoil.
-    func stopAfterEject() async {
+    /// The drive is out of Finder: finishes the uploads under way, for at
+    /// most `limit` and only while the phone is `reachable`, then stops the
+    /// server and its session with the phone.
+    func close(finishingFor limit: Duration, while reachable: @escaping @Sendable () async -> Bool) async {
         stopWatcher()
-        await server.stop()
         hostName?.remove()
         hostName = nil
         Self.removeMountPoint(mountPoint)
+        await server.finishUploads(within: limit, while: reachable)
+        // Before the session: cancelled uploads remove their temporary files through it.
+        await server.stop()
+        await router.close()
     }
 
     /// Unmounts synchronously, for when Pairfoil is quitting.
@@ -188,14 +212,32 @@ final class PhoneMount {
         SafeFilename.sanitize(name?.replacingOccurrences(of: "/", with: "-"), fallback: "Phone")
     }
 
+    /// The name for a phone's drive: the phone's own, as one safe path
+    /// component. Phones that share a name are numbered by device ID, so each
+    /// gets the same one every time; a name another drive is using now is
+    /// skipped. Compared without case, as the Mac's disk does.
+    static func driveName(for deviceId: String, paired: [String: String], inUse: Set<String>) -> String {
+        let name = mountName(paired[deviceId])
+        let sameName = paired.filter { mountName($0.value).lowercased() == name.lowercased() }.keys.sorted()
+        let taken = Set(inUse.map { $0.lowercased() })
+        var number = (sameName.firstIndex(of: deviceId) ?? 0) + 1
+        func candidate() -> String { number == 1 ? name : "\(name) \(number)" }
+        while taken.contains(candidate().lowercased()) { number += 1 }
+        return candidate()
+    }
+
+    /// Unmounts unless something has a file open there, which then may not
+    /// be written completely.
+    nonisolated static func politeUnmount(_ url: URL) -> Bool {
+        Darwin.unmount(url.standardizedFileURL.path, 0) == 0
+    }
+
     /// Unmounts with the system call rather than diskutil, which waits on a
     /// server that's gone. Tries politely first, then forces it (an open file
     /// can't be kept anyway once the phone is gone).
     @discardableResult
     nonisolated static func forceUnmount(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        if Darwin.unmount(path, 0) == 0 { return true }
-        return Darwin.unmount(path, MNT_FORCE) == 0
+        politeUnmount(url) || Darwin.unmount(url.standardizedFileURL.path, MNT_FORCE) == 0
     }
 
     /// Removes an empty mount folder. Never a recursive delete: if the drive
@@ -244,20 +286,11 @@ final class PhoneMount {
     }
 
     nonisolated private static func runNow(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-        } catch {
-            return (-1, error.localizedDescription)
+        // mount_nfs gives up by itself long before this.
+        guard let result = Subprocess.run(tool, arguments, timeout: 120) else {
+            return (-1, String(localized: "\((tool as NSString).lastPathComponent) couldn't be started, or didn't finish."))
         }
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+        return (result.status, result.text + result.errorText)
     }
 }
 

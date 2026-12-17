@@ -81,6 +81,9 @@ private struct ReceivedFilesSection: View {
 struct PhoneDriveOptions: View {
     let deviceId: String
     let name: String
+    /// Moves when Restore Defaults changed the saved values under the copies
+    /// below, which are then read again.
+    var restores = 0
     @Bindable private var files = PhoneFilesController.shared
     // Copies of the saved values, seeded in onAppear. Seeding must not save
     // them back: saving rebuilds the phone's ADB connection on a live drive.
@@ -144,10 +147,15 @@ struct PhoneDriveOptions: View {
                     .accessibilityLabel("Open \(name) in Finder")
             }
         }
-        .onAppear {
-            method = files.method(for: deviceId)
-            address = files.adbAddress(for: deviceId)
-        }
+        .onAppear(perform: readSaved)
+        // Left as they were, the old address would be saved back as its
+        // field went.
+        .onChange(of: restores, readSaved)
+    }
+
+    private func readSaved() {
+        method = files.method(for: deviceId)
+        address = files.adbAddress(for: deviceId)
     }
 
     /// Saves the address if it differs from the saved one, so finishing an
@@ -156,18 +164,5 @@ struct PhoneDriveOptions: View {
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         guard trimmed != files.adbAddress(for: deviceId) else { return }
         files.setADBAddress(trimmed, for: deviceId)
-    }
-}
-
-/// A phone's name and symbol, heading its section.
-struct PhoneHeader: View {
-    let name: String
-    let type: DeviceType
-
-    var body: some View {
-        HStack(spacing: 8) {
-            DeviceSymbol(type: type)
-            Text(name)
-        }
     }
 }

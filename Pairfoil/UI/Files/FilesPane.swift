@@ -11,25 +11,50 @@ import QuickLook
 struct FilesPane: View {
     let device: DeviceViewModel
     private let folder = DownloadFolder.shared
+    /// Followed for the phone's "Put Them in a Folder Named…" switch.
+    @ObservedObject private var trustStore = TrustStore.shared
+
+    /// The folder to open: one named after the phone is only made when the
+    /// first file arrives.
+    private static func openable(_ place: DownloadFolder.Resolution) -> URL {
+        let exists = FileManager.default.fileExists(atPath: place.folder.path)
+        return exists ? place.folder : place.folder.deletingLastPathComponent()
+    }
+
+    private static func name(of folder: URL) -> String {
+        FileManager.default.displayName(atPath: folder.path)
+    }
 
     var body: some View {
+        let place = folder.destination(for: device.id, deviceName: device.name)
+        let isNamed = trustStore.pairedDevice(for: device.id)?.savesInDeviceFolder ?? false
+        let base = isNamed ? place.folder.deletingLastPathComponent() : place.folder
         GlassPage {
             PhoneDriveSection(device: device)
 
             VStack(alignment: .leading, spacing: 10) {
                 PanelHeader("Transfers") {
-                    Button("Open \(folder.displayName)") { folder.showInFinder() }
-                        .buttonStyle(.link)
+                    Button("Open \(Self.name(of: Self.openable(place)))") {
+                        folder.showInFinder(for: device.id, deviceName: device.name)
+                    }
+                    .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
                 Group {
-                    if let missing = folder.unavailable {
-                        Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
-                              systemImage: "exclamationmark.triangle")
-                    } else if folder.chosen == nil {
+                    if let missing = place.unavailable {
+                        if folder.chosen(for: device.id) != nil {
+                            Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to \(Self.name(of: base)). You can choose another folder in Settings › Devices.",
+                                  systemImage: "exclamationmark.triangle")
+                        } else {
+                            Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
+                                  systemImage: "exclamationmark.triangle")
+                        }
+                    } else if isNamed {
+                        Text("Files from \(device.name) are saved to “\(place.folder.lastPathComponent)” in \(Self.name(of: base)).")
+                    } else if base == folder.downloads {
                         Text("Files from \(device.name) are saved to your Downloads folder.")
                     } else {
-                        Text("Files from \(device.name) are saved to \(folder.displayName).")
+                        Text("Files from \(device.name) are saved to \(Self.name(of: base)).")
                     }
                 }
                 .font(.callout)
@@ -43,21 +68,16 @@ struct FilesPane: View {
 }
 
 /// Sending files and what has gone back and forth, in one card: the drop
-/// hint with a button to choose files, then the transfers. The overview
-/// shows the latest few; the Files page shows them all.
+/// hint with a button to choose files, then the transfers.
 struct TransfersCard: View {
     let device: DeviceViewModel
-    var limit: Int?
     /// The row the space bar previews, as in Finder.
     @FocusState private var focusedItem: UUID?
     /// The file in the Quick Look panel, if it's open.
     @State private var previewURL: URL?
 
-    private var items: [TransferItem] {
-        limit.map { Array(device.transfers.prefix($0)) } ?? device.transfers
-    }
-
     var body: some View {
+        let canSend = DeviceAction.sendFiles.isAvailable(on: device)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.up.doc")
@@ -65,20 +85,27 @@ struct TransfersCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 28)
                     .accessibilityHidden(true)
-                Text("Drop files or folders anywhere in this window to send them to \(device.name).")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if canSend {
+                        Text("Drop files or folders anywhere in this window to send them to \(device.name).")
+                    } else {
+                        Text("Sending files needs \(Text(PluginID.share.info.name)), which is off for \(device.name) in Settings › Devices.")
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Choose Files…") {
-                    device.sendFiles(FilePicker.chooseFiles(sendingTo: device.name))
+                    DeviceAction.sendFiles.perform(on: device)
                 }
+                .disabled(!canSend)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            // On the Files page: the menu bar icon takes files too, shown
-            // as it looks. Always there, not a tip to close.
-            if limit == nil {
+            // The menu bar icon takes files too, shown as it looks. There
+            // whenever files can be sent, not a tip to close.
+            if canSend {
                 Divider().padding(.leading, 16)
                 HStack(spacing: 14) {
                     MenuBarDropPicture()
@@ -98,7 +125,7 @@ struct TransfersCard: View {
                     .padding(.vertical, 8)
             }
 
-            ForEach(items) { item in
+            ForEach(device.transfers) { item in
                 Divider().padding(.leading, 16)
                 let file = item.previewableFile
                 TransferRow(item: item, onCancel: { device.cancelTransfer(item.id) },

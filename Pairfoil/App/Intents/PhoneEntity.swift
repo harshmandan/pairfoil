@@ -57,9 +57,7 @@ nonisolated struct PhoneQuery: EntityQuery {
 /// The live side of choosing a device: what the service knows now.
 enum PhoneDevices {
     static func candidates() -> [PhoneChoice.Candidate] {
-        PairfoilService.shared.intentDevices().map {
-            PhoneChoice.Candidate(id: $0.id, name: $0.name, isConnected: $0.isConnected, lastSeen: $0.lastSeen)
-        }
+        PairfoilService.shared.intentDevices()
     }
 
     /// The device the main window and menu bar act on.

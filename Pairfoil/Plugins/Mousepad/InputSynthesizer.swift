@@ -16,7 +16,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
     static let shared = InputSynthesizer()
 
     private let lock = NSLock()
-    private var isLeftButtonPressed = false
+    private var leftButton = HeldButton()
     /// Where Pairfoil last put the pointer, and when. Reading the position
     /// back straight after moving it can lag, which skewed movement; it's
     /// read from the system again only after a pause, when the real mouse
@@ -75,8 +75,18 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     /// Handles a kdeconnect.mousepad.request packet on the input queue,
     /// straight from the connection's queue.
-    func enqueue(_ packet: NetworkPacket) {
-        queue.async { self.handlePacket(packet) }
+    func enqueue(_ packet: NetworkPacket, from deviceId: String? = nil) {
+        queue.async { self.handlePacket(packet, from: deviceId) }
+    }
+
+    /// The phone has gone, or may no longer control this Mac: a button it
+    /// was holding down for a drag comes up, as nothing else would lift it.
+    func letGo(_ deviceId: String) {
+        queue.async {
+            guard self.lock.withLock({ self.leftButton.release(by: deviceId) }) else { return }
+            PairfoilLog("[InputSynthesizer] The phone left while dragging; letting the button go")
+            self.postMouseEvent(type: .leftMouseUp, point: self.currentMousePosition(), button: .left)
+        }
     }
 
     /// AXIsProcessTrusted is a round trip to the system; asking it for every
@@ -102,7 +112,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
 
     /// Handles a kdeconnect.mousepad.request packet and synthesizes events.
     @discardableResult
-    func handlePacket(_ packet: NetworkPacket) -> Bool {
+    func handlePacket(_ packet: NetworkPacket, from deviceId: String? = nil) -> Bool {
         guard isTrusted() else { return false }
 
         let dx = packet.double(for: "dx")
@@ -136,13 +146,13 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
             if isSingleClick {
                 postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left)
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left)
-                lock.withLock { self.isLeftButtonPressed = false }
+                lock.withLock { self.leftButton = HeldButton() }
             } else if isDoubleClick {
                 postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left)
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left)
                 postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left, clickState: 2)
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left, clickState: 2)
-                lock.withLock { self.isLeftButtonPressed = false }
+                lock.withLock { self.leftButton = HeldButton() }
             } else if isMiddleClick {
                 postMouseEvent(type: .otherMouseDown, point: currentPoint, button: .center)
                 postMouseEvent(type: .otherMouseUp, point: currentPoint, button: .center)
@@ -151,10 +161,10 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
                 postMouseEvent(type: .rightMouseUp, point: currentPoint, button: .right)
             } else if isSingleHold {
                 postMouseEvent(type: .leftMouseDown, point: currentPoint, button: .left)
-                lock.withLock { self.isLeftButtonPressed = true }
+                lock.withLock { self.leftButton.press(by: deviceId) }
             } else if isSingleRelease {
                 postMouseEvent(type: .leftMouseUp, point: currentPoint, button: .left)
-                lock.withLock { self.isLeftButtonPressed = false }
+                lock.withLock { self.leftButton = HeldButton() }
             } else if isScroll {
                 // dy = vertical, -dx = horizontal scroll, sent as a trackpad
                 // scroll so it ends with an inertial glide.
@@ -236,7 +246,7 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
         let isDragging = lock.withLock { () -> Bool in
             pointer = to
             pointerMovedAt = Date()
-            return isLeftButtonPressed
+            return leftButton.isDown
         }
         let type: CGEventType = isDragging ? .leftMouseDragged : .mouseMoved
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: to, mouseButton: .left) else { return }
@@ -306,6 +316,26 @@ nonisolated final class InputSynthesizer: @unchecked Sendable {
     nonisolated static func wheelDelta(_ value: Double) -> Int32 {
         guard value.isFinite else { return 0 }
         return Int32(max(-10_000, min(10_000, value.rounded())))
+    }
+}
+
+/// The left button, held down by a phone for a drag.
+nonisolated struct HeldButton: Equatable, Sendable {
+    private(set) var isDown = false
+    /// The phone holding it, when that's known.
+    private var holder: String?
+
+    mutating func press(by deviceId: String?) {
+        isDown = true
+        holder = deviceId
+    }
+
+    /// Lets it go for a phone that left. True if it was held, and not by
+    /// another phone.
+    mutating func release(by deviceId: String) -> Bool {
+        guard isDown, holder == nil || holder == deviceId else { return false }
+        self = HeldButton()
+        return true
     }
 }
 

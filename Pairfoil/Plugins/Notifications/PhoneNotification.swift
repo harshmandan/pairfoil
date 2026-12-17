@@ -7,6 +7,20 @@
 
 import Foundation
 
+/// An Android notification's key, which KDE Connect sends as its ID:
+/// "user|package|id|tag|uid". Nil for an ID in another form, as older
+/// senders use.
+nonisolated struct AndroidNotificationKey: Equatable, Sendable {
+    let package: String
+
+    init?(_ id: String) {
+        let fields = id.split(separator: "|", omittingEmptySubsequences: false)
+        guard fields.count >= 5, Int(fields[0]) != nil, Int(fields[2]) != nil else { return nil }
+        package = fields[1].trimmingCharacters(in: .whitespaces)
+        if package.isEmpty { return nil }
+    }
+}
+
 /// A notification currently showing on the phone, mirrored for the in-app list.
 nonisolated struct PhoneNotification: Identifiable, Hashable, Sendable {
     let id: String
@@ -36,13 +50,20 @@ nonisolated struct PhoneNotification: Identifiable, Hashable, Sendable {
         let content: String
     }
 
-    /// The Android package, from the notification's key
-    /// ("user|package|id|tag|uid"); nil for a key in another form.
-    var packageName: String? {
-        let fields = id.split(separator: "|", omittingEmptySubsequences: false)
-        guard fields.count >= 5, Int(fields[0]) != nil, !fields[1].isEmpty else { return nil }
-        return String(fields[1])
+    /// A chat's lines as they're shown: each with its sender's name only
+    /// where the sender changes. The first sender is the title.
+    static func namingSenders(_ conversation: [ConversationLine], title: String) -> [(name: String?, content: String)] {
+        var previous = title
+        return conversation.map { line in
+            guard !line.sender.isEmpty, line.sender != previous else { return (nil, line.content) }
+            previous = line.sender
+            return (line.sender, line.content)
+        }
     }
+
+    /// The Android package, from the notification's key; nil for a key in
+    /// another form.
+    var packageName: String? { AndroidNotificationKey(id)?.package }
 
     /// What an app's glyph is stored under: its package, so two apps with
     /// the same name don't share one, else its name.

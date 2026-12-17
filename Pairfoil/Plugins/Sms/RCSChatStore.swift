@@ -74,7 +74,7 @@ final class RCSChatStore {
 
     /// A messaging notification arrived or changed. Returns whether a chat changed.
     @discardableResult
-    func apply(_ update: RCSChatUpdate, deviceId: String) -> Bool {
+    func apply(_ update: RCSChatUpdate, deviceId: String, now: Date = .now) -> Bool {
         guard isEnabled(deviceId) else { return false }
         loadIfNeeded(deviceId)
         if waiting[deviceId] != nil {
@@ -82,7 +82,7 @@ final class RCSChatStore {
             return false
         }
         let existing = chats[deviceId]?[update.key]
-        let updated = RCSNotifications.applying(update, to: existing)
+        let updated = RCSNotifications.applying(update, to: existing, now: now)
         guard updated != existing else { return false }
         store(updated, deviceId: deviceId)
         return true
@@ -102,24 +102,38 @@ final class RCSChatStore {
     }
 
     /// The phone stopped showing a chat's notification: read or dismissed
-    /// there, so what it showed was seen.
-    func notificationRemoved(_ notificationId: String, deviceId: String) {
-        guard let chat = chats[deviceId]?.values.first(where: { $0.notificationId == notificationId }) else { return }
-        markRead(chat.key, deviceId: deviceId)
+    /// there, so what it showed was seen. Remembered, so the same words in
+    /// a later notification count as a new message.
+    func notificationRemoved(_ notificationId: String, deviceId: String, now: Date = .now) {
+        guard var chat = chats[deviceId]?.values.first(where: { $0.notificationId == notificationId }),
+              chat.removedAt == nil else { return }
+        let hadUnread = chat.messages.contains { !$0.read }
+        chat.removedAt = now
+        for index in chat.messages.indices { chat.messages[index].read = true }
+        // Nothing shown changed unless something was unread.
+        store(chat, deviceId: deviceId, isShown: hadUnread)
     }
 
     /// Takes out recent messages the SMS store turned out to have: the
     /// text usually lands there a moment after its notification. Only the
-    /// last few minutes are looked at; older copies were caught then.
-    func dropSMSCopies(deviceId: String, threads: some Sequence<SMSConversation>, now: Date = .now) {
+    /// last few minutes are looked at; older copies were caught then. This
+    /// can't be undone, so a text from someone else never counts, and
+    /// neither does a picture, which only its time could match.
+    func dropSMSCopies(deviceId: String, threads: some Collection<SMSConversation>,
+                       contacts: @autoclosure () -> ContactBook, now: Date = .now) {
         guard let deviceChats = chats[deviceId], !deviceChats.isEmpty else { return }
         let since = now.addingTimeInterval(-RCSNotifications.matchWindow * 5)
         guard deviceChats.values.contains(where: { $0.lastDate >= since }) else { return }
         let index = RCSThreads.SMSIndex(threads, since: since.addingTimeInterval(-RCSNotifications.matchWindow))
-        for var chat in deviceChats.values where chat.lastDate >= since {
-            let before = chat.messages.count
-            chat.messages.removeAll { $0.date >= since && index.holds($0, isGroup: chat.isGroup, threadId: nil) }
-            if chat.messages.count != before { store(chat, deviceId: deviceId) }
+        let contacts = contacts()
+        let people = SMSNotificationMatcher.Index(threads.filter { !$0.isGroup }, contacts: contacts)
+        for chat in deviceChats.values where chat.lastDate >= since {
+            let threadId = RCSThreads.smsThreadId(for: chat, among: people)
+            var kept = chat
+            kept.messages.removeAll {
+                $0.date >= since && index.holdsText(of: $0, in: chat, threadId: threadId, contacts: contacts)
+            }
+            if kept.messages.count != chat.messages.count { store(kept, deviceId: deviceId) }
         }
     }
 
@@ -130,7 +144,8 @@ final class RCSChatStore {
 
     // MARK: - Storage
 
-    private func store(_ chat: RCSChat, deviceId: String) {
+    /// `isShown` is false when only what's kept changed, not what's shown.
+    private func store(_ chat: RCSChat, deviceId: String, isShown: Bool = true) {
         var deviceChats = chats[deviceId] ?? [:]
         deviceChats[chat.key] = chat
         if deviceChats.count > Self.chatsPerDevice {
@@ -139,7 +154,7 @@ final class RCSChatStore {
         }
         chats[deviceId] = deviceChats
         save(deviceId)
-        onChange?(deviceId)
+        if isShown { onChange?(deviceId) }
     }
 
     private func erase(_ deviceId: String) {

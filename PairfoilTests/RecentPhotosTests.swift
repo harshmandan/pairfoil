@@ -7,6 +7,7 @@
 //  and size cap, and that unpairing or the setting leaves nothing behind.
 //
 
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -162,6 +163,52 @@ struct RecentPhotosTests {
         #expect(await source.listings == [camera, camera])
     }
 
+    // MARK: - Thumbnails in memory
+
+    @MainActor
+    @Test func aThumbnailIsDecodedOnceAndHeldWhileShown() async throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("a.jpg"), other = root.appendingPathComponent("b.jpg")
+        let source = try #require(CGImageSourceCreateWithData(try cameraJPEG(width: 64, height: 48) as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        try #require(PhotoThumbnailer.jpegData(image, videoDuration: 42)).write(to: url)
+
+        #expect(ThumbnailImages.cached(at: url) == nil)
+        let loaded = try #require(await ThumbnailImages.load(url))
+        #expect(loaded.image.size == CGSize(width: 64, height: 48))
+        #expect(loaded.videoDuration == 42)
+        // Dropped from memory, a view still has the one it holds, but never
+        // for another photo.
+        ThumbnailImages.removeAll()
+        #expect(ThumbnailImages.cached(at: url) == nil)
+        #expect(ThumbnailImages.shown(loaded, at: url) === loaded)
+        #expect(ThumbnailImages.shown(loaded, at: other) == nil)
+        #expect(await ThumbnailImages.load(other) == nil)
+        #expect(await ThumbnailImages.load(nil) == nil)
+    }
+
+    // MARK: - Copying
+
+    @Test func copiesATIFFOnlyOfPicturesOtherAppsMayNotRead() throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("picture")
+        let data = try cameraJPEG(width: 64, height: 48)
+        try data.write(to: url)
+        func types(_ name: String) -> [UTType] {
+            RecentPhotos.pictureData(of: PhonePhoto(path: "/p/\(name)", size: 1, modified: Date()), at: url).map(\.type)
+        }
+        #expect(types("a.jpg") == [.jpeg])
+        #expect(types("a.png") == [.png])
+        #expect(types("a.heic") == [.heic, .tiff])
+        #expect(RecentPhotos.pictureData(of: PhonePhoto(path: "/p/a.heic", size: 1, modified: Date()), at: url).first?.data == data)
+        #expect(RecentPhotos.pictureData(of: PhonePhoto(path: "/p/a.jpg", size: 1, modified: Date()),
+                                         at: root.appendingPathComponent("gone")).isEmpty)
+    }
+
     // MARK: - Thumbnails
 
     @Test func findsTheEXIFThumbnailInTheFirstBytes() throws {
@@ -190,6 +237,28 @@ struct RecentPhotosTests {
         #expect(PhotoThumbnailer.embeddedThumbnail(in: head) == nil)
         #expect(PhotoThumbnailer.embeddedThumbnail(in: Data("not a photo".utf8)) == nil)
         #expect(PhotoThumbnailer.embeddedThumbnail(in: Data()) == nil)
+    }
+
+    /// A thumbnail said to be one byte long, that byte being the last: the
+    /// two-byte JPEG marker was read past the end.
+    @Test func aThumbnailOfOneByteIsNoThumbnail() {
+        func u16(_ value: Int) -> [UInt8] { [UInt8(value & 0xFF), UInt8(value >> 8)] }
+        func u32(_ value: Int) -> [UInt8] { u16(value) + [0, 0] }
+        // Little-endian TIFF: an empty IFD0, then IFD1 at 14 with the
+        // thumbnail's place and length, and the one byte at 44.
+        var tiff: [UInt8] = [0x49, 0x49] + u16(42) + u32(8)
+        tiff += u16(0) + u32(14)
+        tiff += u16(2)
+        tiff += u16(0x0201) + u16(4) + u32(1) + u32(44)
+        tiff += u16(0x0202) + u16(4) + u32(1) + u32(1)
+        tiff += u32(0)
+        #expect(tiff.count == 44)
+        tiff.append(0xFF)
+        let exif = Array("Exif".utf8) + [0, 0] + tiff
+        let length = exif.count + 2
+        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)] + exif)
+        #expect(PhotoThumbnailer.exifThumbnail(in: jpeg) == nil)
+        #expect(PhotoThumbnailer.embeddedThumbnail(in: jpeg) == nil)
     }
 
     @Test func makesAThumbnailFromTheStartOfAJPEGOnly() async throws {

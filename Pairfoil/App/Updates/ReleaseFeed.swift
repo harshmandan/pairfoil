@@ -64,7 +64,7 @@ nonisolated enum ReleaseFeed {
     static let manifestURL = URL(string: "https://raw.githubusercontent.com/\(repository)/main/updates/latest.json")!
 
     /// The latest release, or nil when it has no zip for this Mac (such a
-    /// release can only be installed by hand).
+    /// release can only be installed by hand) or needs a newer macOS.
     static func latest() async throws -> AvailableRelease? {
         let data = try await fetch(testFeed ?? manifestURL)
         guard let manifest = try? JSONDecoder().decode(UpdateManifest.self, from: data) else {
@@ -88,7 +88,8 @@ nonisolated enum ReleaseFeed {
     }
 
     static func available(from manifest: UpdateManifest) -> AvailableRelease? {
-        guard let version = AppVersion(manifest.version),
+        guard UpdateInstaller.newerMacOSNeeded(minimum: manifest.minimumMacOS) == nil,
+              let version = AppVersion(manifest.version),
               let archive = manifest.archives[architectureLabel],
               let url = URL(string: "https://github.com/\(repository)/releases/download/\(manifest.tag)/\(archive.name)"),
               let page = URL(string: "https://github.com/\(repository)/releases/tag/\(manifest.tag)") else { return nil }
@@ -118,4 +119,7 @@ nonisolated struct UpdateManifest: Decodable, Sendable {
     let notes: String
     /// Keyed by architecture label: "AppleSilicon", "Intel".
     let archives: [String: Archive]
+    /// The oldest macOS it runs on, such as "15.0". Not in manifests up to
+    /// 1.0; the installer checks the download itself too.
+    let minimumMacOS: String?
 }

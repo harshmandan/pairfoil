@@ -2,50 +2,50 @@
 //  MenuBarLabel.swift
 //  Pairfoil
 //
-//  The menu bar icon as a view of its own, so only it redraws when the count
-//  changes: drawn in the app's scene body, every change rebuilt the scenes.
+//  What the menu bar icon shows, and its images, each drawn once and kept.
 //
 
-import SwiftUI
 import AppKit
+import Observation
 
-struct MenuBarLabel: View {
-    let appModel: PairfoilAppModel
-    @AppStorage(MenuBarIcon.batterySettingKey) private var showsBattery = false
-    var pause = PairfoilPause.shared
-
-    var drop = MenuBarDropState.shared
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(nsImage: MenuBarIcon.cachedImage(count: appModel.waitingCount,
-                                                   isConnected: !appModel.connectedDevices.isEmpty,
-                                                   battery: battery,
-                                                   isPaused: pause.isPaused))
-            // Says where a drop on the icon will go, as the popover does.
-            if let name = drop.targetName {
-                Text("Send to \(name)")
-            }
-        }
-        .task { await installDropTarget() }
+/// What the icon shows. Everything it reads is observed, the battery setting
+/// too: with the setting read from UserDefaults alone, turning it on after
+/// launch drew the battery once and then never followed it.
+@MainActor @Observable
+final class MenuBarIconState {
+    struct Look: Equatable {
+        let count: Int
+        let isConnected: Bool
+        let battery: Int?
+        let isPaused: Bool
+        /// Says where a drop on the icon will go.
+        let title: String
     }
 
-    /// The status item's button appears a moment after launch, so look for
-    /// it a few times before giving up.
-    private func installDropTarget() async {
-        for _ in 0..<20 {
-            if MenuBarDropView.install(appModel: appModel) { return }
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        PairfoilLog("[MenuBar] No status item button found for drops")
+    @ObservationIgnored private let appModel: PairfoilAppModel
+    @ObservationIgnored private let defaults: UserDefaults
+    private var showsBattery: Bool
+
+    init(appModel: PairfoilAppModel, defaults: UserDefaults = .standard) {
+        self.appModel = appModel
+        self.defaults = defaults
+        showsBattery = defaults.bool(forKey: MenuBarIcon.batterySettingKey)
     }
 
-    /// The charge of the phone the menu bar acts on, when the user wants it
-    /// shown. Read only when it's on, so the label doesn't redraw for every
-    /// battery report nobody sees.
-    private var battery: Int? {
-        guard showsBattery else { return nil }
-        return appModel.primaryDevice?.batteryPercent
+    /// The battery setting changed: Observation doesn't see UserDefaults.
+    func readSetting() {
+        let isOn = defaults.bool(forKey: MenuBarIcon.batterySettingKey)
+        if showsBattery != isOn { showsBattery = isOn }
+    }
+
+    /// The charge is read only when it's shown, so the icon isn't drawn
+    /// again for battery reports nobody sees.
+    var look: Look {
+        Look(count: appModel.waitingCount,
+             isConnected: !appModel.connectedDevices.isEmpty,
+             battery: showsBattery ? appModel.primaryDevice?.batteryPercent : nil,
+             isPaused: PairfoilPause.shared.isPaused,
+             title: MenuBarDropState.shared.targetName.map { String(localized: "Send to \($0)") } ?? "")
     }
 }
 

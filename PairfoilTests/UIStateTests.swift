@@ -51,6 +51,20 @@ struct UIStateTests {
         #expect(nearby.isAwaitingPairing)
     }
 
+    /// The phone declining takes its key away, well before the wait's end.
+    @Test func decliningEndsTheWaitAtOnce() {
+        let nearby = DeviceViewModel(id: "n", name: "Nearby", status: .available)
+        nearby.pair()
+        // No key yet: the request is still on its way.
+        nearby.pairingKeyChanged(to: nil)
+        #expect(nearby.isAwaitingPairing)
+        nearby.pairingKeyChanged(to: "54DC916E")
+        #expect(nearby.isAwaitingPairing)
+        nearby.pairingKeyChanged(to: nil)
+        #expect(!nearby.isAwaitingPairing)
+        #expect(nearby.pairingVerificationKey == nil)
+    }
+
     @Test func settingsFollowsPairingsMadeWhileOpen() async throws {
         let suite = "UIStateTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

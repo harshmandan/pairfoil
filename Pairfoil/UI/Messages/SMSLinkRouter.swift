@@ -59,18 +59,8 @@ enum SMSLinkRouter {
 
     /// Asks which phone should send it.
     private static func choose(from devices: [DeviceViewModel]) -> DeviceViewModel? {
-        NSApp.activate()
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Which phone should send this text?")
-        alert.informativeText = String(localized: "The message opens in Messages for you to check and send.")
-        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26), pullsDown: false)
-        // Items added one by one: addItems(withTitles:) merges two phones
-        // with the same name, and the choice would then name the wrong one.
-        for device in devices { picker.menu?.addItem(NSMenuItem(title: device.name, action: nil, keyEquivalent: "")) }
-        alert.accessoryView = picker
-        alert.addButton(withTitle: String(localized: "Open"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return devices[picker.indexOfSelectedItem]
+        PhonePicker.ask(String(localized: "Which phone should send this text?"),
+                        detail: String(localized: "The message opens in Messages for you to check and send."),
+                        button: String(localized: "Open"), among: devices)
     }
 }

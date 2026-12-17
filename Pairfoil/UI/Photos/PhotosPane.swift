@@ -21,11 +21,11 @@ struct PhotosPane: View {
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
 
     var body: some View {
-        if !isOn || !device.isPluginEnabled(.sftp) {
+        if !RecentPhotos.isShown(for: device, isOn: isOn) {
             ContentUnavailableView(
                 "Photos Are Off",
                 systemImage: "photo.on.rectangle",
-                description: Text("Turn on “Show your phone’s photos in the menu bar and window” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
+                description: Text("Turn on “Show Recent Photos” in Settings › General, and Phone Files for \(device.name) in Settings › Devices.")
             )
         } else if photos.waitsForLocalNetwork(device) {
             ContentUnavailableView {
@@ -137,25 +137,21 @@ private struct PhotoGalleryView: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if gallery.photos.isEmpty {
-            if gallery.isRefreshing {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text(listingText ?? String(localized: "Looking for photos…"))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ContentUnavailableView {
-                    Label("No Photos", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text(gallery.problem ?? String(localized: "No photos or videos in \(gallery.album.name) on \(device.name). Photos shows only what's stored on the phone, not what's only in a cloud library."))
-                } actions: {
-                    Button("Choose Folders…") { isChoosingFolders = true }
-                }
+        if gallery.isRefreshing {
+            VStack(spacing: 10) {
+                ProgressView()
+                Text(listingText ?? String(localized: "Looking for photos…"))
+                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            grid
+            ContentUnavailableView {
+                Label("No Photos", systemImage: "photo.on.rectangle")
+            } description: {
+                Text(gallery.problem ?? String(localized: "No photos or videos in \(gallery.album.name) on \(device.name). Photos shows only what's stored on the phone, not what's only in a cloud library."))
+            } actions: {
+                Button("Choose Folders…") { isChoosingFolders = true }
+            }
         }
     }
 
@@ -214,9 +210,7 @@ private struct PhotoGalleryView: View {
     private func cell(_ photo: PhonePhoto) -> some View {
         GalleryCell(frames: cellFrames, isOpen: viewing == photo || movingPhoto == photo,
                     photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
-                    isSelecting: !gallery.selection.isEmpty,
-                    isFocused: isGridFocused && gallery.selection.focus == photo,
-                    toggle: { gallery.selection.toggle(photo); isGridFocused = true })
+                    isFocused: isGridFocused && gallery.selection.focus == photo)
             .id(photo)
             .onAppear { gallery.cellAppeared(photo) }
             .onTapGesture { click(photo) }
@@ -450,8 +444,8 @@ private struct PhotoGalleryView: View {
                     .frame(maxWidth: 220)
                 Button("Cancel") { gallery.cancelBatch() }
                     .controlSize(.small)
-            } else if !gallery.lastSaved.isEmpty {
-                Text("^[\(gallery.lastSaved.count) item](inflect: true) saved to \(DownloadFolder.shared.displayName).")
+            } else if let saved = gallery.lastSaved.first {
+                Text("^[\(gallery.lastSaved.count) item](inflect: true) saved to \(FileManager.default.displayName(atPath: saved.deletingLastPathComponent().path)).")
                 Button("Show in Finder") { gallery.showSavedInFinder() }
                     .controlSize(.small)
                 Button("Dismiss", systemImage: "xmark") { gallery.dismissSaved() }
@@ -574,12 +568,8 @@ private struct GalleryCell: View {
     let photo: PhonePhoto
     let gallery: PhotoGallery
     let isSelected: Bool
-    /// Something is selected: every photo shows its ring.
-    let isSelecting: Bool
     let isFocused: Bool
-    let toggle: () -> Void
     @State private var thumbnail: URL?
-    @State private var isHovering = false
 
     var body: some View {
         // Each photo whole, at its own shape, centred in its square as
@@ -588,7 +578,7 @@ private struct GalleryCell: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay { picture.opacity(isOpen ? 0 : 1) }
             .contentShape(.rect)
-            .onHover { isHovering = $0 }
+            .onAppear { if thumbnail == nil { thumbnail = gallery.thumbnailInMemory(photo) } }
             .task(id: photo) {
                 thumbnail = await gallery.thumbnail(for: photo)
                 frames.thumbnails[photo] = thumbnail

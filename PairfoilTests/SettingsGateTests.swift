@@ -131,6 +131,40 @@ import Testing
         #expect(UDPDiscoveryService.savedAddresses(in: defaults).isEmpty)
     }
 
+    private static let owners = "pairfoil_host_owners", lastPeer = "pairfoil_last_peer_ip"
+
+    @Test func unpairingForgetsThePhonesAddressesButNotSavedOnes() {
+        let defaults = freshDefaults()
+        defaults.set(["10.0.0.5": "gone", "10.0.0.6": "gone", "10.0.0.7": "kept"], forKey: Self.owners)
+        defaults.set("10.0.0.5", forKey: Self.lastPeer)
+        let discovery = UDPDiscoveryService(defaults: defaults)
+        discovery.addKnownTarget(ip: "10.0.0.6")
+        discovery.forgetHosts(of: "gone")
+        #expect(defaults.dictionary(forKey: Self.owners) as? [String: String] == ["10.0.0.7": "kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == nil)
+        #expect(UDPDiscoveryService.savedAddresses(in: defaults) == ["10.0.0.6"])
+    }
+
+    /// Older versions kept the address of every phone heard.
+    @Test func launchDropsAddressesOfPhonesNeverPaired() {
+        let defaults = freshDefaults()
+        defaults.set(["10.0.0.5": "stranger", "10.0.0.7": "kept"], forKey: Self.owners)
+        defaults.set("10.0.0.5", forKey: Self.lastPeer)
+        UDPDiscoveryService(defaults: defaults).forgetHosts(exceptOf: ["kept"])
+        #expect(defaults.dictionary(forKey: Self.owners) as? [String: String] == ["10.0.0.7": "kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == nil)
+
+        defaults.set("10.0.0.7", forKey: Self.lastPeer)
+        UDPDiscoveryService(defaults: defaults).forgetHosts(exceptOf: ["kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == "10.0.0.7")
+    }
+
+    @Test func tailscaleIsntRunWithItsSettingOff() {
+        if case .running = TailscaleDiscovery.currentStatus(isEnabled: false) {
+            Issue.record("the CLI was run")
+        }
+    }
+
     // MARK: - Restore Defaults
 
     @Test func restoringATabPutsBackOnlyItsSettings() {
@@ -170,5 +204,40 @@ import Testing
         #expect(restored?.certificateFingerprint == device.certificateFingerprint)
         #expect(defaults.object(forKey: BuiltInCommandSettings.key(for: id)) == nil)
         #expect(defaults.data(forKey: RunCommandPlugin.commandsKey(for: id)) != nil)
+    }
+
+    /// Every setting stored under a phone's own key, found in the app's
+    /// source, is either put back by Restore Defaults or listed as kept. A
+    /// new one fails here until it's in one of the lists.
+    @Test func everySettingStoredForAPhoneIsRestoredOrKeptOnPurpose() throws {
+        let reset = SettingsReset.deviceKeys(for: "ID"), kept = SettingsReset.keptDeviceKeys(for: "ID")
+        #expect(Set(reset).isDisjoint(with: kept))
+
+        let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Pairfoil", isDirectory: true)
+        let files = try #require(FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil))
+        let key = /"(pairfoil_\w*_)\\\((?:deviceId|device\.id|device\.deviceId|id)\)"/
+        var found = Set<String>()
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let source = try String(contentsOf: url, encoding: .utf8)
+            for match in source.matches(of: key) { found.insert("\(match.1)ID") }
+        }
+        #expect(found.contains("pairfoil_files_finder_ID")) // else this found nothing
+        #expect(found == Set(reset + kept))
+    }
+
+    @Test func restoringAPhoneRemovesItsSettingsAndLeavesTheRest() {
+        let defaults = freshDefaults()
+        let store = TrustStore(defaults: freshDefaults())
+        let device = phone()
+        store.add(device: device)
+        let id = device.deviceId
+        let reset = SettingsReset.deviceKeys(for: id), kept = SettingsReset.keptDeviceKeys(for: id)
+        for key in reset + kept { defaults.set("x", forKey: key) }
+        defaults.set("x", forKey: "pairfoil_files_finder_another")
+        SettingsReset.restore(deviceId: id, trustStore: store, defaults: defaults)
+        #expect(reset.filter { defaults.object(forKey: $0) != nil } == [])
+        #expect(kept.filter { defaults.object(forKey: $0) == nil } == [])
+        #expect(defaults.object(forKey: "pairfoil_files_finder_another") != nil)
     }
 }

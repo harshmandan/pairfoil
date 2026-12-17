@@ -44,6 +44,8 @@ private nonisolated struct NFSFailure: Error {
 /// the router's actor, not the caller's.
 protocol PhoneFileRouting: Actor {
     func run<T: Sendable>(_ operation: @Sendable (any PhoneFileTransport) async throws -> T) async throws -> T
+    /// `path` changed: every way to the phone drops what it keeps of it.
+    func invalidate(_ path: String) async
 }
 
 extension PhoneFilesRouter: PhoneFileRouting {}
@@ -128,8 +130,47 @@ actor PhoneNFSServer {
     private var volumeRoot: String?
     private var attributes: [String: RemoteFile] = [:]
     private var chunks = ChunkCache(limit: 128 * 1024 * 1024)
-    private var chunkLoads: [String: Task<Data, Error>] = [:]
-    private var listingLoads: [String: Task<[RemoteFile], Error>] = [:]
+    /// Chunks on their way from the phone, by path and index. One that isn't
+    /// here any more when it arrives is from before the file changed, so it
+    /// isn't kept.
+    private struct ChunkLoad {
+        let id: UInt64
+        let task: Task<Data, Error>
+    }
+    private var chunkLoads: [String: [Int64: ChunkLoad]] = [:]
+    private var nextChunkLoad: UInt64 = 0
+    /// Paths the transports are being told to drop their handles for. Reads
+    /// wait for it, or they'd use a handle to the file's old contents.
+    private var invalidations: [String: Task<Void, Never>] = [:]
+
+    /// A folder listing on its way from the phone.
+    private final class ListingLoad {
+        var task: Task<[RemoteFile], Error>?
+        /// What the Mac changed in the folder meanwhile. The phone may have
+        /// read the folder before or after each change, so they're applied
+        /// to its answer, or a deleted file would come back.
+        private var removed = Set<String>()
+        private var added: [String: RemoteFile] = [:]
+
+        func note(removed path: String) {
+            removed.insert(path)
+            added[path] = nil
+        }
+
+        func note(added file: RemoteFile) {
+            removed.remove(file.path)
+            added[file.path] = file
+        }
+
+        func corrected(_ files: [RemoteFile]) -> [RemoteFile] {
+            guard !removed.isEmpty || !added.isEmpty else { return files }
+            return files.filter { !removed.contains($0.path) && added[$0.path] == nil } + added.values
+        }
+    }
+    private var listingLoads: [String: ListingLoad] = [:]
+    /// Counts the changes made from the Mac, so an answer about one file that
+    /// was asked for before a change isn't kept after it.
+    private var changeCount = 0
     /// Per file: where the last read ended and how far ahead to fetch.
     private var readPattern: [String: (end: Int64, window: Int)] = [:]
     private var prefetching = 0
@@ -168,6 +209,8 @@ actor PhoneNFSServer {
         var unsent = ByteRanges()
         /// The upload under way, or one that failed.
         var upload: Upload?
+        /// What the phone has, once it's uploaded.
+        var landed: RemoteFile?
 
         init(url: URL, descriptor: Int32) {
             self.url = url
@@ -181,13 +224,46 @@ actor PhoneNFSServer {
     }
     private var staged: [String: Staged] = [:]
 
+    /// A phone file being fetched so part of it can be changed. WRITEs to one
+    /// file come several at a time, and share it.
+    private final class StagingLoad {
+        /// Follows a RENAME.
+        var path: String
+        var task: Task<Void, Error>?
+        var file: Staged?
+        /// The file was deleted on the Mac meanwhile.
+        var isDiscarded = false
+
+        init(path: String) { self.path = path }
+    }
+    private var stagingLoads: [String: StagingLoad] = [:]
+    /// Paths a RENAME is moving on the phone right now: for a moment, the
+    /// phone says there's nothing at the old name.
+    private var movingPaths: [String] = []
+
     /// One staged file on its way to the phone.
     private final class Upload {
+        let id = UUID()
         /// Where it ends up: a real phone folder and a name. A RENAME while
         /// it's still going changes these.
         var folder: String
         var name: String
         var writer: (any PhoneFileWriter)?
+        /// The temporary file it's written to; see `reserveTemporary`.
+        var temporary: String?
+        /// Cancelled: it must not be put in place any more.
+        var isCancelled = false
+        /// Cancelled because the file was deleted: if it was just being put
+        /// in place, it's deleted there.
+        var deleteIfLanded = false
+        /// The path it's being put in place at, while that happens. Nothing
+        /// else may be put there or moved there meanwhile.
+        var placing: String?
+        /// How many RENAMEs are moving it, or a folder it's in, on the phone.
+        /// It isn't put in place until they're done.
+        var holds = 0
+        /// The `Staged.generation` that reached the phone last.
+        var landedGeneration: Int?
         /// The file shrank: the phone's temporary copy has bytes past the new
         /// end, so it's written again from the start.
         var restart = false
@@ -202,6 +278,13 @@ actor PhoneNFSServer {
 
         var path: String { joinPath(folder, name) }
     }
+    /// Every upload whose task hasn't ended, cancelled ones included.
+    private var running: [UUID: (staging: Staged, upload: Upload)] = [:]
+    private var temporaries = Set<String>()
+
+    /// The file was written to, or moved with its folder, just as its upload
+    /// was going to be put in place: it's sent again instead.
+    private struct UploadOutdated: Error {}
 
     // Each NFS reply must come well inside the mount's timeout (timeo=100,
     // ten seconds, then retries; see PhoneMount.mountOptions) or macOS
@@ -220,8 +303,15 @@ actor PhoneNFSServer {
     /// A file is complete once nothing has been written to it for this long:
     /// NFS has no "close", and COMMIT also comes mid-copy.
     private static let uploadIdle: TimeInterval = 2
-    /// Set while quitting: finish uploads as soon as everything is sent.
-    private var finishingNow = false
+    /// Set once the drive is unmounted: no more writes can come, so an upload
+    /// is complete as soon as everything is sent.
+    private var filesClosed = false
+    /// How long `stop` waits for cancelled uploads to remove their temporary
+    /// files from the phone.
+    private static let maxStopWait: Duration = .seconds(5)
+    /// Names of the files that were still being written when the drive was
+    /// taken away.
+    private var cutOff: [String] = []
 
     /// What the app hears about uploads.
     enum UploadEvent: Sendable {
@@ -229,6 +319,8 @@ actor PhoneNFSServer {
         case count(Int)
         /// A file couldn't be copied; the phone keeps what it had.
         case failed(name: String, reason: String)
+        /// The drive stopped before these files were on the phone.
+        case unfinished([String])
     }
     private var observer: (@Sendable (UploadEvent) -> Void)?
     private var reportedCount = 0
@@ -244,8 +336,11 @@ actor PhoneNFSServer {
         self.router = router
         fsid = Self.stableHash(deviceId)
         // Both folders are where DeviceStorage says, so unpairing finds them.
-        stagingDirectory = DeviceStorage.standard.driveStaging(for: deviceId)
-        try? FileManager.default.removeItem(at: stagingDirectory)
+        // Each server has a folder of its own in the phone's, so a server
+        // that's stopping can't delete what the next one stages.
+        let stagingRoot = DeviceStorage.standard.driveStaging(for: deviceId)
+        Self.sweepStaging(stagingRoot)
+        stagingDirectory = stagingRoot.appendingPathComponent(Self.stagingName(), isDirectory: true)
         try? FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
         self.metadataDirectory = metadataDirectory ?? DeviceStorage.standard.finderMetadataRoot
             .appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true)
@@ -256,6 +351,19 @@ actor PhoneNFSServer {
             return await server.handle(call)
         }
         owner.server = self
+    }
+
+    nonisolated static func stagingName(process: pid_t = getpid()) -> String {
+        "\(process)-\(UUID().uuidString)"
+    }
+
+    /// Deletes what servers of a Pairfoil that has quit or crashed left in a
+    /// phone's staging folder.
+    nonisolated static func sweepStaging(_ root: URL, isRunning: (pid_t) -> Bool = { kill($0, 0) == 0 }) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+            if let dash = name.firstIndex(of: "-"), let process = pid_t(name[..<dash]), process > 0, isRunning(process) { continue }
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
     }
 
     func start() async throws -> UInt16 {
@@ -281,15 +389,24 @@ actor PhoneNFSServer {
 
     private var stopped = false
 
-    func stop() {
+    /// Stops serving and cancels what's still uploading, waiting a few
+    /// seconds for it to remove its temporary files from the phone. The
+    /// observer hears which files didn't make it.
+    func stop() async {
+        guard !stopped else { return }
         stopped = true
         rpc.stop()
-        // An upload being cancelled removes its temporary file on the phone;
-        // it keeps its Staged (and descriptor) until it has stopped.
-        for file in staged.values { file.upload?.task?.cancel() }
+        let left = running.values.filter { !$0.upload.isCancelled }
+        for (_, upload) in left { cancel(upload) }
+        // An upload being cancelled keeps its Staged (and descriptor) until it has stopped.
         staged.removeAll()
         views.removeAll()
         recentViews.removeAll()
+        let clock = ContinuousClock(), deadline = ContinuousClock().now + Self.maxStopWait
+        while !running.isEmpty, clock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+
+        let unfinished = cutOff + left.filter { $0.upload.landedGeneration != $0.staging.generation }.map(\.upload.name)
+        if !unfinished.isEmpty { observer?(.unfinished(unfinished.sorted { $0.localizedStandardCompare($1) == .orderedAscending })) }
         try? FileManager.default.removeItem(at: stagingDirectory)
     }
 
@@ -300,18 +417,34 @@ actor PhoneNFSServer {
     /// Names of the files still on their way to the phone.
     func uploadingNames() -> [String] {
         staged.values.compactMap { file in
-            guard let upload = file.upload, upload.failure == nil else { return nil }
+            guard let upload = file.upload, upload.failure == nil, !upload.isCancelled else { return nil }
             return upload.name
         }
     }
 
-    /// Finishes every upload as soon as its bytes are sent, without waiting
-    /// for writes to stop, and returns once none is left (done or failed).
-    func finishUploads() async {
-        finishingNow = true
-        // Cancelled when the user chose not to quit: back to waiting for writes to stop.
-        defer { finishingNow = false }
+    /// The drive is unmounted, so nothing more is written. After a clean
+    /// unmount every file is whole. After a forced one, a file written to a
+    /// moment ago may have been cut off halfway: the phone keeps its earlier
+    /// version of that one.
+    func driveUnmounted(cleanly: Bool) {
+        filesClosed = true
+        guard !cleanly else { return }
+        for (staging, upload) in running.values
+        where !upload.isCancelled && Date().timeIntervalSince(staging.lastWrite) < Self.uploadIdle {
+            cutOff.append(upload.name)
+            cancel(upload)
+        }
+        uploadsChanged()
+    }
+
+    /// Returns once no upload is left (done or failed), after `limit`, or as
+    /// soon as the phone isn't `reachable`, since waiting for it is no use.
+    func finishUploads(within limit: Duration? = nil, while reachable: @Sendable () async -> Bool = { true }) async {
+        let clock = ContinuousClock()
+        let deadline = limit.map { clock.now + $0 }
         while !uploadingNames().isEmpty, !Task.isCancelled {
+            if let deadline, clock.now >= deadline { return }
+            guard await reachable() else { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -326,6 +459,7 @@ actor PhoneNFSServer {
     // MARK: - Dispatch
 
     private func handle(_ call: RPCCall) async -> RPCResult {
+        guard !stopped else { return .programUnavailable }
         var args = XDRReader(call.arguments)
         do {
             switch (call.program, call.version) {
@@ -396,8 +530,10 @@ actor PhoneNFSServer {
     }
 
     private func renameHandle(from old: String, to new: String) {
-        let prefix = old + "/"
-        for (id, path) in paths where path == old || path.hasPrefix(prefix) {
+        // A handle to a file that was replaced is stale: writing through it
+        // must not reach the file that has its name now.
+        if let replaced = ids.removeValue(forKey: new) { paths[replaced] = nil }
+        for (id, path) in paths where isPath(path, in: old) {
             let moved = new + path.dropFirst(old.count)
             paths[id] = moved
             ids.removeValue(forKey: path)
@@ -454,38 +590,108 @@ actor PhoneNFSServer {
         } catch {
             throw Self.failure(for: error)
         }
-        store(files, in: folder)
-        return view(of: folder, files: files)
+        // What's kept is at least as new: the Mac may have changed the folder
+        // since the listing came.
+        return view(of: folder, files: listings[folder]?.files ?? files)
     }
 
     /// Lists a folder on the phone, sharing one request between everyone asking.
     private func loadListing(_ folder: String) -> Task<[RemoteFile], Error> {
-        if let loading = listingLoads[folder] { return loading }
+        if let loading = listingLoads[folder]?.task { return loading }
         stats.listings += 1
         let router = router
-        let task = Task { try await router.run { try await $0.list(folder) } }
-        listingLoads[folder] = task
-        Task {
-            if let files = try? await task.value { store(files, in: folder) }
-            listingLoads[folder] = nil
+        let load = ListingLoad()
+        let task = Task { () throws -> [RemoteFile] in
+            defer { if listingLoads[folder] === load { listingLoads[folder] = nil } }
+            let files = load.corrected(try await router.run { try await $0.list(folder) })
+            // The folder itself was moved or deleted meanwhile: not kept.
+            if listingLoads[folder] === load { store(files, in: folder) }
+            return files
         }
+        load.task = task
+        listingLoads[folder] = load
         return task
     }
 
     private func store(_ files: [RemoteFile], in folder: String) {
         // A refresh that found nothing new keeps the view, and its version,
         // so clients paging through it carry on undisturbed.
-        let unchanged = listings[folder]?.files == files
+        let old = listings[folder]?.files
         listings[folder] = (files, Date())
-        if unchanged { return }
+        if old == files { return }
         views[folder] = nil
         if folder == PhoneFiles.rootPath {
             rootEntries = Set(files.map(\.path))
             let parents = Set(files.map { ($0.path as NSString).deletingLastPathComponent })
             volumeRoot = parents.count == 1 ? parents.first : nil
         }
-        for file in files { attributes[file.path] = file }
+        for file in files { note(file) }
+        let kept = Set(files.map(\.path))
+        for file in old ?? [] where !kept.contains(file.path) {
+            forget(file.path, isDirectory: file.isDirectory)
+            if let staging = staged[file.path], staging.landed != nil, !staging.dirty { setStaged(file.path, nil) }
+        }
     }
+
+    /// Keeps what the phone said about a file. If it isn't the version the
+    /// cached contents came from, they go.
+    private func note(_ file: RemoteFile) {
+        let before = attributes.updateValue(file, forKey: file.path)
+        guard !file.isDirectory else { return }
+        if let before, before.size != file.size || before.modified != file.modified { contentsChanged(file.path) }
+        // The Mac's copy of a file it has just uploaded. The phone may round
+        // the date (an SD card keeps every other second).
+        if let staging = staged[file.path], !staging.dirty, let landed = staging.landed,
+           landed.size != file.size
+            || abs((landed.modified ?? .distantPast).timeIntervalSince(file.modified ?? .distantPast)) > 2 {
+            setStaged(file.path, nil)
+        }
+    }
+
+    /// The file isn't the one its cached contents came from any more.
+    private func contentsChanged(_ path: String) {
+        chunks.remove(path: path)
+        chunkLoads[path] = nil
+        readPattern[path] = nil
+        let earlier = invalidations[path], router = router
+        let task = Task {
+            await earlier?.value
+            await router.invalidate(path)
+        }
+        invalidations[path] = task
+        Task {
+            await task.value
+            if invalidations[path] == task { invalidations[path] = nil }
+        }
+    }
+
+    /// Drops everything known about a path that's gone or was replaced, and,
+    /// for a folder, about what was in it.
+    private func forget(_ path: String, isDirectory: Bool) {
+        attributes[path] = nil
+        contentsChanged(path)
+        guard isDirectory else { return }
+        for key in attributes.keys where isPath(key, in: path) { attributes[key] = nil }
+        for key in chunks.paths.union(chunkLoads.keys).union(readPattern.keys) where isPath(key, in: path) { contentsChanged(key) }
+        for key in listings.keys where isPath(key, in: path) { listings[key] = nil }
+        for key in views.keys where isPath(key, in: path) { views[key] = nil }
+        for key in listingLoads.keys where isPath(key, in: path) { listingLoads[key] = nil }
+    }
+
+    /// Notes a change made from the Mac in what's known of `folder`, so that
+    /// copying many files into it doesn't list it again for each one.
+    private func noteChange(in folder: String, removed: String? = nil, added: RemoteFile? = nil) {
+        changeCount += 1
+        if let removed { listingLoads[folder]?.note(removed: removed) }
+        if let added { listingLoads[folder]?.note(added: added) }
+        listings[folder]?.files.removeAll { $0.path == removed || $0.path == added?.path }
+        if let added {
+            listings[folder]?.files.append(added)
+            note(added)
+        }
+        views[folder] = nil
+    }
+
     /// Where the Mac keeps a phone path's metadata, or nil if the path would
     /// land outside `base`. Names are checked as they arrive, but folder paths
     /// come from the phone's listings, so check the joined result too: after
@@ -580,16 +786,10 @@ actor PhoneNFSServer {
     }
 
     /// Whether the phone itself has `path`, as opposed to only the Mac, for
-    /// a file being written. Asks the phone when there's no listing to go by:
-    /// one that just finished uploading has none, since its folder changed.
+    /// a file being written. Asks the phone when there's no listing to go by.
     private func isOnPhone(_ path: String, in folder: String) async throws -> Bool {
         if listings[folder] == nil { _ = try await listing(folder, fresh: true) }
         return listings[folder]?.files.contains { $0.path == path } ?? false
-    }
-
-    private func invalidateListing(_ folder: String) {
-        listings.removeValue(forKey: folder)
-        views[folder] = nil
     }
 
     private func info(_ path: String) async throws -> RemoteFile {
@@ -604,8 +804,9 @@ actor PhoneNFSServer {
            let listing = listings[parent(of: path)], Date().timeIntervalSince(listing.fetched) < Self.listingUsable {
             return cached
         }
+        let before = changeCount
         let file = try await transport { try await $0.info(path) }
-        attributes[path] = file
+        if changeCount == before { note(file) }
         return file
     }
 
@@ -622,6 +823,9 @@ actor PhoneNFSServer {
         case let failure as NFSFailure: return failure
         case SFTPError.noSuchFile: return NFSFailure(status: .noEntry)
         case SFTPError.permissionDenied: return NFSFailure(status: .access)
+        case PhoneFileError.notEmpty: return NFSFailure(status: .notEmpty)
+        case PhoneFileError.isDirectory: return NFSFailure(status: .isDirectory)
+        case PhoneFileError.notDirectory: return NFSFailure(status: .notDirectory)
         default:
             PairfoilLog("[NFS] \(error.localizedDescription)")
             return NFSFailure(status: .io)
@@ -717,8 +921,9 @@ actor PhoneNFSServer {
         if let size = changes.size {
             let file = try await info(path)
             guard !file.isDirectory else { throw NFSFailure(status: .isDirectory) }
-            let staging = try await stage(path, keepContents: size > 0)
-            ftruncate(staging.descriptor, off_t(size))
+            let (staging, path) = try await stage(path, keepContents: size > 0)
+            guard ftruncate(staging.descriptor, off_t(size)) == 0 else { throw NFSFailure(status: .io) }
+            if size == 0 { startAnew(staging) }
             resize(staging, to: Int64(size))
             touch(staging, path: path)
         }
@@ -777,10 +982,18 @@ actor PhoneNFSServer {
             let read = buffer.withUnsafeMutableBytes { pread(staging.descriptor, $0.baseAddress, $0.count, off_t(offset)) }
             data = buffer.prefix(max(0, read))
         } else {
-            let file = try await info(path)
+            var file = try await info(path)
             guard !file.isDirectory else { throw NFSFailure(status: .isDirectory) }
+            var bytes = try await readRange(path, offset: offset, count: count, size: file.size)
+            // Found to have changed on the phone while it was read: the bytes
+            // may be the old version's, and would be cached as the new one's.
+            for _ in 0..<2 {
+                guard let now = attributes[path], now.size != file.size || now.modified != file.modified else { break }
+                file = now
+                bytes = try await readRange(path, offset: offset, count: count, size: file.size)
+            }
             size = file.size
-            data = try await readRange(path, offset: offset, count: count, size: size)
+            data = bytes
         }
         reply.uint32(0)
         await postOpAttributes(path, to: &reply)
@@ -834,8 +1047,7 @@ actor PhoneNFSServer {
     }
 
     private func startChunkLoad(_ path: String, index: Int64, size: Int64, prefetch: Bool = false) -> Task<Data, Error> {
-        let key = "\(index)|\(path)"
-        if let loading = chunkLoads[key] { return loading }
+        if let loading = chunkLoads[path]?[index] { return loading.task }
         if let cached = chunks.get(path: path, index: index) { return Task { cached } }
         if prefetch { prefetching += 1 }
         let offset = index * Int64(Self.chunkSize)
@@ -844,15 +1056,20 @@ actor PhoneNFSServer {
         let task = Task { () throws -> Data in
             await self.beginFetch(urgent: !prefetch)
             defer { Task { self.endFetch() } }
+            await self.invalidations[path]?.value
             return try await router.run { try await $0.read(path, offset: offset, length: length) }
         }
-        chunkLoads[key] = task
+        let id = nextChunkLoad
+        nextChunkLoad += 1
+        chunkLoads[path, default: [:]][index] = ChunkLoad(id: id, task: task)
         Task {
-            if let data = try? await task.value {
-                chunks.put(path: path, index: index, data: data)
-                stats.fetchedBytes += data.count
+            let data = try? await task.value
+            if let data { stats.fetchedBytes += data.count }
+            if chunkLoads[path]?[index]?.id == id {
+                if let data { chunks.put(path: path, index: index, data: data) }
+                chunkLoads[path]?[index] = nil
+                if chunkLoads[path]?.isEmpty == true { chunkLoads[path] = nil }
             }
-            chunkLoads.removeValue(forKey: key)
             if prefetch { prefetching -= 1 }
         }
         return task
@@ -878,13 +1095,13 @@ actor PhoneNFSServer {
     }
 
     private func write(_ args: inout XDRReader, _ reply: inout XDRWriter) async throws {
-        let path = try readHandle(&args)
+        let asked = try readHandle(&args)
         let offset = Int64(clamping: try args.uint64())
         _ = try args.uint32() // count
         _ = try args.uint32() // stable_how: we always answer UNSTABLE
         let data = try args.opaque()
 
-        let staging = try await stage(path, keepContents: true)
+        let (staging, path) = try await stage(asked, keepContents: true)
         if staging.upload?.failure != nil { throw NFSFailure(status: .io) }
         let written = data.withUnsafeBytes { pwrite(staging.descriptor, $0.baseAddress, $0.count, off_t(offset)) }
         guard written == data.count else { throw NFSFailure(status: .io) }
@@ -921,13 +1138,11 @@ actor PhoneNFSServer {
         if mode != 0, try await listing(folder).byName[name] != nil {
             throw NFSFailure(status: .exists)
         }
-        let staging = try await stage(path, keepContents: false)
-        ftruncate(staging.descriptor, 0)
-        // Writing the file anew: an earlier failed copy no longer counts.
-        if staging.upload?.failure != nil { staging.upload = nil }
+        let staging = try await stage(path, keepContents: false).file
+        guard ftruncate(staging.descriptor, 0) == 0 else { throw NFSFailure(status: .io) }
+        startAnew(staging)
         resize(staging, to: 0)
         touch(staging, path: path)
-        invalidateListing(folder)
 
         reply.uint32(0)
         reply.bool(true)
@@ -943,8 +1158,7 @@ actor PhoneNFSServer {
         try Self.checkName(name)
         let real = try await realFolder(folder)
         let directory = try await transport { try await $0.makeDirectory(folder: real, name: name) }
-        attributes[directory.path] = directory
-        invalidateListing(folder)
+        noteChange(in: folder, added: directory)
 
         reply.uint32(0)
         reply.bool(true)
@@ -965,24 +1179,31 @@ actor PhoneNFSServer {
             guard target.isDirectory else { throw NFSFailure(status: .notDirectory) }
             let contents = try await listing(target.path, fresh: true)
             guard contents.entries.isEmpty else { throw NFSFailure(status: .notEmpty) }
+        } else if target.isDirectory {
+            throw NFSFailure(status: .isDirectory)
         }
-        var onlyOnMac = false
-        if staged[target.path] != nil, !Self.isMacMetadata(name) {
+        var onlyOnMac = Self.isMacMetadata(name)
+        if staged[target.path] != nil, !onlyOnMac {
             onlyOnMac = !(try await isOnPhone(target.path, in: folder))
         }
+        stagingLoads[target.path]?.isDiscarded = true
         if let removed = staged[target.path] {
             setStaged(target.path, nil)
             // Don't finish sending a file that's being deleted. A running
             // upload holds its own reference, so the descriptor stays valid.
-            removed.upload?.task?.cancel()
+            if let upload = removed.upload { cancel(upload, deleteIfLanded: true) }
             if removed.persistent { try? FileManager.default.removeItem(at: removed.url) }
         }
-        if !onlyOnMac, !Self.isMacMetadata(name) {
-            try await transport { try await $0.delete(target.path, isDirectory: directory) }
+        if !onlyOnMac {
+            do {
+                try await transport { try await $0.delete(target.path, isDirectory: directory) }
+            } catch let failure as NFSFailure where failure.status == .noEntry {
+                noteChange(in: folder, removed: target.path) // already gone from the phone
+                throw failure
+            }
         }
-        attributes.removeValue(forKey: target.path)
-        chunks.remove(path: target.path)
-        invalidateListing(folder)
+        forget(target.path, isDirectory: directory)
+        noteChange(in: folder, removed: target.path)
 
         reply.uint32(0)
         await wcc(folder, to: &reply)
@@ -1001,6 +1222,10 @@ actor PhoneNFSServer {
         }
         let destinationFolder = try await realFolder(toFolder)
         let destination = joinPath(destinationFolder, toName)
+        // Into itself.
+        if source.isDirectory, destination != source.path, isPath(destination, in: source.path) {
+            throw NFSFailure(status: .invalid)
+        }
 
         if let staging = staged[source.path], Self.isMacMetadata(fromName) || Self.isMacMetadata(toName) {
             // Metadata never leaves the Mac; move its saved copy along.
@@ -1012,33 +1237,113 @@ actor PhoneNFSServer {
                 if (try? FileManager.default.moveItem(at: staging.url, to: target)) != nil { staging.url = target }
             }
             setStaged(destination, staging)
-        } else {
-            if try await isOnPhone(source.path, in: fromFolder) {
-                if let existing = try await listing(toFolder).byName[toName], existing.path != source.path {
-                    try await transport { try await $0.delete(existing.path, isDirectory: existing.isDirectory) }
-                }
-                _ = try await transport { try await $0.move(source.path, toFolder: destinationFolder, name: toName) }
-            }
-            // A file still on its way lands under the new name instead: no
-            // need to wait for it, which could take longer than Finder waits.
-            if let upload = staged[source.path]?.upload, upload.failure == nil {
-                upload.folder = destinationFolder
-                upload.name = toName
-            }
-            if let staging = staged[source.path] {
-                setStaged(source.path, nil)
-                setStaged(destination, staging)
-            }
+            renameHandle(from: source.path, to: destination)
+        } else if source.path != destination {
+            try await move(source, from: fromFolder, to: destination, named: toName, in: toFolder, realFolder: destinationFolder)
         }
-        renameHandle(from: source.path, to: destination)
-        chunks.remove(path: source.path)
-        attributes.removeValue(forKey: source.path)
-        invalidateListing(fromFolder)
-        invalidateListing(toFolder)
 
         reply.uint32(0)
         await wcc(fromFolder, to: &reply)
         await wcc(toFolder, to: &reply)
+    }
+
+    /// Renames a phone file or folder as rename(2) does: a file replaces a
+    /// file, a folder replaces an empty folder, and anything else is refused.
+    private func move(_ source: RemoteFile, from fromFolder: String, to destination: String, named toName: String,
+                      in toFolder: String, realFolder: String) async throws {
+        if let target = try await listing(toFolder).byName[toName], target.path != source.path {
+            guard source.isDirectory == target.isDirectory else {
+                throw NFSFailure(status: target.isDirectory ? .isDirectory : .notDirectory)
+            }
+            if target.isDirectory, !(try await listing(target.path, fresh: true).entries.isEmpty) {
+                throw NFSFailure(status: .notEmpty)
+            }
+        }
+
+        // Files in it that are on their way to the phone carry on, but none
+        // is put in place while the phone is renaming, or it could end up
+        // under the old name. Putting one in place takes a moment, unlike the
+        // upload, so waiting for that is all right.
+        let held = running.values.map(\.upload).filter { isPath($0.path, in: source.path) }
+        for upload in held { upload.holds += 1 }
+        movingPaths.append(source.path)
+        defer {
+            for upload in held { upload.holds -= 1 }
+            if let index = movingPaths.firstIndex(of: source.path) { movingPaths.remove(at: index) }
+        }
+        // The file being replaced doesn't need to arrive any more, and must
+        // not arrive on top of this one.
+        let replaced = staged[destination]
+        if let upload = replaced?.upload {
+            cancel(upload)
+            replaced?.upload = nil
+        }
+        while running.values.contains(where: { entry in
+            entry.upload.placing.map { isPath($0, in: source.path) || $0 == destination } ?? false
+        }) { try? await Task.sleep(for: .milliseconds(20)) }
+
+        // A file that's only on the Mac so far lands under the new name.
+        var moved: RemoteFile?
+        do {
+            if try await isOnPhone(source.path, in: fromFolder) {
+                moved = try await transport { try await $0.move(source.path, toFolder: realFolder, name: toName) }
+            }
+        } catch {
+            // The target stays after all, so it still has to be sent.
+            if let replaced, staged[destination] === replaced, replaced.dirty, replaced.upload == nil {
+                startUpload(replaced, path: destination)
+            }
+            throw error
+        }
+        movePath(from: source.path, to: destination, isDirectory: source.isDirectory)
+        noteChange(in: fromFolder, removed: source.path)
+        if var moved {
+            moved.path = destination
+            moved.name = toName
+            noteChange(in: toFolder, added: moved)
+        }
+    }
+
+    /// Moves everything kept by path from `old` to `new`, and, for a folder,
+    /// for all that's in it. What was known of a target it replaced goes.
+    private func movePath(from old: String, to new: String, isDirectory: Bool) {
+        changeCount += 1
+        if staged[new] != nil { setStaged(new, nil) }
+        stagingLoads.removeValue(forKey: new)?.isDiscarded = true
+        forget(new, isDirectory: isDirectory)
+        forget(old, isDirectory: isDirectory)
+
+        func moved(_ path: String) -> String { new + path.dropFirst(old.count) }
+        if isDirectory {
+            // Finder's files for the folder, kept on the Mac.
+            if let from = try? metadataURL(for: old), let to = try? metadataURL(for: new),
+               FileManager.default.fileExists(atPath: from.path) {
+                try? FileManager.default.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: to) // an empty folder's, if any
+                try? FileManager.default.moveItem(at: from, to: to)
+            }
+            for folder in metadataLoaded where isPath(folder, in: old) {
+                metadataLoaded.remove(folder)
+                metadataLoaded.insert(moved(folder))
+            }
+        }
+        for (path, file) in staged where isPath(path, in: old) {
+            let target = moved(path)
+            setStaged(path, nil)
+            if file.persistent, let url = try? metadataURL(for: target) { file.url = url }
+            setStaged(target, file)
+            guard let upload = file.upload else { continue }
+            upload.folder = (target as NSString).deletingLastPathComponent
+            upload.name = (target as NSString).lastPathComponent
+            // Its temporary file moved along with the folder.
+            if path != old { upload.restart = true }
+        }
+        for (path, load) in stagingLoads where isPath(path, in: old) {
+            stagingLoads[path] = nil
+            load.path = moved(path)
+            stagingLoads[load.path] = load
+        }
+        renameHandle(from: old, to: new)
     }
 
     private func readdir(_ args: inout XDRReader, _ reply: inout XDRWriter, plus: Bool) async throws {
@@ -1184,9 +1489,34 @@ actor PhoneNFSServer {
         return volumeRoot
     }
 
-    /// The local copy of a file being written, creating it if needed.
-    private func stage(_ path: String, keepContents: Bool) async throws -> Staged {
-        if let existing = staged[path] { return existing }
+    /// The local copy of a file being written, creating it if needed, and
+    /// the path it's at, which a RENAME can change while it's being fetched.
+    private func stage(_ path: String, keepContents: Bool) async throws -> (file: Staged, path: String) {
+        if let existing = staged[path] { return (existing, path) }
+        guard keepContents, !Self.isMacMetadata((path as NSString).lastPathComponent) else {
+            let staging = try makeStaged(path)
+            setStaged(path, staging)
+            return (staging, path)
+        }
+        let load: StagingLoad
+        if let loading = stagingLoads[path] {
+            load = loading
+        } else {
+            load = StagingLoad(path: path)
+            stagingLoads[path] = load
+            load.task = Task {
+                defer { if stagingLoads[load.path] === load { stagingLoads[load.path] = nil } }
+                try await fetch(load)
+            }
+        }
+        try await load.task?.value
+        guard let file = load.file, let now = staged.first(where: { $0.value === file })?.key else {
+            throw NFSFailure(status: .stale) // deleted meanwhile
+        }
+        return (file, now)
+    }
+
+    private func makeStaged(_ path: String) throws -> Staged {
         let isMetadata = Self.isMacMetadata((path as NSString).lastPathComponent)
         let url = isMetadata ? try metadataURL(for: path) : stagingDirectory.appendingPathComponent(UUID().uuidString)
         if isMetadata {
@@ -1197,23 +1527,56 @@ actor PhoneNFSServer {
         guard descriptor >= 0 else { throw NFSFailure(status: .io) }
         let staging = Staged(url: url, descriptor: descriptor)
         staging.persistent = isMetadata
-        if isMetadata {
-            setStaged(path, staging)
-            return staging
-        }
-
-        if keepContents, let file = try? await info(path), !file.isDirectory, file.size > 0 {
-            // Changing part of an existing file: start from its current contents.
-            // `staging` is used after the download, so it (and the descriptor)
-            // stays alive and open while the download writes into it.
-            try await transport { try await $0.download(path, to: descriptor) }
-            staging.size = file.size
-            // Another WRITE staged it during the download: keep that one, so
-            // both write into the same copy (and one upload).
-            if let other = staged[path] { return other }
-        }
-        setStaged(path, staging)
         return staging
+    }
+
+    /// Fetches a file's current contents, for changing part of it. Only a
+    /// phone that says there's no such file makes it start out empty: after
+    /// any other failure, the parts that weren't written would reach the
+    /// phone as zeros.
+    private func fetch(_ load: StagingLoad) async throws {
+        while true {
+            let path = load.path
+            // Held here during the download, so its descriptor stays open.
+            let staging = try makeStaged(path)
+            do {
+                try await download(path, into: staging)
+            } catch let failure as NFSFailure where failure.status == .noEntry {
+                // Or it's being renamed: look again once that's done.
+                let isMoving = movingPaths.contains { isPath(path, in: $0) }
+                while movingPaths.contains(where: { isPath(path, in: $0) }) { try await Task.sleep(for: .milliseconds(20)) }
+                if isMoving || load.path != path { continue }
+            }
+            guard !load.isDiscarded else { throw NFSFailure(status: .stale) }
+            if let other = staged[load.path] {
+                load.file = other // created anew meanwhile
+            } else {
+                setStaged(load.path, staging)
+                load.file = staging
+            }
+            return
+        }
+    }
+
+    private func download(_ path: String, into staging: Staged) async throws {
+        // Asked again rather than taken from the cache, which can be minutes old.
+        let file = try await transport { try await $0.info(path) }
+        guard !file.isDirectory else { throw NFSFailure(status: .isDirectory) }
+        guard file.size > 0 else { return }
+        let descriptor = staging.descriptor
+        try await transport { try await $0.download(path, to: descriptor) }
+        var status = stat()
+        guard fstat(descriptor, &status) == 0 else { throw NFSFailure(status: .io) }
+        // Another size than the phone said: fine only if the file changed.
+        if status.st_size != file.size {
+            guard try await transport({ try await $0.info(path) }).size == status.st_size else { throw NFSFailure(status: .io) }
+        }
+        staging.size = status.st_size
+    }
+
+    /// The file is being written anew: an earlier failed copy no longer counts.
+    private func startAnew(_ staging: Staged) {
+        if staging.upload?.failure != nil { staging.upload = nil }
     }
 
     private func touch(_ staging: Staged, path: String) {
@@ -1223,12 +1586,28 @@ actor PhoneNFSServer {
         staging.modified = Date()
         chunks.remove(path: path)
         guard !Self.isMacMetadata((path as NSString).lastPathComponent), staging.upload == nil else { return }
+        startUpload(staging, path: path)
+    }
+
+    private func startUpload(_ staging: Staged, path: String) {
+        guard !stopped else { return }
         // Staged paths are real phone paths.
         let upload = Upload(folder: (path as NSString).deletingLastPathComponent,
                             name: (path as NSString).lastPathComponent)
         staging.upload = upload
-        upload.task = Task { await self.pump(staging, upload) }
+        running[upload.id] = (staging, upload)
+        upload.task = Task {
+            await self.pump(staging, upload)
+            running[upload.id] = nil
+        }
         uploadsChanged()
+    }
+
+    /// Ends an upload whose file isn't wanted on the phone any more.
+    private func cancel(_ upload: Upload, deleteIfLanded: Bool = false) {
+        upload.isCancelled = true
+        upload.deleteIfLanded = deleteIfLanded
+        upload.task?.cancel()
     }
 
     /// Notes a new size from SETATTR or CREATE.
@@ -1243,23 +1622,61 @@ actor PhoneNFSServer {
         staging.size = size
     }
 
+    /// A name to write `name` under in `folder` until it's complete, for
+    /// PhoneFileTransport.beginUpload. It's the same each time, except while
+    /// another upload still uses that one: a file saved under a temporary name
+    /// and renamed is often followed at once by the next with the same name.
+    private func reserveTemporary(for upload: Upload) -> String {
+        var name = upload.name, attempt = 1
+        func path() -> String { joinPath(upload.folder, PhoneUpload.temporaryName(for: name)) }
+        while temporaries.contains(path()) {
+            attempt += 1
+            name = "\(upload.name)#\(attempt)"
+        }
+        upload.temporary = path()
+        temporaries.insert(path())
+        return name
+    }
+
+    /// Done with an upload's writer, and its temporary file if it's still there.
+    private func endWriter(of upload: Upload, abort: Bool = true) async {
+        let writer = upload.writer, temporary = upload.temporary
+        upload.writer = nil
+        upload.temporary = nil
+        if abort { await writer?.abort() }
+        if let temporary { temporaries.remove(temporary) }
+    }
+
+    /// Where to put an upload whose temporary file is complete, asked by its
+    /// writer. Throws if it isn't to be put in place after all.
+    private func beginPlacing(_ id: UUID, generation: Int) async throws -> (folder: String, name: String) {
+        while let (staging, upload) = running[id], !upload.isCancelled {
+            if upload.restart || staging.generation != generation { throw UploadOutdated() }
+            let path = upload.path
+            if upload.holds == 0, !running.values.contains(where: { $0.upload.placing == path }) {
+                upload.placing = path
+                return (upload.folder, upload.name)
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw CancellationError()
+    }
+
     /// Sends a staged file to the phone as it's written, then puts it in
     /// place once writing has stopped. Runs until the file is on the phone,
     /// the upload fails, or it's cancelled (the file was deleted, or the
     /// drive went away), in which case the phone's temporary file goes too.
     private func pump(_ staging: Staged, _ upload: Upload) async {
         defer { uploadsChanged() }
-        while !Task.isCancelled {
+        while !upload.isCancelled {
             do {
                 if upload.restart {
                     upload.restart = false
-                    let old = upload.writer
-                    upload.writer = nil
-                    await old?.abort()
+                    await endWriter(of: upload)
                     continue
                 }
                 guard let writer = upload.writer else {
-                    let folder = upload.folder, name = upload.name
+                    let folder = upload.folder, name = reserveTemporary(for: upload)
                     let writer = try await router.run { try await $0.beginUpload(folder: folder, name: name) }
                     upload.writer = writer
                     // It starts empty: everything written so far goes again.
@@ -1285,41 +1702,39 @@ actor PhoneNFSServer {
                 }
 
                 let idle = Date().timeIntervalSince(staging.lastWrite)
-                guard finishingNow || idle >= Self.uploadIdle else {
+                guard filesClosed || idle >= Self.uploadIdle else {
                     try await Task.sleep(for: .milliseconds(min(250, max(20, Int((Self.uploadIdle - idle) * 1000)))))
                     continue
                 }
 
-                let generation = staging.generation
-                let folder = upload.folder, name = upload.name
+                let generation = staging.generation, id = upload.id
+                defer { upload.placing = nil }
                 // The writer stays set while it finishes, so a failure
                 // below aborts it and removes its temporary file.
-                _ = try await writer.finish(from: staging.descriptor, size: staging.size, folder: folder,
-                                            name: name, modified: staging.modified)
-                upload.writer = nil // used up: what follows starts a new one
-                let landed = joinPath(folder, name)
-                if Task.isCancelled {
+                let landed = try await writer.finish(from: staging.descriptor, size: staging.size, modified: staging.modified) {
+                    try await self.beginPlacing(id, generation: generation)
+                }
+                await endWriter(of: upload, abort: false) // used up: what follows starts a new one
+                upload.landedGeneration = generation
+                if upload.deleteIfLanded {
                     // Deleted while it was being put in place.
-                    _ = try? await router.run { try await $0.delete(landed, isDirectory: false) }
+                    _ = try? await router.run { try await $0.delete(landed.path, isDirectory: false) }
                     return
                 }
-                if upload.folder != folder || upload.name != name {
-                    // Renamed meanwhile: move it on the phone too.
-                    // Copied here: Upload belongs to this actor, and the move runs on the router's.
-                    let targetFolder = upload.folder, targetName = upload.name
-                    _ = try await router.run { try await $0.move(landed, toFolder: targetFolder, name: targetName) }
-                }
+                contentsChanged(landed.path)
+                noteChange(in: parent(of: landed.path), added: landed)
+                if upload.isCancelled { return }
                 if staging.generation != generation || upload.restart {
                     continue // written again meanwhile: send the new version
                 }
-                complete(staging, upload)
+                complete(staging, landed)
                 return
             } catch {
-                if Task.isCancelled { break }
-                let old = upload.writer
-                upload.writer = nil
-                await old?.abort()
-                upload.attempts += 1
+                if upload.isCancelled { break }
+                await endWriter(of: upload)
+                if error is UploadOutdated { continue }
+                // One that failed because its folder was renamed has a new place to go.
+                if !upload.restart { upload.attempts += 1 }
                 // Once more from the start, as a dropped session reconnects.
                 if upload.attempts < 2 {
                     PairfoilLog("[NFS] Upload of \(upload.name) failed, trying again: \(error.localizedDescription)")
@@ -1334,22 +1749,18 @@ actor PhoneNFSServer {
             }
         }
         // Cancelled: nothing of it stays on the phone.
-        let writer = upload.writer
-        upload.writer = nil
-        await writer?.abort()
+        await endWriter(of: upload)
     }
 
-    private func complete(_ staging: Staged, _ upload: Upload) {
-        let path = upload.path
+    private func complete(_ staging: Staged, _ landed: RemoteFile) {
         staging.dirty = false
         staging.upload = nil
-        chunks.remove(path: path)
-        attributes.removeValue(forKey: path)
-        invalidateListing(parent(of: path))
-        // Keep the local copy briefly for reads; drop it once idle.
+        staging.landed = landed
+        // Keep the local copy briefly for reads; drop it once idle. Looked up
+        // by itself, not by path: it may have been renamed by then.
         Task {
             try? await Task.sleep(for: .seconds(30))
-            if let current = staged[path], current === staging, !current.dirty { setStaged(path, nil) }
+            if !staging.dirty, let path = staged.first(where: { $0.value === staging })?.key { setStaged(path, nil) }
         }
     }
 }
@@ -1381,38 +1792,42 @@ private nonisolated struct SetAttributes {
 
 /// Recently read chunks of phone files, least recently used dropped first.
 private nonisolated struct ChunkCache {
-    private var entries: [String: (data: Data, used: UInt64)] = [:]
+    private var entries: [String: [Int64: (data: Data, used: UInt64)]] = [:]
     private var bytes = 0
     private var clock: UInt64 = 0
     let limit: Int
 
     init(limit: Int) { self.limit = limit }
 
+    var paths: Set<String> { Set(entries.keys) }
+
     mutating func get(path: String, index: Int64) -> Data? {
-        let key = "\(index)|\(path)"
-        guard let entry = entries[key] else { return nil }
+        guard let data = entries[path]?[index]?.data else { return nil }
         clock += 1
-        entries[key] = (entry.data, clock)
-        return entry.data
+        entries[path]?[index]?.used = clock
+        return data
     }
 
     mutating func put(path: String, index: Int64, data: Data) {
         clock += 1
-        let key = "\(index)|\(path)"
-        bytes -= entries[key]?.data.count ?? 0
-        entries[key] = (data, clock)
+        remove(path: path, index: index)
+        entries[path, default: [:]][index] = (data, clock)
         bytes += data.count
-        while bytes > limit, let oldest = entries.min(by: { $0.value.used < $1.value.used }) {
-            entries.removeValue(forKey: oldest.key)
-            bytes -= oldest.value.data.count
+        while bytes > limit, let oldest = entries.lazy.flatMap({ path, chunks in
+            chunks.lazy.map { (path: path, index: $0.key, used: $0.value.used) }
+        }).min(by: { $0.used < $1.used }) {
+            remove(path: oldest.path, index: oldest.index)
         }
     }
 
     mutating func remove(path: String) {
-        for key in entries.keys where key.hasSuffix("|" + path) {
-            bytes -= entries[key]?.data.count ?? 0
-            entries.removeValue(forKey: key)
-        }
+        for chunk in (entries.removeValue(forKey: path) ?? [:]).values { bytes -= chunk.data.count }
+    }
+
+    private mutating func remove(path: String, index: Int64) {
+        guard let chunk = entries[path]?.removeValue(forKey: index) else { return }
+        bytes -= chunk.data.count
+        if entries[path]?.isEmpty == true { entries[path] = nil }
     }
 }
 

@@ -29,6 +29,12 @@ extension PairfoilService {
             PairfoilLog("[PairfoilService] Not accepting: the pending pairing request changed after it was shown")
             return
         }
+        // Between two connections: the request moves to the next one, or ends
+        // in a few seconds. Until then it stays up to be accepted.
+        guard !pairReq.connection.isDisconnected || pairReq.connection.hasHandedOverPairing else {
+            PairfoilLog("[PairfoilService] Not accepting yet: the device is reconnecting")
+            return
+        }
         dismissPairingRequestNotification(deviceId: pairReq.info.deviceId)
         pairReq.connection.acceptPairing()
         incomingPairRequest = nil
@@ -46,7 +52,10 @@ extension PairfoilService {
     /// pairing ends.
     func unpair(deviceId: String) {
         dismissPairingRequestNotification(deviceId: deviceId)
-        connectionLock.withLock { activeConnections[deviceId] = nil }
+        connectionLock.withLock {
+            activeConnections[deviceId] = nil
+            heldPairings[deviceId] = nil
+        }
         if let conn = connectedDevices[deviceId] {
             conn.unpair()
             deactivatePlugins(for: conn)
@@ -101,11 +110,9 @@ extension PairfoilService {
     /// said once per launch with what to do in the second case.
     func warnCertificateMismatch(_ info: DeviceInfo) {
         guard warnedMismatches.insert(info.deviceId).inserted else { return }
-        let content = UNMutableNotificationContent()
-        content.title = String(localized: "\(info.deviceName) Wasn't Connected")
-        content.body = String(localized: "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again.")
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "kde_mismatch_\(info.deviceId)", content: content, trigger: nil))
+        Banner.post(title: String(localized: "\(info.deviceName) Wasn't Connected"),
+                    body: String(localized: "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again."),
+                    deviceId: info.deviceId, identifier: "kde_mismatch_\(info.deviceId)")
     }
 
     func dismissPairingRequestNotification(deviceId: String) {

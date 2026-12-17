@@ -55,12 +55,12 @@ struct NewConversationView: View {
 
     /// The conversation already held with exactly these people.
     private var existingThread: SMSConversation? {
-        guard !recipients.isEmpty else { return nil }
-        let numbers = recipients.map(\.number)
-        return device.smsThreads.first { $0.isWith(numbers) }
+        SMSConversation.thread(with: recipients.map(\.number), in: device.smsThreads)
     }
 
     var body: some View {
+        // Looked up once: it goes through every thread.
+        let existingThread = existingThread
         VStack(spacing: 0) {
             toField
             Divider()
@@ -87,13 +87,17 @@ struct NewConversationView: View {
             MessageComposer(device: device, thread: existingThread, isEnabled: !recipients.isEmpty,
                             isFocused: $isMessageFocused) { message in
                 let numbers = recipients.map(\.number)
-                guard !numbers.isEmpty else { return }
-                device.sendSMS(to: numbers, message: message.text, threadId: existingThread?.threadId,
-                               subId: message.sim, attachments: message.attachments)
+                // The button is off with nobody to send to.
+                guard !numbers.isEmpty else { return nil }
+                if let refusal = device.sendSMS(to: numbers, message: message.text, threadId: existingThread?.threadId,
+                                                subId: message.sim, attachments: message.attachments) {
+                    return refusal.explanation
+                }
                 if existingThread == nil {
                     sent.append(.sending(message.text, to: numbers, threadId: 0, attachments: message.attachments))
                 }
                 onSent(numbers)
+                return nil
             }
         }
         .onAppear {

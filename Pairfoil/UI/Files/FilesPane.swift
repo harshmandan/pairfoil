@@ -52,6 +52,7 @@ struct TransfersCard: View {
     @State private var previewURL: URL?
 
     var body: some View {
+        let canSend = DeviceAction.sendFiles.isAvailable(on: device)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.up.doc")
@@ -59,29 +60,38 @@ struct TransfersCard: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 28)
                     .accessibilityHidden(true)
-                Text("Drop files or folders anywhere in this window to send them to \(device.name).")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if canSend {
+                        Text("Drop files or folders anywhere in this window to send them to \(device.name).")
+                    } else {
+                        Text("Sending files needs \(Text(PluginID.share.info.name)), which is off for \(device.name) in Settings › Devices.")
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Choose Files…") {
                     device.sendFiles(FilePicker.chooseFiles(sendingTo: device.name))
                 }
+                .disabled(!canSend)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            // The menu bar icon takes files too, shown as it looks. Always
-            // there, not a tip to close.
-            Divider().padding(.leading, 16)
-            HStack(spacing: 14) {
-                MenuBarDropPicture()
-                Text("Or drop them on Pairfoil in the menu bar, without opening this window.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+            // The menu bar icon takes files too, shown as it looks. There
+            // whenever files can be sent, not a tip to close.
+            if canSend {
+                Divider().padding(.leading, 16)
+                HStack(spacing: 14) {
+                    MenuBarDropPicture()
+                    Text("Or drop them on Pairfoil in the menu bar, without opening this window.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
 
             if let batch = device.incomingBatch {
                 Divider().padding(.leading, 16)

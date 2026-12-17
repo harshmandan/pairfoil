@@ -53,6 +53,14 @@ struct DeviceDetailView: View {
         }
     }
 
+    /// Whether files dropped on the page are sent to the phone. Not on
+    /// Photos: photos dragged out of the grid pass over the page, and letting
+    /// go too early would send the phone its own photos. Nor with Share off
+    /// for the phone, when nothing would be sent.
+    static func takesDrops(_ device: DeviceViewModel, on section: DeviceSection) -> Bool {
+        section != .photos && DeviceAction.sendFiles.isAvailable(on: device)
+    }
+
     private var connectedContent: some View {
         Group {
             switch section {
@@ -78,15 +86,13 @@ struct DeviceDetailView: View {
             )
         })
         // Files dropped anywhere on a connected device's page are sent to it.
-        // Not on Photos: photos dragged out of the grid pass over the page,
-        // and letting go too early would send the phone its own photos.
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
-            guard !files.isEmpty, section != .photos else { return false }
+            guard !files.isEmpty, Self.takesDrops(device, on: section) else { return false }
             device.sendFiles(files)
             onSelectSection(.files)
             return true
-        } isTargeted: { isDropTargeted = $0 && section != .photos }
+        } isTargeted: { isDropTargeted = $0 && Self.takesDrops(device, on: section) }
         .overlay {
             if isDropTargeted {
                 DropOverlay(deviceName: device.name)

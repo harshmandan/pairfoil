@@ -162,15 +162,6 @@ nonisolated enum PackageZip {
         guard process.terminationStatus == 0 else { throw Failure.dittoFailed(process.terminationStatus) }
         return destination
     }
-
-    /// Where zips are made before sending: the folder the Share menu
-    /// stages its data in, which is cleared of anything a day old, so a
-    /// zip left by a crash doesn't stay for good.
-    static func stagingFolder() -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PairfoilOutgoing", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-    }
 }
 
 // MARK: - Names on the phone

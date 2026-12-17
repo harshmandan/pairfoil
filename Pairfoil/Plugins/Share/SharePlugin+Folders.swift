@@ -47,7 +47,7 @@ extension SharePlugin {
         DispatchQueue.main.async { self.addTransfer(item) }
         defer { unregister(rowId) }
 
-        let staging = PackageZip.stagingFolder()
+        let staging = OutgoingStaging.newFolder()
         defer { try? FileManager.default.removeItem(at: staging) }
         let walk = Self.prepare(FolderWalk.walk(folder), zippingInto: staging, job: job)
         guard !job.isCancelled else { return finish(rowId, .cancelled) }

@@ -408,7 +408,7 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
     /// couldn't be or was cancelled.
     nonisolated private func zip(_ package: URL, item: TransferItem, job: SendJob) -> URL? {
         do {
-            let zip = try PackageZip.zip(package.resolvingSymlinksInPath(), into: PackageZip.stagingFolder()) { process in
+            let zip = try PackageZip.zip(package.resolvingSymlinksInPath(), into: OutgoingStaging.newFolder()) { process in
                 job.onCancel { if process.isRunning { process.terminate() } }
             }
             guard !job.isCancelled else {

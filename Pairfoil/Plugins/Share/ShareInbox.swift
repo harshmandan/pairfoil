@@ -53,15 +53,9 @@ final class ShareInbox {
         pasteboard.setData(json, forType: Key.devices)
     }
 
-    /// Shared data (e.g. photos) is written here before sending.
-    private var outgoingDirectory: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PairfoilOutgoing", isDirectory: true)
-    }
-
     func start() {
         guard observer == nil else { return }
-        removeOldOutgoingFiles()
+        OutgoingStaging.removeOld()
         observer = DistributedNotificationCenter.default().addObserver(
             forName: Self.notificationName, object: nil, queue: .main
         ) { _ in
@@ -184,7 +178,9 @@ final class ShareInbox {
     }
 
     private func writeOutgoing(_ data: Data, name: String) -> URL? {
-        let directory = outgoingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // Pairfoil can run for weeks, so not only at launch.
+        OutgoingStaging.removeOld()
+        let directory = OutgoingStaging.newFolder()
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = SafeFilename.uniqueURL(in: directory, for: name)
@@ -193,18 +189,6 @@ final class ShareInbox {
         } catch {
             PairfoilLog("[ShareInbox] Could not stage shared data: \(error)")
             return nil
-        }
-    }
-
-    /// Staged copies are only needed until they're sent; clear out old ones.
-    private func removeOldOutgoingFiles() {
-        let cutoff = Date().addingTimeInterval(-24 * 3600)
-        let contents = (try? FileManager.default.contentsOfDirectory(
-            at: outgoingDirectory, includingPropertiesForKeys: [.contentModificationDateKey]
-        )) ?? []
-        for url in contents {
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            if modified < cutoff { try? FileManager.default.removeItem(at: url) }
         }
     }
 

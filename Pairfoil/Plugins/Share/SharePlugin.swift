@@ -252,10 +252,22 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
             deviceId: connection.peerDeviceInfo?.deviceId ?? "", deviceName: deviceName)
         let itemId = matchingItem?.id
 
+        // The caller deletes the download once this returns, so it is claimed
+        // first: a rename beside it, instant whatever the file's size.
+        let claimedURL: URL
+        do {
+            claimedURL = try Self.claim(payloadURL)
+        } catch {
+            PairfoilLog("[SharePlugin] Couldn't claim incoming file \(filename): \(error)")
+            if let matchingItem { endBatch(after: matchingItem, savedTo: nil, bytes: 0, deviceName: deviceName, failed: true) }
+            updateTransfer(itemId) { $0.status = .failed(error.localizedDescription) }
+            return
+        }
+
         // The move, quarantine and dates are file IO: off the main thread,
         // so a batch of photos doesn't stall the UI between files.
         Task {
-            let saved = await Self.save(payloadURL, as: filename, in: downloadsDir, deviceName: deviceName, packet: packet)
+            let saved = await Self.save(claimedURL, as: filename, in: downloadsDir, deviceName: deviceName, packet: packet)
             switch saved {
             case .success(let (destinationURL, size)):
                 PairfoilLog("[SharePlugin] Saved \(size) bytes to \(destinationURL.path)")
@@ -282,13 +294,24 @@ final class SharePlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
+    /// Renames a finished download out of its caller's reach, in the same
+    /// folder, so it's still there when the background move gets to it.
+    nonisolated static func claim(_ payloadURL: URL) throws -> URL {
+        let claimed = payloadURL.deletingLastPathComponent()
+            .appendingPathComponent("saving-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: payloadURL, to: claimed)
+        return claimed
+    }
+
     /// Moves a downloaded payload into place under a name of its own, marks
     /// it as downloaded and gives it the phone's dates. Returns where it went
     /// and its size.
     @concurrent
-    nonisolated private static func save(_ payloadURL: URL, as filename: String, in folder: URL, deviceName: String,
-                                         packet: NetworkPacket) async -> Result<(URL, Int64), Error> {
-        Result {
+    nonisolated static func save(_ payloadURL: URL, as filename: String, in folder: URL, deviceName: String,
+                                 packet: NetworkPacket) async -> Result<(URL, Int64), Error> {
+        // Gone already when the move worked; a failed one leaves nothing.
+        defer { try? FileManager.default.removeItem(at: payloadURL) }
+        return Result {
             // Picks the name and moves in one step, so two files of the same
             // name finishing together don't both pick "name" and lose one.
             let destinationURL = try SafeFilename.moveToUniqueURL(payloadURL, in: folder, for: filename)

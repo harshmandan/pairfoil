@@ -25,6 +25,15 @@ final class MessagesState {
     /// before anyone had looked at it.
     private(set) var isSelectionChosen = false
     var searchText = ""
+    /// Which conversations the list shows.
+    var filter = ThreadFilter.all {
+        didSet { if filter != oldValue { keptThreadId = nil } }
+    }
+    /// The conversation opened from the unread ones: it stays listed while
+    /// it's open, though opening it marked it read.
+    private(set) var keptThreadId: Int64?
+    /// The list's width, which the search field in the toolbar takes.
+    var listWidth: CGFloat = 0
     var isComposing = false
     /// The conversation to go back to when a new message is cancelled.
     var threadBeforeComposing: Int64?
@@ -81,6 +90,7 @@ final class MessagesState {
     /// from a notification, or started by a new message.
     func choose(_ threadId: Int64?) {
         isSelectionChosen = threadId != nil
+        keptThreadId = filter == .unread ? threadId : nil
         selectedThreadId = threadId
     }
 

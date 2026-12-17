@@ -17,6 +17,7 @@ struct MessagesPane: View {
     /// True while the empty page is waiting on the phone's conversations.
     @State private var isSyncing = true
     @State private var syncAttempt = 0
+    @Environment(\.isSidebarCollapsed) private var isSidebarCollapsed
 
     private var state: MessagesState { device.messages }
 
@@ -63,6 +64,20 @@ struct MessagesPane: View {
             }
             // Each pane decides for itself how far up it reaches.
             .ignoresSafeArea(.container, edges: .top)
+            .clearTitlebar()
+            .toolbar {
+                // In the toolbar itself, above the list: the toolbar takes
+                // every click in its height, so a field drawn under it
+                // couldn't be clicked.
+                if !isSidebarCollapsed {
+                    if #available(macOS 26.0, *) {
+                        ToolbarItem(placement: .navigation) { ToolbarSearch(device: device) }
+                            .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .navigation) { ToolbarSearch(device: device) }
+                    }
+                }
+            }
             .onAppear {
                 // No request for every conversation here: the phone was asked
                 // when it connected, and sends new texts as they arrive.
@@ -188,6 +203,90 @@ private struct ConversationColumn: View {
     }
 }
 
+/// The search field, and New Message beside it, where Messages has it.
+private struct SearchRow: View {
+    let device: DeviceViewModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SearchPill(text: Bindable(device.messages).searchText)
+            Button { device.composeRequests += 1 } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 34, height: 34)
+                    .glassCircle()
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("n", modifiers: .command)
+            .help("New Message")
+            .accessibilityLabel("New Message")
+        }
+    }
+}
+
+/// The search row as a toolbar item, as wide as the list under it. Its own
+/// view, so dragging the divider redraws only this.
+private struct ToolbarSearch: View {
+    let device: DeviceViewModel
+
+    var body: some View {
+        SearchRow(device: device)
+            .frame(width: max(0, device.messages.listWidth - 20))
+    }
+}
+
+/// Mail's row of filters: the chosen one is filled and named, the others
+/// are symbols.
+private struct FilterBar: View {
+    @Binding var selection: ThreadFilter
+    @Environment(\.reducesMotion) private var reducesMotion
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(ThreadFilter.allCases) { filter in
+                let isSelected = filter == selection
+                Button {
+                    withAnimation(reducesMotion ? nil : .snappy(duration: 0.25)) { selection = filter }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: filter.systemImage)
+                            .font(.system(size: 12, weight: .medium))
+                        if isSelected {
+                            Text(filter.title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Color(nsColor: .windowBackgroundColor)) : AnyShapeStyle(.secondary))
+                    .frame(maxWidth: isSelected ? .infinity : 40)
+                    .frame(height: 28)
+                    .background {
+                        if isSelected { Capsule().fill(Color.primary) }
+                    }
+                    .modifier(FilterGlass(isOn: !isSelected))
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .help(filter.title)
+                .accessibilityLabel(filter.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filter")
+    }
+}
+
+private struct FilterGlass: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn { content.glassCapsule() } else { content }
+    }
+}
+
 /// The thread list with its search. The search text lives here and in the
 /// device's Messages state, so typing redraws only the list, not the
 /// conversation beside it.
@@ -201,13 +300,21 @@ private struct ThreadListColumn: View {
     private var state: MessagesState { device.messages }
 
     private var filteredThreads: [ThreadSummary] {
-        ThreadSummary.filter(device.threadSummaries, by: appliedQuery ?? "")
+        ThreadSummary.filter(device.threadSummaries, by: appliedQuery ?? "", showing: state.filter,
+                             keeping: state.keptThreadId)
     }
 
-    /// The list runs up into the toolbar's height, where its search pill
-    /// sits level with the toolbar buttons. With the sidebar hidden those
-    /// buttons are in that corner, so the list stays below them.
-    private var searchTop: CGFloat { isSidebarCollapsed ? 0 : 8 }
+    /// The list runs up under the toolbar, which holds the search row. With
+    /// the sidebar hidden the toolbar's buttons are in that corner, so the
+    /// list stays below them and has the search row itself.
+    private static let toolbarHeight: CGFloat = 52
+    private static let filterHeight: CGFloat = 28
+    private static let topId = "top"
+
+    /// Room for what floats over the top of the list.
+    private var topRoom: CGFloat {
+        (isSidebarCollapsed ? 36 + 8 : Self.toolbarHeight) + Self.filterHeight + 6
+    }
 
     /// Flush left, where the selection fill sets its own inset, and clear
     /// of the scroller on the right.
@@ -217,10 +324,13 @@ private struct ThreadListColumn: View {
         // Selection is drawn here rather than by the list: a list's own is a
         // darker blue, and turns grey when the message field has focus.
         // Messages keeps the lighter accent colour on, always.
+        ScrollViewReader { proxy in
         List {
-            // Room for the search pill, which the rows then scroll under.
+            // Room for the search row and filters, which the rows then
+            // scroll under.
             Color.clear
-                .frame(height: searchTop + 40)
+                .frame(height: topRoom)
+                .id(Self.topId)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets())
                 .accessibilityHidden(true)
@@ -274,25 +384,25 @@ private struct ThreadListColumn: View {
         // line over any top inset, and the pill should have only rows
         // behind it, as in Messages.
         .overlay(alignment: .top) {
-            // New Message beside the search field, at the top of the list,
-            // where Messages has it.
-            HStack(spacing: 8) {
-                SearchPill(text: Bindable(state).searchText)
-                Button { device.composeRequests += 1 } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 15, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .glassCircle()
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("n", modifiers: .command)
-                .help("New Message")
-                .accessibilityLabel("New Message")
+            VStack(spacing: 8) {
+                if isSidebarCollapsed { SearchRow(device: device) }
+                FilterBar(selection: Bindable(state).filter)
             }
             .padding(.horizontal, 10)
-            .padding(.top, searchTop)
+            .padding(.top, isSidebarCollapsed ? 0 : Self.toolbarHeight)
         }
+        .overlay {
+            if appliedQuery != nil, filteredThreads.isEmpty, !state.isComposing {
+                Text(state.searchText.isBlank ? state.filter.emptyTitle : String(localized: "No Results"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+            }
+        }
+        // A filter's list starts at its top, however far down the last was.
+        .onChange(of: state.filter) { proxy.scrollTo(Self.topId, anchor: .top) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { state.listWidth = $0 }
         .task(id: state.searchText) {
             let query = ThreadSummary.fold(state.searchText)
             // Clearing the search, or coming back to one, applies at once;
@@ -322,6 +432,7 @@ private struct ThreadListColumn: View {
             }
         }
         .ignoresSafeArea(.container, edges: isSidebarCollapsed ? [] : .top)
+        }
     }
 }
 

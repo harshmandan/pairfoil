@@ -498,8 +498,26 @@ import ScreenCaptureKit
                                  to: file("phone-\(index + 1)-\(section.rawValue)", look))
             }
             if let phone = PairfoilAppModel.mock().connectedDevices.first(where: { $0.id == "mock_phone" }) {
-                try await render(MessagesPane(device: phone, startsComposing: true), size: CGSize(width: 820, height: 560),
-                                 dark: dark, to: file("phone-7-new-message", look))
+                // On its own, as with the sidebar hidden: the list has the search row.
+                try await render(MessagesPane(device: phone, startsComposing: true).environment(\.isSidebarCollapsed, true),
+                                 size: CGSize(width: 820, height: 560), dark: dark, to: file("phone-7-new-message", look))
+            }
+            // A long conversation, its messages under the header: nothing
+            // behind the header at rest, its backing under the pointer. The
+            // pointer is at the header's far end, not on the name.
+            // Then the list filtered to businesses.
+            let states: [(String, CGPoint?, ThreadFilter)] = [
+                ("phone-9-conversation", nil, .all),
+                ("phone-9b-conversation-hover", CGPoint(x: 1070, y: 30), .all),
+                ("phone-9c-filter-businesses", nil, .businesses),
+            ]
+            for (name, pointer, filter) in states {
+                let model = PairfoilAppModel.mock()
+                let messages = model.connectedDevices.first { $0.id == "mock_phone" }?.messages
+                messages?.filter = filter
+                messages?.choose(filter == .all ? 101 : 104)
+                try await render(MainWindowView(appModel: model, initialSection: .messages),
+                                 size: CGSize(width: 1100, height: 520), dark: dark, pointer: pointer, to: file(name, look))
             }
             let offline = PairfoilAppModel.mock()
             offline.selectedDeviceId = "mock_offline"
@@ -557,7 +575,8 @@ import ScreenCaptureKit
 
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
-    private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, to url: URL) async throws {
+    private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, pointer: CGPoint? = nil,
+                                 to url: URL) async throws {
         let environment = ProcessInfo.processInfo.environment
         // PAIRFOIL_SNAPSHOT_ONLY=main-messages,menubar renders just those files.
         if let only = environment["PAIRFOIL_SNAPSHOT_ONLY"],
@@ -579,6 +598,10 @@ import ScreenCaptureKit
         defer { window.close() }
 
         try await Task.sleep(for: .milliseconds(900))
+        if let pointer {
+            Self.movePointer(to: pointer, in: window)
+            try await Task.sleep(for: .milliseconds(500))
+        }
 
         // PAIRFOIL_SNAPSHOT_SCALE=2 draws at that scale, for crisp marketing
         // images on a 1x display, at the cost of Liquid Glass.
@@ -597,6 +620,26 @@ import ScreenCaptureKit
         }
         guard let frameView = window.contentView?.superview ?? window.contentView else { return }
         try SnapshotDrawing.write(frameView, scale: window.backingScaleFactor, to: url)
+    }
+
+    /// Tells the views tracking `point`, from the window's top left, that
+    /// the pointer came in, without moving the person's own pointer.
+    private static func movePointer(to point: CGPoint, in window: NSWindow) {
+        guard let root = window.contentView?.superview ?? window.contentView else { return }
+        let location = CGPoint(x: point.x, y: window.frame.height - point.y)
+        func tell(_ view: NSView) {
+            for area in view.trackingAreas where area.options.contains(.mouseEnteredAndExited) {
+                let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+                guard rect.contains(view.convert(location, from: nil)), let owner = area.owner as? NSResponder,
+                      let event = NSEvent.enterExitEvent(with: .mouseEntered, location: location, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: window.windowNumber, context: nil,
+                                                         eventNumber: 0, trackingNumber: 0, userData: nil) else { continue }
+                owner.mouseEntered(with: event)
+            }
+            view.subviews.forEach(tell)
+        }
+        tell(root)
     }
 
     private static func captureWindow(_ window: NSWindow) async throws -> CGImage? {

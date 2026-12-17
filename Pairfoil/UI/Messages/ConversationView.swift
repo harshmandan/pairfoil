@@ -24,10 +24,10 @@ struct ConversationView: View {
 
     var body: some View {
         // The header and the message field float over the conversation; the
-        // header has the soft edge blur behind it, the field nothing.
+        // header takes a backing only under the pointer, the field never.
         MessageList(thread: thread, device: device, topRoom: headerHeight, bottomRoom: composerHeight)
             .overlay(alignment: .top) {
-                EdgeBlurBar(edge: .top) {
+                HoverBlurBar {
                     ConversationHeader(thread: thread, device: device)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 60)

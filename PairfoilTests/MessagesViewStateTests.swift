@@ -51,6 +51,45 @@ struct MessagesViewStateTests {
         #expect(device.threadSummaries[0].unreadCount == 0)
     }
 
+    @Test func quickFiltersSplitPeopleFromBusinessesAndFindUnread() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func text(_ id: Int64, _ address: String, read: Bool) -> SMSConversation {
+            SMSConversation(threadId: id, addresses: [address], messages: [
+                SMSMessage(body: "Hi", addresses: [address], date: now.addingTimeInterval(-Double(id)), type: 1, threadId: id, read: read)
+            ])
+        }
+        let device = DeviceViewModel(id: "phone", name: "Phone", smsThreads: [
+            text(1, "+15550001111", read: false), text(2, "AD-HDFCBK-S", read: false), text(3, "+15550002222", read: true)
+        ])
+        let summaries = device.threadSummaries
+        func ids(_ filter: ThreadFilter, _ query: String = "", keeping kept: Int64? = nil) -> [Int64] {
+            ThreadSummary.filter(summaries, by: ThreadSummary.fold(query), showing: filter, keeping: kept).map(\.id)
+        }
+        #expect(ids(.all) == [1, 2, 3])
+        #expect(ids(.people) == [1, 3])
+        #expect(ids(.businesses) == [2])
+        #expect(ids(.unread) == [1, 2])
+        // A search looks only within the filter.
+        #expect(ids(.people, "hdfc").isEmpty)
+        #expect(ids(.businesses, "hdfc") == [2])
+        // The conversation opened from Unread stays while it's read.
+        #expect(ids(.unread, keeping: 3) == [1, 2, 3])
+        #expect(ids(.people, keeping: 2) == [1, 3])
+    }
+
+    @Test func theConversationOpenedFromUnreadIsKeptUntilTheFilterChanges() {
+        let state = DeviceViewModel(id: "phone", name: "Phone").messages
+        state.choose(7)
+        #expect(state.keptThreadId == nil)
+        state.filter = .unread
+        state.choose(7)
+        #expect(state.keptThreadId == 7)
+        state.choose(8)
+        #expect(state.keptThreadId == 8)
+        state.filter = .all
+        #expect(state.keptThreadId == nil)
+    }
+
     @Test func hasThreadsFollowsTheThreads() {
         let device = DeviceViewModel(id: "phone", name: "Phone")
         #expect(!device.hasThreads)

@@ -216,6 +216,30 @@ struct EdgeBlurBar<Content: View>: View {
     }
 }
 
+/// A conversation's header, as Messages has it: nothing behind it at rest,
+/// scrolled or not, so messages pass under it untouched. While the pointer
+/// is over it, the backing the other pages' toolbars take: the bar material
+/// to a hard edge, with a hairline.
+struct HoverBlurBar<Content: View>: View {
+    @ViewBuilder var content: Content
+    @State private var isHovering = false
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity)
+            .background {
+                Rectangle()
+                    .fill(.bar)
+                    .overlay(alignment: .bottom) { Divider() }
+                    .ignoresSafeArea()
+                    .opacity(isHovering ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .onHoverUnderToolbar { isHovering = $0 }
+            .animation(.easeOut(duration: 0.15), value: isHovering)
+    }
+}
+
 extension View {
     /// A list of cards kept to a readable width in a wide window. A list
     /// draws a row's swipe buttons at the row's edge, so the list itself is

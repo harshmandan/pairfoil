@@ -58,8 +58,8 @@ struct PopoverMessageRow: View {
     var draft: Binding<String>?
     let open: () -> Void
     var send: () -> Void = {}
-    /// Marks an unread text read, as the glass card's pill.
-    var markRead: (() -> Void)?
+    /// What its hover pills offer, as the glass card's.
+    var actions: [GlassCardAction] = []
     /// The ×: marks it read, clears it on the phone, and takes it off the
     /// menu until another text comes.
     var dismiss: (() -> Void)?
@@ -118,9 +118,7 @@ struct PopoverMessageRow: View {
             // highlighted while the pointer is on the capsule.
             .environment(\.forcedHighlight, isHovering ? "message-\(item.id)" : inheritedHighlight)
             // The button shows on hover only; VoiceOver can always reply.
-            .accessibilityAction(named: Text("Reply")) {
-                withAnimation(MenuAnimation.rows) { isReplying?.wrappedValue = true }
-            }
+            .accessibilityAction(named: Text("Reply"), openReply)
 
             if let isReplying, isReplying.wrappedValue, let draft {
                 // As a macOS banner opens a reply: a line, the field across
@@ -149,32 +147,18 @@ struct PopoverMessageRow: View {
 
     @State private var actionsWidth: CGFloat = 0
 
-    /// Copy for a code and Reply, on hover; gone while the reply is open.
-    private var actions: [HoverPillAction] {
-        var actions: [HoverPillAction] = []
-        if let code = item.code {
-            actions.append(HoverPillAction(String(localized: "Copy \(code)"), systemImage: "doc.on.doc") {
-                NotificationPlugin.copyToPasteboard(code)
-            })
-        }
-        if let isReplying {
-            actions.append(HoverPillAction(String(localized: "Reply")) {
-                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
-            })
-        }
-        if item.isUnread, let markRead {
-            actions.append(HoverPillAction(String(localized: "Mark as Read"), run: markRead))
-        }
-        return actions
+    private func openReply() {
+        withAnimation(MenuAnimation.rows) { isReplying?.wrappedValue = true }
     }
 
+    /// On hover; gone while the reply is open.
     private var showsActions: Bool {
         showsHover && !(isReplying?.wrappedValue ?? false) && !actions.isEmpty
     }
 
     @ViewBuilder private var hoverPills: some View {
         if showsActions {
-            HoverPills(actions: actions)
+            HoverPills(actions: actions) { $0.run(reply: openReply) }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                 // On the last line of text, near the highlight's end.
                 .padding(.trailing, PopoverMetrics.contentInset - 4)
@@ -280,25 +264,12 @@ struct PopoverNotificationRow: View {
 
     @State private var actionsWidth: CGFloat = 0
 
-    /// Every action, on hover: Copy for a code, Reply where the phone takes
-    /// one, and the notification's own buttons. Dismiss is the ×.
-    private var actions: [HoverPillAction] {
-        var actions: [HoverPillAction] = []
-        if let code = item.code {
-            actions.append(HoverPillAction(String(localized: "Copy \(code)"), systemImage: "doc.on.doc") {
-                NotificationPlugin.copyToPasteboard(code)
-            })
-        }
-        if let isReplying {
-            actions.append(HoverPillAction(String(localized: "Reply")) {
-                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
-            })
-        }
-        for action in item.actions {
-            actions.append(HoverPillAction(action) { perform(action) })
-        }
-        return actions
+    private func openReply() {
+        withAnimation(MenuAnimation.rows) { isReplying?.wrappedValue = true }
     }
+
+    /// Every action, on hover. Dismiss is the ×.
+    private var actions: [GlassCardAction] { GlassMenuFeed.actions(for: item, perform: perform) }
 
     private var showsActions: Bool {
         showsHover && !(isReplying?.wrappedValue ?? false) && !actions.isEmpty
@@ -306,7 +277,7 @@ struct PopoverNotificationRow: View {
 
     @ViewBuilder private var hoverPills: some View {
         if showsActions {
-            HoverPills(actions: actions)
+            HoverPills(actions: actions) { $0.run(reply: openReply) }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                 // On the last line of text, near the highlight's end.
                 .padding(.trailing, PopoverMetrics.contentInset - 4)
@@ -317,10 +288,8 @@ struct PopoverNotificationRow: View {
 
     /// Everything that can be done with it, for the right-click menu.
     @ViewBuilder private var allActions: some View {
-        if let isReplying {
-            Button("Reply") {
-                withAnimation(MenuAnimation.rows) { isReplying.wrappedValue = true }
-            }
+        if isReplying != nil {
+            Button("Reply", action: openReply)
         }
         ForEach(item.actions, id: \.self) { action in
             Button(action) { perform(action) }

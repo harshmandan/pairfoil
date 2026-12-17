@@ -47,7 +47,7 @@ struct PopoverMessagesSection: View {
             draft: messages.draft(for: item),
             open: { menu.openMessages(deviceId: item.deviceId, threadId: item.threadId) },
             send: { messages.send(to: item) },
-            markRead: item.threadId.flatMap { threadId in device.map { device in { device.markThreadRead(threadId) } } },
+            actions: messages.actions(for: item, on: device),
             dismiss: { messages.dismiss(item, on: device) })
     }
 }

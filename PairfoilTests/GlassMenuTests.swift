@@ -107,6 +107,12 @@ struct GlassMenuTests {
         #expect(performed == ["Mute"])
     }
 
+    @Test func replyOpensTheFieldAndNothingElse() {
+        var opened = false, copied = false
+        GlassCardAction.reply().run(reply: { opened = true }, copied: { copied = true })
+        #expect(opened && !copied)
+    }
+
     @Test func noButtonsWhenThePhoneOffersNone() {
         #expect(GlassMenuFeed.actions(for: Self.note()) { _ in }.isEmpty)
     }

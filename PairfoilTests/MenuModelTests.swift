@@ -81,6 +81,21 @@ struct MenuModelTests {
         #expect(shows(text.id))
     }
 
+    @Test func anUnreadTextOffersItsCodeThenReplyThenMarkAsRead() throws {
+        let appModel = PairfoilAppModel.mock()
+        let messages = Self.menu(appModel).messages
+        let phone = try #require(appModel.connectedDevices.first)
+        let item = MenuBarFeed.MessageItem(deviceId: phone.id, source: .thread(101), title: "Alex", snippet: "Hi",
+                                           date: .now, isUnread: true, code: "739104", photo: nil, isSenderID: false)
+        #expect(messages.actions(for: item, on: phone).map(\.title)
+                == [GlassCardAction.copy("739104").title, GlassCardAction.reply().title, String(localized: "Mark as Read")])
+        // A business's sender ID takes no replies.
+        let business = MenuBarFeed.MessageItem(deviceId: phone.id, source: .thread(101), title: "VM-HDFCBK", snippet: "Hi",
+                                               date: .now, isUnread: false, code: nil, photo: nil, isSenderID: true)
+        #expect(messages.actions(for: business, on: phone).isEmpty)
+        #expect(messages.draft(for: business) == nil)
+    }
+
     @Test func messagesTurnedOffLeaveOnlyTheUnreadCount() throws {
         let appModel = PairfoilAppModel.mock()
         let menu = Self.menu(appModel)

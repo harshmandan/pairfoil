@@ -9,6 +9,7 @@
 //
 
 import SwiftUI
+import AppKit
 
 extension View {
     /// A floating panel: Liquid Glass, or a thick material with a hairline edge.
@@ -237,10 +238,7 @@ extension View {
     /// still slide past the list's edge, and the list's own scroll bar,
     /// which would sit mid-window, is hidden.
     func readableCardList(maxWidth: CGFloat = 760) -> some View {
-        scrollClipDisabled()
-            .scrollIndicators(.hidden)
-            .frame(maxWidth: maxWidth)
-            .frame(maxWidth: .infinity)
+        modifier(ReadableCardList(maxWidth: maxWidth))
     }
 }
 
@@ -407,5 +405,54 @@ extension View {
     /// Fades and settles in after the ones before it, e.g. the popover's panels.
     func staggeredEntrance(_ index: Int) -> some View {
         modifier(StaggeredEntrance(index: index))
+    }
+}
+
+/// A list kept to `maxWidth` in the middle of the page. The page's sides
+/// pass the scroll wheel on to it: they're outside the list, and scrolling
+/// there did nothing.
+private struct ReadableCardList: ViewModifier {
+    let maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .scrollClipDisabled()
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: .infinity)
+            .background(ScrollWheelForwarding())
+    }
+}
+
+/// Sends the scroll wheel to the nearest list in the window: put behind a
+/// narrow list, it makes the page around it scroll the list.
+private struct ScrollWheelForwarding: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ForwardingView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ForwardingView: NSView {
+        override func scrollWheel(with event: NSEvent) {
+            guard let target = nearestList() else { return super.scrollWheel(with: event) }
+            target.scrollWheel(with: event)
+        }
+
+        /// The scroll view of a table (a SwiftUI list) closest to here; the
+        /// sidebar's is an outline view, so it isn't picked.
+        private func nearestList() -> NSScrollView? {
+            guard let root = window?.contentView else { return nil }
+            let here = convert(bounds, to: nil)
+            var best: (NSScrollView, CGFloat)?
+            func visit(_ view: NSView) {
+                if let scroll = view as? NSScrollView, let table = scroll.documentView as? NSTableView,
+                   !(table is NSOutlineView) {
+                    let frame = scroll.convert(scroll.bounds, to: nil)
+                    let distance = abs(frame.midX - here.midX) + abs(frame.midY - here.midY)
+                    if best == nil || distance < best!.1 { best = (scroll, distance) }
+                }
+                view.subviews.forEach(visit)
+            }
+            visit(root)
+            return best?.0
+        }
     }
 }

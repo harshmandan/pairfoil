@@ -5,8 +5,8 @@
 
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import QuickLook
-import TipKit
 
 struct FilesPane: View {
     let device: DeviceViewModel
@@ -22,7 +22,6 @@ struct FilesPane: View {
                         .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
-                TipView(MenuBarDropTip())
                 Group {
                     if let missing = folder.unavailable {
                         Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
@@ -76,6 +75,21 @@ struct TransfersCard: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+
+            // On the Files page: the menu bar icon takes files too, shown
+            // as it looks. Always there, not a tip to close.
+            if limit == nil {
+                Divider().padding(.leading, 16)
+                HStack(spacing: 14) {
+                    MenuBarDropPicture()
+                    Text("Or drop them on Pairfoil in the menu bar, without opening this window.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
 
             if let batch = device.incomingBatch {
                 Divider().padding(.leading, 16)
@@ -387,11 +401,48 @@ struct TransferRow: View {
 }
 #endif
 
-/// Files can be dropped on the menu bar icon as well as on this window.
-struct MenuBarDropTip: Tip {
-    var title: Text { Text("Drop files on the menu bar icon") }
-    var message: Text? {
-        Text("Drag files or folders onto Pairfoil in the menu bar to send them, without opening this window.")
+
+/// A strip of the menu bar with Pairfoil's own icon lit as a drop target and
+/// a file arriving on it, so the hint shows where to drop.
+struct MenuBarDropPicture: View {
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "wifi")
+            Image(nsImage: MenuBarIcon.image(count: 0, isConnected: true))
+                .renderingMode(.template)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.accentColor, in: .rect(cornerRadius: 5, style: .continuous))
+            Image(systemName: "battery.75percent")
+            Text(verbatim: "9:41")
+                .monospacedDigit()
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
+        .background(.bar, in: .rect(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
+        // The file being dragged in, under the pointer, below the icon.
+        .overlay(alignment: .bottomLeading) {
+            // The Mac's own: Finder's document icon, and the closed hand
+            // the pointer becomes while dragging.
+            ZStack(alignment: .topLeading) {
+                Image(nsImage: NSWorkspace.shared.icon(for: .pdf))
+                    .resizable()
+                    .frame(width: 28, height: 28)
+                    .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                Image(nsImage: NSCursor.closedHand.image)
+                    .resizable()
+                    .frame(width: 28, height: 28)
+                    .offset(x: 12, y: 10)
+            }
+            // Over the lower half of Pairfoil's icon, mid-drop.
+            .offset(x: 34, y: 14)
+        }
+        .padding(.bottom, 16)
+        .padding(.trailing, 6)
+        .accessibilityHidden(true)
     }
-    var image: Image? { Image(systemName: "menubar.arrow.up.rectangle") }
 }

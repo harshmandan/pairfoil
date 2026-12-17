@@ -4,7 +4,6 @@
 //
 
 import SwiftUI
-import TipKit
 
 @main
 struct PairfoilApp: App {
@@ -19,9 +18,6 @@ struct PairfoilApp: App {
         // is otherwise just the sidebar toggle. The window's green button
         // and Window › Full Screen Tile still do it.
         UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
-        // Tips, such as dropping files on the menu bar icon, each shown
-        // until it's closed.
-        try? Tips.configure()
         #if DEBUG
         // `-PairfoilDemoData` fills the UI with sample devices for screenshots and
         // design work, without touching the network.

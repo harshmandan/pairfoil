@@ -425,6 +425,51 @@ import ScreenCaptureKit
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
             PairfoilPause.shared.showForScreenshot(pausedFor: nil)
         }
+
+        // Both styles: the status ring on Wi-Fi and over Tailscale, a
+        // battery at 20 %, files held over the menu, and two phones
+        // transferring. Files: catalogue-glass-… and catalogue-menubar-….
+        defaults.set(false, forKey: RecentPhotos.settingKey)
+        defer { defaults.removeObject(forKey: GlassStatusStyle.settingKey) }
+        func tailscale() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            phone.isViaTailscale = true
+            return connected([phone])
+        }
+        func lowBattery() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            phone.batteryPercent = LowBattery.threshold
+            phone.isCharging = false
+            return connected([phone])
+        }
+        func twoTransfers() -> PairfoilAppModel {
+            let phones = [DeviceViewModel.mockConnectedPhone(), .mockConnectedTablet()]
+            for (index, phone) in phones.enumerated() {
+                phone.transfers = [TransferItem(deviceId: phone.id, deviceName: phone.name, filename: "Holiday \(index + 1).mov",
+                                                totalBytes: 80_000_000, transferredBytes: 30_000_000, direction: .incoming,
+                                                status: .transferring, progress: 0.375)]
+            }
+            return connected(phones)
+        }
+        let shared: [(String, () -> PairfoilAppModel, GlassStatusStyle, Bool)] = [
+            ("19-ring", onePhone, .ring, false),
+            ("20-ring-tailscale", tailscale, .ring, false),
+            ("21-ring-low-battery", lowBattery, .ring, false),
+            ("22-low-battery", lowBattery, .details, false),
+            ("23-files-over-menu", onePhone, .details, true),
+            ("24-two-transfers", twoTransfers, .details, false),
+        ]
+        for (name, make, status, isDropping) in shared {
+            defaults.set(status.rawValue, forKey: GlassStatusStyle.settingKey)
+            let model = MenuModel.shown(make())
+            model.isDropTargeted = isDropping
+            let glass = GlassMenuRoot(menu: model, state: GlassMenuState(), scrolls: false)
+            try await render(GlassMenuCapture(menu: glass, dark: dark), size: GlassMenuCapture.size(of: glass, dark: dark),
+                             dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+            let classic = MenuBarView(menu: model).defaultAppStorage(defaults)
+            try await render(MenuCapture(menu: classic, dark: dark), size: MenuCapture.size(of: classic, dark: dark),
+                             dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
+        }
     }
 
     /// Every other screen for the design canvas: each page of a phone,

@@ -240,7 +240,9 @@ struct GlassMenuStack: View, Equatable {
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
         GlassMessagesSection(scope: scope, menu: menu)
         GlassNotificationsSection(scope: scope, menu: menu)
-        let transferring = scope.devices.filter { $0.activeTransfer != nil }
+        // The count, not the transfer: that changes many times a second, and
+        // would redraw every section.
+        let transferring = scope.devices.filter { $0.activeTransferCount > 0 }
         if !transferring.isEmpty {
             GlassMenuSection {
             GlassSectionHeader(String(localized: "Transfers"),

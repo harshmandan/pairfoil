@@ -16,6 +16,9 @@ struct GlassStateCard<Icon: View>: View {
     var buttonHelp: String?
     var perform: (() -> Void)?
     @ViewBuilder let icon: Icon
+    /// The classic menu draws the same card without glass: a quiet grey
+    /// rounded square, as its rows' hover, and a plain button.
+    @Environment(\.menuIsClassic) private var isClassic
 
     var body: some View {
         HStack(spacing: 12) {
@@ -32,17 +35,42 @@ struct GlassStateCard<Icon: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let button, let perform {
-                Button(button, action: perform)
-                    .glassMenuButton()
-                    .buttonBorderShape(.capsule)
-                    .help(buttonHelp ?? button)
+                if isClassic {
+                    Button(button, action: perform)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .help(buttonHelp ?? button)
+                } else {
+                    Button(button, action: perform)
+                        .glassMenuButton()
+                        .buttonBorderShape(.capsule)
+                        .help(buttonHelp ?? button)
+                }
             }
         }
-        .padding(GlassMetrics.cardPadding)
+        .padding(isClassic ? EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10) : GlassMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .glassMenuCard()
+        .modifier(StateCardBackground(isClassic: isClassic))
     }
+}
+
+private struct StateCardBackground: ViewModifier {
+    let isClassic: Bool
+
+    func body(content: Content) -> some View {
+        if isClassic {
+            content.background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10, style: .continuous))
+        } else {
+            content.glassMenuCard()
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Set by the classic menu, whose shared pieces then draw without glass.
+    @Entry var menuIsClassic = false
 }
 
 /// A rounded square with a symbol, quiet, for "nothing here yet".

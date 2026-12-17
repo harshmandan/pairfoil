@@ -41,59 +41,125 @@ enum PopoverMetrics {
 }
 
 /// A section's title ("Messages") with, at the trailing edge, a grey count
-/// ("2 unread") and a text link ("Open Messages"), as Control Center's
-/// modules put them.
+/// ("2 unread"). As the glass menu's: the title opens the section's page,
+/// with a small chevron, and the section's link ("Clear") takes the count's
+/// place while the pointer is on the section.
 struct PopoverSectionHeader<Accessory: View>: View {
     let title: String
     var detail: String?
+    /// A blue dot before the count, for unread texts.
+    var detailDot = false
     var link: String?
     var linkHelp: String?
     var action: (() -> Void)?
+    var openTitle: (() -> Void)?
+    var openHelp: String?
     let accessory: Accessory
+    @Environment(\.popoverSectionHovered) private var sectionHovered
+    private var showsLink: Bool { sectionHovered && link != nil && action != nil }
 
-    init(_ title: String, detail: String? = nil, link: String? = nil, linkHelp: String? = nil,
-         action: (() -> Void)? = nil, @ViewBuilder accessory: () -> Accessory) {
+    init(_ title: String, detail: String? = nil, detailDot: Bool = false, link: String? = nil,
+         linkHelp: String? = nil, action: (() -> Void)? = nil, openTitle: (() -> Void)? = nil,
+         openHelp: String? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
         self.detail = detail
+        self.detailDot = detailDot
         self.link = link
         self.linkHelp = linkHelp
         self.action = action
+        self.openTitle = openTitle
+        self.openHelp = openHelp
         self.accessory = accessory()
     }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title)
-                .font(PopoverMetrics.sectionTitleFont)
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
+            titleView
             Spacer(minLength: 8)
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                accessory
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+            ZStack(alignment: .trailing) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    accessory
+                    if let detail {
+                        HStack(spacing: 5) {
+                            if detailDot {
+                                Circle().fill(Color.accentColor).frame(width: 7, height: 7)
+                                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
+                            }
+                            Text(detail)
+                                .font(.system(size: 12))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
+                .opacity(showsLink ? 0 : 1)
                 if let link, let action {
+                    // Only while the pointer is on the section; VoiceOver
+                    // still finds it.
                     Button(link, action: action)
                         .buttonStyle(.link)
                         .font(PopoverMetrics.linkFont)
                         .help(linkHelp ?? link)
+                        .opacity(showsLink ? 1 : 0)
+                        .allowsHitTesting(showsLink)
                 }
             }
+            .animation(.easeOut(duration: 0.15), value: showsLink)
         }
         .lineLimit(1)
         .padding(.horizontal, PopoverMetrics.textInset)
         .padding(.bottom, 2)
     }
+
+    @ViewBuilder private var titleView: some View {
+        let text = Text(title)
+            .font(PopoverMetrics.sectionTitleFont)
+            .foregroundStyle(.secondary)
+            .accessibilityAddTraits(.isHeader)
+        if let openTitle {
+            Button(action: openTitle) {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    text
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(openHelp ?? title)
+        } else {
+            text
+        }
+    }
 }
 
 extension PopoverSectionHeader where Accessory == EmptyView {
-    init(_ title: String, detail: String? = nil, link: String? = nil, linkHelp: String? = nil,
-         action: (() -> Void)? = nil) {
-        self.init(title, detail: detail, link: link, linkHelp: linkHelp, action: action) { EmptyView() }
+    init(_ title: String, detail: String? = nil, detailDot: Bool = false, link: String? = nil,
+         linkHelp: String? = nil, action: (() -> Void)? = nil, openTitle: (() -> Void)? = nil,
+         openHelp: String? = nil) {
+        self.init(title, detail: detail, detailDot: detailDot, link: link, linkHelp: linkHelp, action: action,
+                  openTitle: openTitle, openHelp: openHelp) { EmptyView() }
+    }
+}
+
+extension EnvironmentValues {
+    /// The row is a menu item: it highlights in the accent colour.
+    @Entry var popoverRowIsMenuItem = false
+    /// The pointer is on a section: its header shows its link.
+    @Entry var popoverSectionHovered = false
+}
+
+/// A section whose header shows its link while the pointer is on it. The
+/// design catalogue draws a hovered row's section as hovered.
+struct PopoverSectionHover: ViewModifier {
+    @State private var isHovering = false
+    @Environment(\.forcedHighlight) private var forcedHighlight
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { isHovering = $0 }
+            .environment(\.popoverSectionHovered, isHovering || forcedHighlight != nil)
     }
 }
 
@@ -148,9 +214,22 @@ struct PopoverRow<Content: View, Trailing: View>: View {
     /// Focus outside a popover, where nothing moves it but Tab.
     @FocusState private var hasOwnFocus: Bool
     @Environment(\.forcedHighlight) private var forcedHighlight
+    /// A menu item (Open, Settings, Quit) highlights in the accent colour,
+    /// as a menu's; the rest of the content a light grey, so the menu isn't
+    /// blue all over.
+    @Environment(\.popoverRowIsMenuItem) private var isMenuItem
 
     private var isFocused: Bool {
         popoverFocus.map { $0.wrappedValue == .row(focusID) } ?? hasOwnFocus
+    }
+
+    private var textStyle: AnyShapeStyle {
+        isHighlighted && isMenuItem ? AnyShapeStyle(.white) : AnyShapeStyle(.primary)
+    }
+
+    private var fill: AnyShapeStyle {
+        guard isHighlighted else { return AnyShapeStyle(.clear) }
+        return isMenuItem ? AnyShapeStyle(PopoverMetrics.highlight) : AnyShapeStyle(.primary.opacity(0.08))
     }
 
     /// Focus is drawn as hover is, so keyboard users see where they are.
@@ -168,7 +247,7 @@ struct PopoverRow<Content: View, Trailing: View>: View {
             mainLine
             if let footerView {
                 footerView
-                    .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(textStyle)
             }
         }
         .padding(.horizontal, PopoverMetrics.contentInset)
@@ -176,7 +255,7 @@ struct PopoverRow<Content: View, Trailing: View>: View {
         .frame(minHeight: minHeight)
         .background {
             RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
-                .fill(isHighlighted ? AnyShapeStyle(PopoverMetrics.highlight) : AnyShapeStyle(.clear))
+                .fill(fill)
         }
         .padding(.horizontal, PopoverMetrics.highlightInset)
         .contentShape(.rect)
@@ -205,7 +284,7 @@ struct PopoverRow<Content: View, Trailing: View>: View {
                     .contentShape(.rect)
                     // White on the accent fill; secondary text follows as a
                     // lighter white, as in a menu.
-                    .foregroundStyle(isHighlighted ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .foregroundStyle(textStyle)
             }
             .buttonStyle(.plain)
             // On the button, which is what the key equivalent presses.
@@ -263,6 +342,10 @@ struct MenuRow<Trailing: View>: View {
     }
 
     var body: some View {
+        row.environment(\.popoverRowIsMenuItem, true)
+    }
+
+    private var row: some View {
         PopoverRow(focusID: focusID ?? title,
                    // The title and its line, not the "⌘Q" drawn for the
                    // eye: VoiceOver announces the shortcut itself.

@@ -45,30 +45,49 @@ struct PopoverMessagesSection: View {
     /// The conversation whose reply field is open, if any. Kept while the
     /// popover closes, since the popover itself is kept.
     @State private var replyingTo: String?
+    /// Texts put away with ×, as the glass menu's: a newer text in the same
+    /// conversation shows again.
+    @State private var hidden = Set<String>()
 
     var body: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
-        let items = showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : []
+        let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
+            .filter { !hidden.contains(GlassMessagesSection.hiddenKey($0)) }
         let unread = MenuBarFeed.unreadMessages(on: devices)
         if !items.isEmpty || unread > 0 {
             VStack(alignment: .leading, spacing: 0) {
                 PopoverSectionHeader(String(localized: "Messages"),
                                      detail: unread > 0 ? String(localized: "\(unread) unread") : nil,
-                                     link: String(localized: "Open Messages"),
-                                     linkHelp: String(localized: "Open Messages in the Pairfoil window")) {
-                    if let device = devices.first { open(device, .messages) }
-                }
+                                     detailDot: true,
+                                     openTitle: {
+                                         closePopover()
+                                         appModel.openMessages(deviceId: devices.first?.id)
+                                     },
+                                     openHelp: String(localized: "Open Messages in the Pairfoil window"))
                 ForEach(items) { item in
                     row(item)
                 }
             }
+            .modifier(PopoverSectionHover())
         }
     }
 
     @ViewBuilder
     private func row(_ item: MenuBarFeed.MessageItem) -> some View {
         let chip = scope.chip(for: item.deviceId)
-        if let threadId = item.threadId {
+        let device = scope.device(item.deviceId)
+        // The text's notifications on the phone: what × clears.
+        let notes = device.map { GlassMenuFeed.textNotifications(for: item, on: $0) } ?? []
+        let markRead: (() -> Void)? = item.threadId.flatMap { threadId in
+            device.map { device in { device.markThreadRead(threadId) } }
+        }
+        let dismiss = {
+            for note in notes { device?.dismiss(note) }
+            if item.isUnread { markRead?() }
+            withAnimation(PopoverMessageRow.replyAnimation) { _ = hidden.insert(GlassMessagesSection.hiddenKey(item)) }
+        }
+        // A business's sender ID takes no replies.
+        if let threadId = item.threadId, !item.isSenderID {
             PopoverMessageRow(
                 item: item, chip: chip,
                 isReplying: Binding($replyingTo, is: item.id),
@@ -82,12 +101,13 @@ struct PopoverMessagesSection: View {
                     if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) {
                         withAnimation(PopoverMessageRow.replyAnimation) { replyingTo = nil }
                     }
-                })
+                },
+                markRead: markRead, dismiss: dismiss)
         } else {
-            PopoverMessageRow(item: item, chip: chip) {
+            PopoverMessageRow(item: item, chip: chip, open: {
                 closePopover()
-                appModel.openMessages(deviceId: item.deviceId)
-            }
+                appModel.openMessages(deviceId: item.deviceId, threadId: item.threadId)
+            }, markRead: markRead, dismiss: dismiss)
         }
     }
 }
@@ -100,20 +120,24 @@ struct PopoverNotificationsSection: View {
     /// each; kept while the popover closes, since the popover is kept.
     @State private var replyingTo: String?
     @State private var drafts: [String: String] = [:]
+    /// Every notification, not just the first few, as the glass menu's.
+    @State private var showsAll = false
 
     var body: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
         let all = MenuBarFeed.notifications(on: devices)
+        let shown = showsAll ? all : Array(all.prefix(MenuBarFeed.rowsShown))
         // Shown even when empty, so it's clear nothing is waiting rather
         // than that notifications aren't coming through.
         VStack(alignment: .leading, spacing: 0) {
                 PopoverSectionHeader(String(localized: "Notifications"),
                                      detail: all.isEmpty ? nil : String(localized: "\(all.count) new"),
-                                     link: all.contains(where: \.item.isDismissable) ? String(localized: "Clear") : nil,
-                                     linkHelp: String(localized: "Dismiss these notifications on the phone")) {
-                    for (device, item) in all where item.isDismissable { device.dismiss(item) }
-                }
-                ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
+                                     link: all.contains(where: \.item.isDismissable) ? String(localized: "Clear All") : nil,
+                                     linkHelp: String(localized: "Dismiss these notifications on the phone"),
+                                     action: { for (device, item) in all where item.isDismissable { device.dismiss(item) } },
+                                     openTitle: { if let device = devices.first { open(device, .notifications) } },
+                                     openHelp: String(localized: "Open notifications in the Pairfoil window"))
+                ForEach(shown, id: \.item.id) { device, item in
                     let icon = device.icon(for: item)
                     PopoverNotificationRow(
                         item: item, glyph: icon.glyph, picture: icon.picture,
@@ -129,14 +153,39 @@ struct PopoverNotificationsSection: View {
                         perform: { device.perform($0, on: item) },
                         dismiss: { device.dismiss(item) })
                 }
-                if all.isEmpty {
-                    Text("You’re all caught up on your phone.")
-                        .font(PopoverMetrics.statusFont)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, PopoverMetrics.textInset)
-                        .padding(.vertical, 4)
+                if all.count > shown.count {
+                    // As Notification Center's: the rest, a click away.
+                    let more = all.count - shown.count
+                    Button(more == 1 ? String(localized: "1 more notification")
+                                     : String(localized: "\(more) more notifications")) {
+                        withAnimation(PopoverMessageRow.replyAnimation) { showsAll = true }
+                    }
+                    .buttonStyle(.link)
+                    .font(PopoverMetrics.linkFont)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 4)
+                }
+                // The glass menu's states, drawn without glass.
+                if all.isEmpty, devices.contains(where: \.isLoadingNotifications) {
+                    // Asked for, not all in yet: the protocol sends no "that's all".
+                    GlassStateCard(title: String(localized: "Loading notifications…"),
+                                   detail: devices.count == 1
+                                       ? String(localized: "Getting what's on \(devices[0].name).")
+                                       : String(localized: "Getting what's on your phones.")) {
+                        ProgressView().controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                } else if all.isEmpty, !PairfoilPause.shared.isPaused {
+                    GlassStateCard(title: String(localized: "No new notifications"),
+                                   detail: devices.count == 1
+                                       ? String(localized: "Notifications from \(devices[0].name) show up here.")
+                                       : String(localized: "Notifications from your phones show up here.")) {
+                        GlassEmptyStackIcon()
+                    }
+                    .padding(.top, 2)
                 }
         }
+        .modifier(PopoverSectionHover())
     }
 }
 
@@ -150,7 +199,10 @@ struct PopoverTransferSection: View {
         if let transfer = device.activeTransfer {
             VStack(alignment: .leading, spacing: 0) {
                 PopoverSectionHeader(String(localized: "Transfers"),
-                                     detail: transfer.progress.formatted(.percent.precision(.fractionLength(0))))
+                                     detail: transfer.progress.formatted(.percent.precision(.fractionLength(0))),
+                                     link: String(localized: "Show All"),
+                                     linkHelp: String(localized: "Open transfers in the Pairfoil window"),
+                                     action: { open(.files) })
                 PopoverRow(focusID: "transfer",
                            accessibilityLabel: transfer.filename,
                            accessibilityValue: transfer.progress.formatted(.percent.precision(.fractionLength(0)))) {
@@ -175,6 +227,7 @@ struct PopoverTransferSection: View {
                     }
                 }
             }
+            .modifier(PopoverSectionHover())
         }
     }
 }

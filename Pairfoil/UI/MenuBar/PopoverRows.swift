@@ -50,11 +50,17 @@ struct PopoverMessageRow: View {
     var draft: Binding<String>?
     let open: () -> Void
     var send: () -> Void = {}
+    /// Marks an unread text read, as the glass card's pill.
+    var markRead: (() -> Void)?
+    /// The ×: marks it read, clears it on the phone, and takes it off the
+    /// menu until another text comes.
+    var dismiss: (() -> Void)?
 
     @State private var isHovering = false
     @Environment(\.forcedHighlight) private var inheritedHighlight
     /// Hovered, or drawn as hovered (the design catalogue).
     private var showsHover: Bool { isHovering || inheritedHighlight == "message-\(item.id)" }
+    private var showsDismiss: Bool { showsHover && dismiss != nil && !(isReplying?.wrappedValue ?? false) }
     /// Short, as macOS opens a banner's reply. Reduce Motion turns it off.
     static let replyAnimation = Animation.smooth(duration: 0.25)
 
@@ -73,22 +79,25 @@ struct PopoverMessageRow: View {
                 HStack(alignment: .center, spacing: 10) {
                     GlassAvatarView(avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
                                     badge: .messages, size: PopoverMetrics.iconSize)
-                    VStack(alignment: .leading, spacing: 1) {
-                        RowTitleLine(title: item.title, date: item.date, chip: chip)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            // Two lines, as a macOS banner shows a message.
-                            Text(item.snippet)
-                                .font(PopoverMetrics.bodyFont)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
+                        // Unread at the leading edge, as the window's list.
+                        .overlay(alignment: .leading) {
                             if item.isUnread {
                                 Circle()
-                                    .fill(.blue)
-                                    .frame(width: 7, height: 7)
+                                    .fill(.tint)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: -9)
                                     .accessibilityHidden(true)
                             }
                         }
+                    VStack(alignment: .leading, spacing: 1) {
+                        RowTitleLine(title: item.title, date: item.date, chip: chip, hidesDate: showsDismiss)
+                        // Two lines, as a macOS banner shows a message;
+                        // three when the second is blank.
+                        Text(GlassNotificationCard.trimmed(item.snippet))
+                            .font(PopoverMetrics.bodyFont)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(GlassNotificationCard.previewLines(item.snippet))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     // As the glass cards: the text fades out where the
                     // actions sit over it.
@@ -98,7 +107,15 @@ struct PopoverMessageRow: View {
             // The actions over the row's bottom right on hover, as the glass
             // cards show them: the text keeps its width, nothing rewraps.
             .overlay(alignment: .bottomTrailing) { hoverPills }
+            .overlay(alignment: .topTrailing) {
+                if showsDismiss, let dismiss {
+                    PopoverDismissButton(action: dismiss)
+                        .offset(x: PopoverDismissButton.size / 2, y: -PopoverDismissButton.size / 2 + 3)
+                        .transition(.opacity)
+                }
+            }
             .animation(.easeOut(duration: 0.15), value: showsActions)
+            .animation(.easeOut(duration: 0.15), value: showsDismiss)
             .onHover { isHovering = $0 }
             // The capsule sits over the row, not in its button: the row stays
             // highlighted while the pointer is on the capsule.
@@ -147,6 +164,9 @@ struct PopoverMessageRow: View {
                 withAnimation(Self.replyAnimation) { isReplying.wrappedValue = true }
             })
         }
+        if item.isUnread, let markRead {
+            actions.append(HoverPillAction(String(localized: "Mark as Read"), run: markRead))
+        }
         return actions
     }
 
@@ -157,8 +177,6 @@ struct PopoverMessageRow: View {
     @ViewBuilder private var hoverPills: some View {
         if showsActions {
             HoverPills(actions: actions)
-                // On the row's highlight, in white as its text is.
-                .environment(\.colorScheme, .dark)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                 // On the last line of text, near the highlight's end.
                 .padding(.trailing, PopoverMetrics.contentInset - 4)
@@ -213,10 +231,11 @@ struct PopoverNotificationRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         // The × takes the time's place on hover, at the top right.
                         RowTitleLine(title: item.displayTitle, date: item.date, chip: chip, hidesDate: showsDismiss)
-                        Text(subtitle)
+                        // Three lines when the second is blank, as the cards.
+                        Text(GlassNotificationCard.trimmed(subtitle))
                             .font(PopoverMetrics.bodyFont)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .lineLimit(GlassNotificationCard.previewLines(subtitle))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
@@ -289,7 +308,6 @@ struct PopoverNotificationRow: View {
     @ViewBuilder private var hoverPills: some View {
         if showsActions {
             HoverPills(actions: actions)
-                .environment(\.colorScheme, .dark)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                 // On the last line of text, near the highlight's end.
                 .padding(.trailing, PopoverMetrics.contentInset - 4)

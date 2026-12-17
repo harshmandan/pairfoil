@@ -28,17 +28,9 @@ struct PopoverRecentPhotos: View {
     static let thumbnailSize: CGFloat = 72
 
     var body: some View {
-        if isGlass {
-            glassBody
-        } else if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
-            let feed = photos.feed(for: device.id)
-            VStack(alignment: .leading, spacing: isGlass ? GlassMetrics.spacing : 4) {
-                if isGlass { glassHeader(feed) } else { header(feed) }
-                content(feed)
-                    .modifier(GlassPhotosCard(isOn: isGlass))
-            }
-            .task(id: device.id) { photos.refreshIfStale(device) }
-        }
+        // Both menus show the same states; the classic one draws them
+        // without glass.
+        glassBody
     }
 
     @ViewBuilder
@@ -85,8 +77,8 @@ struct PopoverRecentPhotos: View {
     @ViewBuilder private var glassBody: some View {
         if device.isConnected && device.isPluginEnabled(.sftp) {
             let feed = photos.feed(for: device.id)
-            VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
-                glassHeader(feed)
+            VStack(alignment: .leading, spacing: isGlass ? GlassMetrics.spacing : 4) {
+                if isGlass { glassHeader(feed) } else { header(feed) }
                 if !isOn {
                     GlassStateCard(title: String(localized: "See your latest photos here"),
                                    detail: String(localized: "\(device.name)'s newest photos, ready to drag into any app."),
@@ -97,8 +89,8 @@ struct PopoverRecentPhotos: View {
                                    }) { GlassPhotosIcon() }
                 } else if feed.photos.isEmpty, feed.isRefreshing, !photos.waitsForLocalNetwork(device) {
                     GlassPhotoSkeleton(size: Self.thumbnailSize, spacing: Self.thumbnailSpacing)
-                        .padding(.horizontal, 10)
-                        .modifier(GlassPhotosCard(isOn: true))
+                        .padding(.horizontal, isGlass ? 10 : PopoverMetrics.textInset)
+                        .modifier(GlassPhotosCard(isOn: isGlass))
                 } else if feed.photos.isEmpty, let problem = feed.problem, !photos.waitsForLocalNetwork(device) {
                     GlassStateCard(title: String(localized: "Can't open photos"),
                                    detail: problem,
@@ -113,9 +105,11 @@ struct PopoverRecentPhotos: View {
                     }
                 } else {
                     content(feed)
-                        .modifier(GlassPhotosCard(isOn: true))
+                        .modifier(GlassPhotosCard(isOn: isGlass))
                 }
             }
+            // Show All on the classic header while the pointer is on the strip.
+            .modifier(PopoverSectionHover())
             .task(id: device.id) { if isOn { photos.refreshIfStale(device) } }
         }
     }
@@ -152,12 +146,14 @@ struct PopoverRecentPhotos: View {
 
     private func header(_ feed: RecentPhotos.Feed) -> some View {
         PopoverSectionHeader(String(localized: "Recent Photos"),
-                             link: String(localized: "Show All"),
+                             link: isOn && !feed.photos.isEmpty ? String(localized: "Show All") : nil,
                              linkHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
                              action: showAll) {
             // When the strip was last looked for, or a spinner while it is.
             // Opening the popover looks again once it's half a minute old.
-            if feed.isRefreshing {
+            if !isOn {
+                EmptyView()
+            } else if feed.isRefreshing {
                 ProgressView()
                     .controlSize(.mini)
                     .accessibilityLabel(Text("Looking for photos"))

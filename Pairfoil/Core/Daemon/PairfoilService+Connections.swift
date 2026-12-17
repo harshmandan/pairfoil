@@ -20,7 +20,7 @@ extension PairfoilService {
         Task { @MainActor in
             let handshaking = self.pendingConnections.keys.filter { $0.hasPrefix("in_") }.count
             guard handshaking < Self.maxUnpairedConnections else {
-                PairfoilLog("[PairfoilService] Refusing \(clientIP): \(handshaking) connections are already introducing themselves")
+                PairfoilLog("[PairfoilService] Refusing a connection: \(handshaking) connections are already introducing themselves")
                 close(socketFD)
                 return
             }
@@ -164,7 +164,7 @@ extension PairfoilService {
             // connection error, and it is what makes pairing work on networks where
             // inbound connections to one of the two devices are blocked.
             if connection.isOutgoing, connection.peerDeviceInfo == nil, let deviceId = connection.targetDeviceId {
-                PairfoilLog("[PairfoilService] Outgoing connection to \(connection.host) failed; inviting a reverse connection")
+                PairfoilLog("[PairfoilService] Outgoing connection to \(deviceId) failed; inviting a reverse connection")
                 DiscoveryEvents.shared.record(.dialFailed(deviceId: deviceId), host: connection.host)
                 self.reachOut(to: deviceId, host: connection.host)
             }

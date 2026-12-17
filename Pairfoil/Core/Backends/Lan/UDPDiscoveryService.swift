@@ -10,6 +10,8 @@ import Darwin
 nonisolated protocol UDPDiscoveryDelegate: AnyObject, Sendable {
     func didDiscoverDevice(host: String, port: Int, deviceInfo: DeviceInfo)
     func isDeviceConnected(deviceId: String) -> Bool
+    /// Only a paired device's addresses are kept.
+    func isDevicePaired(deviceId: String) -> Bool
     /// Addresses of devices that are connected right now.
     func connectedHosts() -> Set<String>
 }
@@ -35,6 +37,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// one. Kept across launches: Tailscale addresses don't change.
     private var hostOwners: [String: String] = [:]
     private static let hostOwnersKey = "pairfoil_host_owners"
+    private static let lastPeerKey = "pairfoil_last_peer_ip"
     private var lastLoggedBroadcastTargets = Set<String>()
     private var hasLoggedOutboundPacket = false
 
@@ -45,7 +48,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         self.defaults = defaults
         bindRetry = BindRetry(queue: queue)
         hostOwners = defaults.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
-        if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
+        if let lastIP = defaults.string(forKey: Self.lastPeerKey) {
             knownTargetIPs.insert(lastIP)
         }
         if let manualIPs = defaults.stringArray(forKey: Self.manualPeersKey) {
@@ -108,10 +111,28 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// so a note queued before this can't put an address back.
     func forgetHosts(of deviceId: String) {
         queue.sync {
-            let kept = self.hostOwners.filter { $0.value != deviceId }
-            guard kept.count != self.hostOwners.count else { return }
-            self.hostOwners = kept
-            self.defaults.set(kept, forKey: Self.hostOwnersKey)
+            self.keepHosts { $0 != deviceId }
+        }
+    }
+
+    /// Drops the addresses of devices that aren't paired, which versions up
+    /// to 1.0 kept for any phone heard on the network.
+    func forgetHosts(exceptOf pairedIds: Set<String>) {
+        queue.sync { self.keepHosts(of: pairedIds.contains) }
+    }
+
+    /// On `queue`.
+    private func keepHosts(of isKept: (String) -> Bool) {
+        let dropped = hostOwners.filter { !isKept($0.value) }.map(\.key)
+        if !dropped.isEmpty {
+            for host in dropped { hostOwners[host] = nil }
+            defaults.set(hostOwners, forKey: Self.hostOwnersKey)
+        }
+        // An address the user saved stays until they remove it.
+        knownTargetIPs.subtract(Set(dropped).subtracting(Self.savedAddresses(in: defaults)))
+        if let last = defaults.string(forKey: Self.lastPeerKey), hostOwners[last] == nil {
+            defaults.removeObject(forKey: Self.lastPeerKey)
+            if !Self.savedAddresses(in: defaults).contains(last) { knownTargetIPs.remove(last) }
         }
     }
 
@@ -256,11 +277,16 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         }
 
         let tcpPort = deviceInfo.tcpPort ?? Int(UDPDiscoveryService.defaultPort)
-        PairfoilLog("[UDPDiscovery] Received UDP discovery from: \(deviceInfo.deviceName) (\(deviceInfo.deviceId)) at \(senderIP):\(tcpPort)")
-
-        knownTargetIPs.insert(senderIP)
-        noteHost(senderIP, belongsTo: deviceInfo.deviceId)
-        defaults.set(senderIP, forKey: "pairfoil_last_peer_ip")
+        // A phone passing through that was never paired: where it is isn't
+        // kept, in the log either.
+        if delegate?.isDevicePaired(deviceId: deviceInfo.deviceId) ?? false {
+            PairfoilLog("[UDPDiscovery] Heard \(deviceInfo.deviceName) (\(deviceInfo.deviceId)) at \(senderIP):\(tcpPort)")
+            knownTargetIPs.insert(senderIP)
+            noteHost(senderIP, belongsTo: deviceInfo.deviceId)
+            defaults.set(senderIP, forKey: Self.lastPeerKey)
+        } else {
+            PairfoilLog("[UDPDiscovery] Heard a device that isn't paired (\(deviceInfo.deviceId))")
+        }
 
         let isConnected = delegate?.isDeviceConnected(deviceId: deviceInfo.deviceId) ?? false
 

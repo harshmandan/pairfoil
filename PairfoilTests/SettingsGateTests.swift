@@ -131,6 +131,40 @@ import Testing
         #expect(UDPDiscoveryService.savedAddresses(in: defaults).isEmpty)
     }
 
+    private static let owners = "pairfoil_host_owners", lastPeer = "pairfoil_last_peer_ip"
+
+    @Test func unpairingForgetsThePhonesAddressesButNotSavedOnes() {
+        let defaults = freshDefaults()
+        defaults.set(["10.0.0.5": "gone", "10.0.0.6": "gone", "10.0.0.7": "kept"], forKey: Self.owners)
+        defaults.set("10.0.0.5", forKey: Self.lastPeer)
+        let discovery = UDPDiscoveryService(defaults: defaults)
+        discovery.addKnownTarget(ip: "10.0.0.6")
+        discovery.forgetHosts(of: "gone")
+        #expect(defaults.dictionary(forKey: Self.owners) as? [String: String] == ["10.0.0.7": "kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == nil)
+        #expect(UDPDiscoveryService.savedAddresses(in: defaults) == ["10.0.0.6"])
+    }
+
+    /// Older versions kept the address of every phone heard.
+    @Test func launchDropsAddressesOfPhonesNeverPaired() {
+        let defaults = freshDefaults()
+        defaults.set(["10.0.0.5": "stranger", "10.0.0.7": "kept"], forKey: Self.owners)
+        defaults.set("10.0.0.5", forKey: Self.lastPeer)
+        UDPDiscoveryService(defaults: defaults).forgetHosts(exceptOf: ["kept"])
+        #expect(defaults.dictionary(forKey: Self.owners) as? [String: String] == ["10.0.0.7": "kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == nil)
+
+        defaults.set("10.0.0.7", forKey: Self.lastPeer)
+        UDPDiscoveryService(defaults: defaults).forgetHosts(exceptOf: ["kept"])
+        #expect(defaults.string(forKey: Self.lastPeer) == "10.0.0.7")
+    }
+
+    @Test func tailscaleIsntRunWithItsSettingOff() {
+        if case .running = TailscaleDiscovery.currentStatus(isEnabled: false) {
+            Issue.record("the CLI was run")
+        }
+    }
+
     // MARK: - Restore Defaults
 
     @Test func restoringATabPutsBackOnlyItsSettings() {

@@ -15,6 +15,8 @@ extension PairfoilService {
         connectionLock.withLock { activeConnections[deviceId] != nil }
     }
 
+    nonisolated func isDevicePaired(deviceId: String) -> Bool { trustStore.isTrusted(deviceId: deviceId) }
+
     /// The device's current connection. A phone that reconnects (switching
     /// from Wi-Fi to Tailscale, say) gets a new one, so long-running work such
     /// as a multi-file send looks it up again instead of keeping the first.
@@ -74,8 +76,10 @@ extension PairfoilService {
     func reachOut(to deviceId: String, host: String) {
         let key = "\(deviceId)@\(host)"
         guard !isDeviceConnected(deviceId: deviceId), reachOutTasks[key] == nil else { return }
-        PairfoilLog("[PairfoilService] Reaching out to \(deviceId) at \(host)")
-        udpDiscovery.noteHost(host, belongsTo: deviceId)
+        // Also for a device that isn't paired yet, whose address isn't kept.
+        let isPaired = trustStore.isTrusted(deviceId: deviceId)
+        PairfoilLog("[PairfoilService] Reaching out to \(deviceId)" + (isPaired ? " at \(host)" : ""))
+        if isPaired { udpDiscovery.noteHost(host, belongsTo: deviceId) }
         reachOutTasks[key] = Task {
             defer { reachOutTasks[key] = nil }
             var elapsed = 0.0
@@ -88,7 +92,7 @@ extension PairfoilService {
                       !pendingConnections.keys.contains(where: { $0.hasPrefix("in_\(host):") }) else { return }
                 udpDiscovery.sendDirectPresence(to: host, throttled: false)
             }
-            PairfoilLog("[PairfoilService] Sent last attempt to \(deviceId) at \(host) at 45 s")
+            PairfoilLog("[PairfoilService] Sent last attempt to \(deviceId) at 45 s")
         }
     }
 

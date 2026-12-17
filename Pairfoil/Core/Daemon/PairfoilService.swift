@@ -29,7 +29,10 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         guard !stale.isEmpty else { return }
         let ids = Set(stale.map(\.deviceId))
         discoveredDevices.removeAll { ids.contains($0.deviceId) }
-        for id in ids { lastDiscovered[id] = nil }
+        for id in ids {
+            lastDiscovered[id] = nil
+            discoveredDeviceEndpoints[id] = nil
+        }
     }
     @Published var connectedDevices: [String: DeviceConnection] = [:]
     @Published var incomingPairRequest: (connection: DeviceConnection, info: DeviceInfo)?
@@ -133,6 +136,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         contactsPlugin = ContactsPlugin(root: storage.contactsRoot)
         doNotDisturbPlugin = DoNotDisturbPlugin(defaults: storage.defaults)
         udpDiscovery = UDPDiscoveryService(defaults: storage.defaults)
+        udpDiscovery.forgetHosts(exceptOf: Set(trustStore.pairedDevices.keys))
         self.plugins = [
             pingPlugin,
             clipboardPlugin,

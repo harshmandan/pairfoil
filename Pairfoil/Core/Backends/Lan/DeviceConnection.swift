@@ -124,6 +124,13 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         set { stateLock.withLock { _pendingPairingRequest = newValue } }
     }
 
+    /// How the log names the peer: by address only once it's a paired device,
+    /// so where other people's phones are isn't written down.
+    private var logName: String {
+        guard let id = targetDeviceId else { return "an unknown device" }
+        return trustStore.isTrusted(deviceId: id) ? "\(host):\(port)" : "unpaired device \(id)"
+    }
+
     /// The socket until TLS starts; from then on the TLS stream owns it.
     private var socketFD: Int32 = -1
     private var tls: (any TLSStream)?
@@ -164,7 +171,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     deinit {
-        PairfoilLog("[DeviceConnection] Deallocating connection for \(host):\(port)")
+        PairfoilLog("[DeviceConnection] Deallocating connection for \(logName)")
         cleanupSocket()
     }
 
@@ -179,14 +186,14 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     private func performOutgoingConnection() {
-        PairfoilLog("[DeviceConnection] Initiating outgoing TCP connection to \(host):\(port)")
+        PairfoilLog("[DeviceConnection] Initiating outgoing TCP connection to \(logName)")
         guard let tcpPort = in_port_t(exactly: port), tcpPort != 0 else {
             PairfoilLog("[DeviceConnection] Invalid port: \(port)")
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
         guard let address = SocketAddress.make(host: host, port: tcpPort) else {
-            PairfoilLog("[DeviceConnection] Invalid IP address: \(host)")
+            PairfoilLog("[DeviceConnection] Invalid IP address: \(logName)")
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
@@ -206,14 +213,14 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
                                              deadline: Date().addingTimeInterval(Self.connectTimeout))
         guard connectError == 0 else {
             let reason = connectError == ETIMEDOUT ? "timed out" : String(cString: strerror(connectError))
-            PairfoilLog("[DeviceConnection] Failed to connect to \(host):\(port): \(reason)")
+            PairfoilLog("[DeviceConnection] Failed to connect to \(logName): \(reason)")
             close(fd)
             self.delegate?.deviceConnectionDidDisconnect(self)
             return
         }
 
         self.socketFD = fd
-        PairfoilLog("[DeviceConnection] TCP connection established to \(host):\(port)")
+        PairfoilLog("[DeviceConnection] TCP connection established to \(logName)")
 
         guard let targetId = targetDeviceId else {
             PairfoilLog("[DeviceConnection] Missing targetDeviceId for outgoing connection")
@@ -229,7 +236,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             return
         }
 
-        PairfoilLog("[DeviceConnection] Sending initial plaintext connection packet to \(host):\(port)")
+        PairfoilLog("[DeviceConnection] Sending initial plaintext connection packet to \(logName)")
         guard SocketTLS.writeAll(fd: fd, data, deadline: Date().addingTimeInterval(Self.identityTimeout)) else {
             PairfoilLog("[DeviceConnection] Failed to write initial connection packet")
             self.disconnect()
@@ -241,7 +248,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
     }
 
     private func performIncomingHandshake() {
-        PairfoilLog("[DeviceConnection] Handling incoming connection from \(host):\(port)")
+        PairfoilLog("[DeviceConnection] Handling incoming connection from \(logName)")
         SocketAddress.setNonBlocking(socketFD)
 
         // One deadline for the whole line, as KDE Connect: anyone on the
@@ -253,15 +260,15 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         case .success(let line):
             lineData = line
         case .failure(.tooLong):
-            PairfoilLog("[DeviceConnection] Identity line from \(host) exceeded \(Self.maxIdentityLineBytes) bytes; dropping")
+            PairfoilLog("[DeviceConnection] Identity line from \(logName) exceeded \(Self.maxIdentityLineBytes) bytes; dropping")
             disconnect()
             return
         case .failure(.timedOut):
-            PairfoilLog("[DeviceConnection] No identity from \(host) within \(Self.identityTimeout) s; dropping")
+            PairfoilLog("[DeviceConnection] No identity from \(logName) within \(Self.identityTimeout) s; dropping")
             disconnect()
             return
         case .failure(.closed):
-            PairfoilLog("[DeviceConnection] \(host) closed the connection before sending its identity")
+            PairfoilLog("[DeviceConnection] \(logName) closed the connection before sending its identity")
             disconnect()
             return
         }
@@ -270,20 +277,20 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         // identity goes no further.
         guard let packet = try? NetworkPacket.unserialize(from: lineData),
               let info = DeviceInfo.from(packet: packet) else {
-            PairfoilLog("[DeviceConnection] Dropping \(host): invalid identity line")
+            PairfoilLog("[DeviceConnection] Dropping \(logName): invalid identity line")
             disconnect()
             return
         }
         // A connection meant for another device or protocol is not ours to
         // answer (KDE Connect checks the same two fields).
         if let target = packet.string(for: "targetDeviceId"), !target.isEmpty, target != DeviceIdentity.shared.deviceId {
-            PairfoilLog("[DeviceConnection] Dropping \(host): it was looking for \(target), not this Mac")
+            PairfoilLog("[DeviceConnection] Dropping \(logName): it was looking for \(target), not this Mac")
             disconnect()
             return
         }
         if packet.has("targetProtocolVersion"),
            packet.int(for: "targetProtocolVersion", default: NetworkPacket.protocolVersion) != NetworkPacket.protocolVersion {
-            PairfoilLog("[DeviceConnection] Dropping \(host): it asked for another protocol version")
+            PairfoilLog("[DeviceConnection] Dropping \(logName): it asked for another protocol version")
             disconnect()
             return
         }
@@ -308,27 +315,27 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         case .success(let result):
             session = result
         case .failure(let error):
-            PairfoilLog("[DeviceConnection] TLS handshake with \(host) failed: \(error)")
+            PairfoilLog("[DeviceConnection] TLS handshake with \(logName) failed: \(error)")
             disconnect()
             return
         }
 
         self.isEncrypted = true
         self.tlsVersion = session.version
-        PairfoilLog("[DeviceConnection] TLS handshake with \(host) completed (\(role)): \(session.version), \(session.cipher)")
+        PairfoilLog("[DeviceConnection] TLS handshake with \(logName) completed (\(role)): \(session.version), \(session.cipher)")
 
         recordPeerCertificate(session.peerCertificate)
         stream.startReading(onData: { [weak self] data in
             self?.receive(data) ?? false
         }, onClose: { [weak self] reason in
             guard let self, !self.isDisconnected else { return }
-            PairfoilLog("[DeviceConnection] TLS connection with \(self.host) ended: \(reason)")
+            PairfoilLog("[DeviceConnection] TLS connection with \(self.logName) ended: \(reason)")
             self.disconnect()
         })
         // The identity after TLS gets the same short time as the one before.
         connectionQueue.asyncAfter(deadline: .now() + Self.identityTimeout) { [weak self] in
             guard let self, !self.isDisconnected, self.peerDeviceInfo == nil else { return }
-            PairfoilLog("[DeviceConnection] No identity from \(self.host) within \(Self.identityTimeout) s of TLS; dropping")
+            PairfoilLog("[DeviceConnection] No identity from \(self.logName) within \(Self.identityTimeout) s of TLS; dropping")
             self.disconnect()
         }
 
@@ -352,7 +359,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         // the connection instead.
         let pending = lock.withLock { readBuffer.count }
         if pending > packetLimit {
-            PairfoilLog("[DeviceConnection] Packet from \(host) exceeded \(packetLimit) bytes without a terminator; disconnecting")
+            PairfoilLog("[DeviceConnection] Packet from \(logName) exceeded \(packetLimit) bytes without a terminator; disconnecting")
             disconnect()
             return false
         }
@@ -387,7 +394,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             // Checked per packet: the identity that verifies a paired
             // device can arrive in the same read as its first large packet.
             if lineData.count > packetLimit {
-                PairfoilLog("[DeviceConnection] Packet of \(lineData.count) bytes from \(host) exceeds \(packetLimit); disconnecting")
+                PairfoilLog("[DeviceConnection] Packet of \(lineData.count) bytes from \(logName) exceeds \(packetLimit); disconnecting")
                 disconnect()
                 return false
             }
@@ -411,17 +418,17 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
         // the wrong device.
         if peerDeviceInfo == nil {
             guard packet.type == PacketType.identity, let info = DeviceInfo.from(packet: packet) else {
-                PairfoilLog("[DeviceConnection] Dropping \(host): sent \(packet.type) before its identity")
+                PairfoilLog("[DeviceConnection] Dropping \(logName): sent \(packet.type) before its identity")
                 disconnect()
                 return false
             }
             if let expected = targetDeviceId, info.deviceId != expected {
-                PairfoilLog("[DeviceConnection] Dropping \(host): it said it was \(expected), then \(info.deviceId)")
+                PairfoilLog("[DeviceConnection] Dropping \(logName): it said it was \(expected), then \(info.deviceId)")
                 disconnect()
                 return false
             }
             if let version = plaintextProtocolVersion, info.protocolVersion != version {
-                PairfoilLog("[DeviceConnection] Dropping \(host): protocol version changed from \(version) to \(info.protocolVersion)")
+                PairfoilLog("[DeviceConnection] Dropping \(logName): protocol version changed from \(version) to \(info.protocolVersion)")
                 disconnect()
                 return false
             }
@@ -444,7 +451,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
         // Everything else is plugin traffic, which only a verified, paired peer may send.
         guard pairState == .paired else {
-            PairfoilLog("[DeviceConnection] Dropping \(packet.type) from unpaired peer \(host)")
+            PairfoilLog("[DeviceConnection] Dropping \(packet.type) from unpaired peer \(logName)")
             return true
         }
         delegate?.deviceConnection(self, didReceivePacket: packet)
@@ -453,7 +460,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
     private func recordPeerCertificate(_ certificate: Data?) {
         guard let certificate else {
-            PairfoilLog("[DeviceConnection] Warning: could not read the peer certificate from \(host)")
+            PairfoilLog("[DeviceConnection] Warning: could not read the peer certificate from \(logName)")
             return
         }
         let fingerprint = SocketTLS.fingerprint(ofDER: certificate)
@@ -693,11 +700,11 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             // Anything can claim a paired device's ID. Until the peer proves
             // it with the pinned certificate, it gets no files, links or text.
             guard self.pairState == .paired || Self.preTrustPacketTypes.contains(packet.type) else {
-                PairfoilLog("[DeviceConnection] Not sending \(packet.type) to unverified peer \(self.host)")
+                PairfoilLog("[DeviceConnection] Not sending \(packet.type) to unverified peer \(self.logName)")
                 return
             }
             guard self.delegate?.deviceConnection(self, shouldSend: packet) ?? true else {
-                PairfoilLog("[DeviceConnection] Not sending \(packet.type): its plugin is off for \(self.host)")
+                PairfoilLog("[DeviceConnection] Not sending \(packet.type): its plugin is off for \(self.logName)")
                 return
             }
 
@@ -714,7 +721,7 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             guard let self = self, !self.isDisconnected else { return }
             self.isDisconnected = true
 
-            PairfoilLog("[DeviceConnection] Disconnecting from \(self.host):\(self.port)")
+            PairfoilLog("[DeviceConnection] Disconnecting from \(self.logName)")
 
             self.cleanupSocket()
 

@@ -140,11 +140,12 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
         guard let (clientFD, clientIP, clientPort) = SocketAddress.accept(serverFD) else { return }
 
         guard rateLimiter.allow(clientIP) else {
-            PairfoilLog("[TCPListener] Refusing \(clientIP):\(clientPort): another connection from it less than \(ConnectionRateLimiter.interval) s ago")
+            PairfoilLog("[TCPListener] Refusing a connection: another from the same address less than \(ConnectionRateLimiter.interval) s ago")
             close(clientFD)
             return
         }
-        PairfoilLog("[TCPListener] Accepted incoming connection from \(clientIP):\(clientPort)")
+        // Not from where: who it is comes later, and it may not be paired.
+        PairfoilLog("[TCPListener] Accepted an incoming connection")
         delegate?.didAcceptConnection(socketFD: clientFD, clientIP: clientIP, clientPort: clientPort)
     }
 }

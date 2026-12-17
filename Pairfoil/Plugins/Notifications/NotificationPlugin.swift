@@ -16,6 +16,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// image that stands for the app rather than for a person, so it's kept
     /// and shown for every notification from that app.
     @Published private(set) var appGlyphs: [String: [String: Data]] = [:]
+    /// Phones whose notifications were just asked for and may still be
+    /// coming in.
+    @Published private(set) var loading = Set<String>()
 
     // Only the phone's notifications. notification.request and .reply are
     // what this plugin sends; receiving them is KDE's sendnotifications.
@@ -158,11 +161,17 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             type: PacketType.notificationRequest,
             body: ["request": true]
         ))
+        // The phone answers with each notification as a packet of its own and
+        // nothing after the last, so until the settle time is up the list
+        // may still be filling: the menu says it's loading meanwhile.
+        loading.insert(deviceId)
         // The phone answers with everything it is showing. Once that's in,
         // a banner for anything else was dismissed while we were apart.
         let connectionId = ObjectIdentifier(connection)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.resyncSettleTime) { [weak self] in
-            guard let self, self.activeConnections[deviceId].map(ObjectIdentifier.init) == connectionId,
+            guard let self else { return }
+            self.loading.remove(deviceId)
+            guard self.activeConnections[deviceId].map(ObjectIdentifier.init) == connectionId,
                   self.syncingDevices.contains(deviceId) else { return }
             self.removeDeliveredBanners(deviceId: deviceId, keepingListed: true)
         }
@@ -210,6 +219,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if activeConnections[deviceId] === connection {
                 activeConnections.removeValue(forKey: deviceId)
                 syncingDevices.remove(deviceId)
+                loading.remove(deviceId)
                 imageTracker.removeDevice(deviceId)
                 // The phone resends what it shows, copies included, when it's back.
                 deduper.removeDevice(deviceId)

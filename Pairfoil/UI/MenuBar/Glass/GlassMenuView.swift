@@ -609,7 +609,15 @@ struct GlassNotificationsSection: View {
                            openHelp: String(localized: "Open notifications in the Pairfoil window"))
         // Paused heads the section it holds back.
         GlassPauseBanner()
-        if all.isEmpty, !PairfoilPause.shared.isPaused {
+        if all.isEmpty, devices.contains(where: \.isLoadingNotifications) {
+            // Asked for, not all in yet: the protocol sends no "that's all".
+            GlassStateCard(title: String(localized: "Loading notifications…"),
+                           detail: devices.count == 1
+                               ? String(localized: "Getting what's on \(devices[0].name).")
+                               : String(localized: "Getting what's on your phones.")) {
+                ProgressView().controlSize(.small)
+            }
+        } else if all.isEmpty, !PairfoilPause.shared.isPaused {
             // Shown even when empty, so it's clear nothing is waiting rather
             // than that notifications aren't coming through.
             GlassStateCard(title: String(localized: "No new notifications"),

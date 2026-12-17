@@ -103,6 +103,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored private var summaryInputsRevision = 0
     @ObservationIgnored private var summaryCache: (revision: Int, summaries: [ThreadSummary])?
     var commands: [RemoteCommand] = []
+    /// Just asked the phone for its notifications; they may still be coming.
+    var isLoadingNotifications = false
     var notifications: [PhoneNotification] = [] {
         didSet { textMatchRevision &+= 1 }
     }

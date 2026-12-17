@@ -36,20 +36,30 @@ struct PhotoViewer: View {
     @State private var zoomAtStart: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var panAtStart: CGSize = .zero
+    /// Where a pinch began: the photo grows from there, not its middle.
+    @State private var zoomAnchor: UnitPoint = .center
     /// Two-finger swipes on the trackpad, sideways, step through photos.
     @State private var swipe = SwipeTracker()
+    /// The side the next photo slides in from, as a carousel.
+    @State private var slideFrom: Edge = .trailing
 
     var body: some View {
         ZStack {
             picture
-                .scaleEffect(zoom)
+                .scaleEffect(zoom, anchor: zoomAnchor)
                 .offset(pan)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(16)
+                .padding(zoom > 1 ? 0 : 16)
                 .clipped()
                 .contentShape(.rect)
                 .gesture(magnify.simultaneously(with: drag))
                 .onTapGesture(count: 2) { toggleZoom() }
+                // Each photo its own view, so stepping slides the next one in.
+                .id(photo)
+                .transition(.push(from: slideFrom))
+                // Zoomed, the photo runs up under the toolbar, as Photos'.
+                .ignoresSafeArea(edges: zoom > 1 ? .top : [])
+                .overlay(alignment: .top) { ToolbarBlurBand(isOn: zoom > 1) }
             HStack {
                 stepButton(-1, systemImage: "chevron.left", label: "Newer")
                 Spacer()
@@ -89,33 +99,28 @@ struct PhotoViewer: View {
     /// its actions and Close at the end, where the grid's own controls were.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .principal) {
-            VStack(spacing: 1) {
-                Text(photo.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(details)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .monospacedDigit()
-            }
-            .frame(maxWidth: 380)
+        // Plain words in the middle, as Photos' title: no glass behind them.
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .principal) { title }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .principal) { title }
         }
+        // Preview, Copy and Download together; Close on its own.
         ToolbarItemGroup(placement: .primaryAction) {
+            Button("Preview", systemImage: "eye") { library.open(photo, on: deviceId) }
+                .help("Open in Preview")
             Button("Copy", systemImage: "doc.on.doc") { library.copy(photo, on: deviceId) }
                 .help("Copy")
-            Button("Save to \(DownloadFolder.shared.displayName)", systemImage: "arrow.down.circle") {
-                library.save(photo, on: deviceId)
-            }
-            .help("Save to \(DownloadFolder.shared.displayName)")
+            Button("Download", systemImage: "arrow.down.circle") { library.save(photo, on: deviceId) }
+                .help("Save to \(DownloadFolder.shared.displayName)")
             if library.savedCopy(of: photo) != nil {
                 Button("Show in Finder", systemImage: "folder") { library.showInFinder(photo) }
                     .help("Show in Finder")
             }
-            Button("Open", systemImage: "arrow.up.forward.app") { library.open(photo, on: deviceId) }
-                .help("Open in its app")
+        }
+        if #available(macOS 26.0, *) {
+            ToolbarSpacer(.fixed, placement: .primaryAction)
         }
         ToolbarItem(placement: .primaryAction) {
             Button("Close", systemImage: "xmark", action: close)
@@ -124,17 +129,35 @@ struct PhotoViewer: View {
         }
     }
 
-    /// "Thursday, 17 December 2026 at 9:19 AM · 411 kB · 2 of 2,361".
+    private var title: some View {
+        VStack(spacing: 1) {
+            Text(photo.name)
+                .font(.headline)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(details)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .monospacedDigit()
+        }
+        .fixedSize()
+    }
+
+    /// "17 Dec 2026 at 9:19 AM · 2 of 2,361": short enough not to be cut.
     private var details: String {
-        var parts = [photo.modified.formatted(date: .complete, time: .shortened),
-                     photo.size.formatted(.byteCount(style: .file))]
+        var parts = [photo.modified.formatted(date: .abbreviated, time: .shortened)]
         if let index { parts.append(String(localized: "\((index + 1).formatted()) of \(photos.count.formatted())")) }
         return parts.joined(separator: " · ")
     }
 
     private var magnify: some Gesture {
         MagnifyGesture()
-            .onChanged { value in zoom = min(6, max(1, zoomAtStart * value.magnification)) }
+            .onChanged { value in
+                // A pinch from fit size grows from under the fingers.
+                if zoomAtStart == 1, zoom == 1 { zoomAnchor = value.startAnchor }
+                zoom = min(6, max(1, zoomAtStart * value.magnification))
+            }
             .onEnded { _ in
                 zoomAtStart = zoom
                 if zoom <= 1.01 { resetZoom() }
@@ -159,6 +182,7 @@ struct PhotoViewer: View {
     }
 
     private func resetZoom() {
+        zoomAnchor = .center
         zoom = 1
         zoomAtStart = 1
         pan = .zero
@@ -232,7 +256,9 @@ struct PhotoViewer: View {
 
     private func step(_ offset: Int) -> KeyPress.Result {
         guard let next = target(offset) else { return .ignored }
-        select(next)
+        // The next photo slides in from its side, as a carousel.
+        slideFrom = offset > 0 ? .trailing : .leading
+        withAnimation(.easeInOut(duration: 0.28)) { select(next) }
         return .handled
     }
 

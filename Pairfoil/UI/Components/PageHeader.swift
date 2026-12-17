@@ -83,35 +83,43 @@ extension View {
 
 private struct PageScrollEdge: ViewModifier {
     @State private var isScrolled = false
-    /// How far below the toolbar the blur fades out.
-    private static let fade: CGFloat = 24
 
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
                 isScrolled = scrolled
             }
-            .overlay(alignment: .top) {
-                GeometryReader { proxy in
-                    VStack(spacing: 0) {
-                        Rectangle()
-                            .fill(.bar)
-                            .mask {
-                                LinearGradient(stops: [.init(color: .black, location: 0),
-                                                       .init(color: .black, location: 0.55),
-                                                       .init(color: .clear, location: 1)],
-                                               startPoint: .top, endPoint: .bottom)
-                            }
-                            .frame(height: proxy.safeAreaInsets.top + Self.fade)
-                        Spacer(minLength: 0)
+            .overlay(alignment: .top) { ToolbarBlurBand(isOn: isScrolled) }
+    }
+}
+
+/// A soft blur under the toolbar, fading out downward: what passes under
+/// the page's header reads through it softly rather than sharp.
+struct ToolbarBlurBand: View {
+    let isOn: Bool
+    /// How far below the toolbar the blur fades out.
+    var fade: CGFloat = 24
+
+    var body: some View {
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(.bar)
+                    .mask {
+                        LinearGradient(stops: [.init(color: .black, location: 0),
+                                               .init(color: .black, location: 0.55),
+                                               .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
                     }
-                    .ignoresSafeArea(edges: .top)
-                }
-                .opacity(isScrolled ? 1 : 0)
-                .animation(.easeOut(duration: 0.15), value: isScrolled)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+                    .frame(height: proxy.safeAreaInsets.top + fade)
+                Spacer(minLength: 0)
             }
+            .ignoresSafeArea(edges: .top)
+        }
+        .opacity(isOn ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: isOn)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

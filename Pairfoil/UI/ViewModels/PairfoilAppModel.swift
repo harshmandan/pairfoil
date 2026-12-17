@@ -473,6 +473,7 @@ final class PairfoilAppModel {
             update(dev, \.contacts, contacts)
             update(dev, \.commands, service.runCommandPlugin.commands(for: id))
             update(dev, \.notifications, on(.notifications) ? service.notificationPlugin.notifications[id] ?? [] : [])
+            update(dev, \.isLoadingNotifications, on(.notifications) && service.notificationPlugin.loading.contains(id))
             update(dev, \.receivedClipboard, on(.clipboard) ? service.clipboardPlugin.received[id] ?? [] : [])
             let typing = on(.remotekeyboard)
             update(dev, \.phoneKeyboardActive, typing && service.remoteKeyboardPlugin.isKeyboardActive(on: id))

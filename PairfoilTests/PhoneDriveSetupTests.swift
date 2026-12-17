@@ -96,3 +96,27 @@ struct MountTableTests {
         #expect(current.allSatisfy { !$0.path.isEmpty && !$0.type.isEmpty })
     }
 }
+
+/// mount_nfs started before the drive's .local name answered failed with
+/// "can't resolve host" (subhashhhhhh/Tether#29): Pairfoil waits for the
+/// name and falls back to localhost.
+struct PhoneMountHostNameTests {
+    @Test func recognisesAnUnresolvedHost() {
+        let output = """
+        mount_nfs: can't resolve host: galaxy-m35-5g.local
+        mount_nfs: no usable addresses for host: galaxy-m35-5g.local
+        """
+        #expect(PhoneMount.isUnresolvedHost(output))
+        #expect(!PhoneMount.isUnresolvedHost("mount_nfs: can't mount /Pixel: Permission denied"))
+    }
+
+    @Test func waitsForANameThatResolves() async {
+        #expect(await LocalHostName.waitUntilResolvable("localhost", timeout: 1))
+    }
+
+    @Test func givesUpOnANameThatNeverResolves() async {
+        let start = Date.now
+        #expect(!(await LocalHostName.waitUntilResolvable("pairfoil-no-such-host.invalid", timeout: 0.3)))
+        #expect(Date.now.timeIntervalSince(start) < 3)
+    }
+}

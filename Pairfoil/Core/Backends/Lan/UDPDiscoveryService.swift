@@ -24,8 +24,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .utility)
     private var isRunning = false
     private var listenPort = UDPDiscoveryService.defaultPort
-    /// Set while the port couldn't be bound; tries again every 10 s.
-    private var bindRetryTimer: DispatchSourceTimer?
+    private let bindRetry: BindRetry
     private var knownTargetIPs = Set<String>()
     /// The user's phones on their Tailscale network, refreshed by PairfoilService.
     private var tailscaleTargetIPs = Set<String>()
@@ -44,6 +43,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// Tests pass their own `defaults` so they never touch the saved addresses.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        bindRetry = BindRetry(queue: queue)
         hostOwners = defaults.dictionary(forKey: Self.hostOwnersKey) as? [String: String] ?? [:]
         if let lastIP = defaults.string(forKey: "pairfoil_last_peer_ip") {
             knownTargetIPs.insert(lastIP)
@@ -159,40 +159,22 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     func restartIfNeeded() {
         queue.async {
             guard self.isRunning, self.socketFD < 0 else { return }
-            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+            if self.setupSocket(port: self.listenPort) { self.bindRetry.reset() }
         }
     }
 
     /// Without a socket Pairfoil neither hears phones nor announces itself,
     /// so a failed bind (another app holding the port) is retried rather
     /// than given up on for the rest of the session. On `queue`.
-    /// Tries again after 10 s, then waits twice as long each time up to 5
-    /// minutes: an app that holds the port (KDE Connect desktop, GSConnect)
-    /// usually keeps it all day, and each try wakes the Mac.
     private func scheduleBindRetry() {
-        guard bindRetryTimer == nil else { return }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        let delay = bindRetryDelay
-        timer.schedule(deadline: .now() + delay, leeway: .seconds(max(1, Int(delay / 10))))
-        timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.cancelBindRetry()
-            guard self.socketFD < 0 else { return }
+        bindRetry.schedule { [weak self] in
+            guard let self, self.socketFD < 0 else { return }
             if self.setupSocket(port: self.listenPort) {
-                self.bindRetryDelay = 10
+                self.bindRetry.reset()
             } else {
-                self.bindRetryDelay = min(300, delay * 2)
                 self.scheduleBindRetry()
             }
         }
-        timer.resume()
-        bindRetryTimer = timer
-    }
-    private var bindRetryDelay: TimeInterval = 10
-
-    private func cancelBindRetry() {
-        bindRetryTimer?.cancel()
-        bindRetryTimer = nil
     }
 
     @discardableResult
@@ -225,9 +207,9 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
         if bindResult < 0 {
             let error = errno
             if error == EADDRINUSE {
-                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again every 10 s")
+                PairfoilLog("[UDPDiscovery] UDP port \(port) is in use by another app (KDE Connect itself?); phones can't find this Mac until it's free. Trying again in \(Int(bindRetry.delay)) s")
             } else {
-                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again every 10 s")
+                PairfoilLog("[UDPDiscovery] Failed to bind UDP socket on port \(port): \(String(cString: strerror(error))). Trying again in \(Int(bindRetry.delay)) s")
             }
             close(fd)
             return false

@@ -58,9 +58,12 @@ struct MenuBarView: View {
         return nil
     }
 
-    /// Where a file dropped on the popover goes: the shown phone, or on the
-    /// All tab the phone the window is on.
-    private var dropDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
+    /// The phone the popover acts on when none is chosen: on the All tab,
+    /// the one the window is on.
+    private var actingDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
+
+    /// Where a file dropped on the popover goes.
+    private var dropDevice: DeviceViewModel? { MenuBarDrop.target(actingDevice) }
 
     private var tints: [String: Int] {
         MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
@@ -149,12 +152,7 @@ struct MenuBarView: View {
         }
         .onKeyPress(.downArrow) { moveFocus(by: 1) }
         .onKeyPress(.upArrow) { moveFocus(by: -1) }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let device = dropDevice else { return false }
-            let files = urls.filter(\.isFileURL)
-            device.sendFiles(files)
-            return !files.isEmpty
-        } isTargeted: { isDropTargeted = $0 }
+        .takesFileDrops(to: dropDevice, isTargeted: $isDropTargeted)
         .overlay {
             if isDropTargeted, let device = dropDevice {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -176,8 +174,6 @@ struct MenuBarView: View {
         .onAppear {
             readClipboard()
             searchIfNoneConnected()
-            // A second chance, in case the label's search came too early.
-            _ = MenuBarDropView.install(appModel: appModel)
         }
         .readingWindow(into: popoverWindow)
         // The popover is kept between openings, so onAppear runs only once;
@@ -188,7 +184,7 @@ struct MenuBarView: View {
             guard popoverWindow.isSender(of: note) else { return }
             readClipboard()
             // Each opening is a look at the phone; it throttles itself.
-            if let device = dropDevice { RecentPhotos.shared.refreshIfStale(device) }
+            if let device = actingDevice { RecentPhotos.shared.refreshIfStale(device) }
             searchIfNoneConnected()
             // The popover is kept between openings, and would open with
             // the row last chosen still highlighted.

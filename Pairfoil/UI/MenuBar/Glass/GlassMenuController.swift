@@ -115,6 +115,8 @@ final class GlassMenuController: NSObject {
             // A menu opens on the press, not the release.
             button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.imagePosition = .imageLeading
+            // Files dropped on the icon go to the phone.
+            button.addSubview(MenuBarDropView(button: button, appModel: appModel))
         }
         observeIcon()
         // The battery setting lives in UserDefaults, which Observation
@@ -192,8 +194,6 @@ final class GlassMenuController: NSObject {
                 }
             })
         #endif
-        // Files dropped on the icon go to the phone, as before.
-        _ = MenuBarDropView.install(appModel: appModel)
         // The panel is kept, so the stack is laid out and measured before
         // the first opening.
         _ = glassPanel

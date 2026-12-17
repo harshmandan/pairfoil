@@ -219,7 +219,8 @@ struct GlassMenuStack: View, Equatable {
         return nil
     }
 
-    private var dropDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
+    private var actingDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
+    private var dropDevice: DeviceViewModel? { MenuBarDrop.target(actingDevice) }
 
     private var tints: [String: Int] {
         MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
@@ -259,12 +260,7 @@ struct GlassMenuStack: View, Equatable {
             .accessibilityHidden(true)
         }
         .onExitCommand(perform: actions.close)
-        .dropDestination(for: URL.self) { urls, _ in
-            guard let device = dropDevice else { return false }
-            let files = urls.filter(\.isFileURL)
-            device.sendFiles(files)
-            return !files.isEmpty
-        } isTargeted: { isDropTargeted = $0 }
+        .takesFileDrops(to: dropDevice, isTargeted: $isDropTargeted)
         .onAppear(perform: opened)
         .onChange(of: state.openings) { opened() }
     }
@@ -453,7 +449,7 @@ struct GlassMenuStack: View, Equatable {
     /// with no phone connected, a search for one.
     private func opened() {
         readClipboard()
-        if let device = dropDevice { RecentPhotos.shared.refreshIfStale(device) }
+        if let device = actingDevice { RecentPhotos.shared.refreshIfStale(device) }
         if appModel.primaryDevice == nil, appModel.identityProblem == nil { appModel.lookForPhones() }
     }
 

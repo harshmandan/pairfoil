@@ -328,7 +328,7 @@ struct GlassStatusCard: View {
             .accessibilityValue(Text(DeviceStatusItem.spokenSummary(device.statusItems)))
             Spacer(minLength: 6)
             if device.isConnected {
-                GlassQuickActions(device: device, clipboardPreview: menu.clipboardPreview, closeMenu: menu.actions.close)
+                GlassQuickActions(device: device, menu: menu)
             }
         }
         .padding(GlassMetrics.cardPadding)
@@ -404,71 +404,16 @@ struct GlassStatusCard: View {
 /// filled with the accent colour.
 struct GlassQuickActions: View {
     let device: DeviceViewModel
-    let clipboardPreview: String?
-    let closeMenu: () -> Void
-    @State private var isShowingPointer = false
-    /// The phone rings until someone taps it, which it doesn't report,
-    /// so "on" shows for a while after Ring is pressed.
-    @State private var rangAt: Date?
+    let menu: MenuModel
 
     var body: some View {
-        HStack(spacing: 6) { buttons }
-    }
-
-    @ViewBuilder private var buttons: some View {
-            if DeviceAction.findPhone.isAvailable(on: device) {
-                TimelineView(.periodic(from: rangAt ?? .now, by: 10)) { context in
-                    let isRinging = rangAt.map { context.date.timeIntervalSince($0) < 10 } ?? false
-                    GlassRoundAction(title: String(localized: "Ring"), systemImage: DeviceAction.findPhone.systemImage,
-                                     isOn: isRinging) {
-                        rangAt = .now
-                        DeviceAction.findPhone.perform(on: device)
-                    }
-                    .help(DeviceAction.findPhone.help(for: device))
-                }
+        HStack(spacing: 6) {
+            MenuQuickActions(device: device, menu: menu) { action, perform in
+                Button(action: perform) { EmptyView() }
+                    .buttonStyle(CompactRoundStyle(systemImage: action.systemImage, isOn: action.isOn))
+                    .accessibilityLabel(Text(action.title))
             }
-            if DeviceAction.sendFiles.isAvailable(on: device) {
-                GlassRoundAction(title: DeviceAction.sendFiles.title, systemImage: DeviceAction.sendFiles.systemImage) {
-                    closeMenu()
-                    DeviceAction.sendFiles.perform(on: device)
-                }
-                .help(DeviceAction.sendFiles.help(for: device))
-            }
-            if DeviceAction.sendClipboard.isAvailable(on: device) {
-                let hasText = !(clipboardPreview?.isEmpty ?? true)
-                GlassRoundAction(title: String(localized: "Clipboard"), systemImage: DeviceAction.sendClipboard.systemImage) {
-                    closeMenu()
-                    DeviceAction.sendClipboard.perform(on: device)
-                }
-                .disabled(!hasText)
-                // Says what it would send, so there's no guessing which way it goes.
-                .help(clipboardPreview.flatMap { $0.isEmpty ? nil : String(localized: "Send “\($0)” to \(device.name)") }
-                      ?? String(localized: "Nothing copied on this Mac"))
-            }
-            if device.isPluginEnabled(.remotecontrol) {
-                GlassRoundAction(title: String(localized: "Pointer"), systemImage: "cursorarrow.motionlines",
-                                 isOn: isShowingPointer) {
-                    isShowingPointer.toggle()
-                }
-                .popover(isPresented: $isShowingPointer, arrowEdge: .bottom) {
-                    PhonePointerPanel(device: device)
-                }
-                .help(String(localized: "Move the pointer on \(device.name) from this Mac"))
-            }
-    }
-}
-
-/// A round button alone, its name in its tooltip and for VoiceOver.
-struct GlassRoundAction: View {
-    let title: String
-    let systemImage: String
-    var isOn = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) { EmptyView() }
-            .buttonStyle(CompactRoundStyle(systemImage: systemImage, isOn: isOn))
-            .accessibilityLabel(Text(title))
+        }
     }
 }
 

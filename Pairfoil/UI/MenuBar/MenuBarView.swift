@@ -135,7 +135,7 @@ struct MenuBarView: View {
         Group {
             PopoverPhoneHeader(device: device, tint: menu.tint(for: device)) { menu.open(.overview, on: device) }
             PopoverPauseBanner()
-            PopoverActions(device: device, clipboardPreview: menu.clipboardPreview, closePopover: menu.actions.close)
+            PopoverActions(device: device, menu: menu)
         }
         .staggeredEntrance(1)
         Group {

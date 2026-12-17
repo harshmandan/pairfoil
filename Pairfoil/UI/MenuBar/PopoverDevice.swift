@@ -175,69 +175,15 @@ struct PopoverPhoneListRow: View {
 /// pressed; Pointer stays lit while its trackpad is open.
 struct PopoverActions: View {
     let device: DeviceViewModel
-    /// What Send Clipboard would send; nil or empty when nothing is copied.
-    let clipboardPreview: String?
-    let closePopover: () -> Void
-    @State private var isShowingPointer = false
-    /// Set when Ring is pressed; the phone rings until someone taps it,
-    /// which it doesn't report, so "Ringing" shows for a while after.
-    @State private var rangAt: Date?
+    let menu: MenuModel
 
     private static let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
 
     var body: some View {
         LazyVGrid(columns: Self.columns, spacing: 4) {
-            if DeviceAction.findPhone.isAvailable(on: device) {
-                TimelineView(.periodic(from: rangAt ?? .now, by: 10)) { context in
-                    let isRinging = rangAt.map { context.date.timeIntervalSince($0) < 10 } ?? false
-                    Button {
-                        rangAt = .now
-                        DeviceAction.findPhone.perform(on: device)
-                    } label: {
-                        RoundControlLabel(title: String(localized: "Ring"),
-                                          state: isRinging ? String(localized: "Ringing") : String(localized: "Find Phone"))
-                    }
-                    .buttonStyle(RoundControlStyle(systemImage: DeviceAction.findPhone.systemImage, isOn: isRinging))
-                    .help(DeviceAction.findPhone.help(for: device))
-                }
-            }
-            if DeviceAction.sendFiles.isAvailable(on: device) {
-                Button {
-                    closePopover()
-                    DeviceAction.sendFiles.perform(on: device)
-                } label: {
-                    RoundControlLabel(title: DeviceAction.sendFiles.title, state: String(localized: "Choose"))
-                }
-                .buttonStyle(RoundControlStyle(systemImage: DeviceAction.sendFiles.systemImage))
-                .help(DeviceAction.sendFiles.help(for: device))
-            }
-            if DeviceAction.sendClipboard.isAvailable(on: device) {
-                let hasText = !(clipboardPreview?.isEmpty ?? true)
-                Button {
-                    closePopover()
-                    DeviceAction.sendClipboard.perform(on: device)
-                } label: {
-                    RoundControlLabel(title: String(localized: "Clipboard"),
-                                      state: String(localized: "Send to Phone"))
-                }
-                .buttonStyle(RoundControlStyle(systemImage: DeviceAction.sendClipboard.systemImage))
-                .disabled(!hasText)
-                // Says what it would send, so there's no guessing which way it goes.
-                .help(clipboardPreview.flatMap { $0.isEmpty ? nil : String(localized: "Send “\($0)” to \(device.name)") }
-                      ?? String(localized: "Nothing copied on this Mac"))
-            }
-            if device.isConnected && device.isPluginEnabled(.remotecontrol) {
-                Button {
-                    isShowingPointer.toggle()
-                } label: {
-                    RoundControlLabel(title: String(localized: "Pointer"),
-                                      state: isShowingPointer ? String(localized: "On") : String(localized: "Off"))
-                }
-                .buttonStyle(RoundControlStyle(systemImage: "cursorarrow.motionlines", isOn: isShowingPointer))
-                .popover(isPresented: $isShowingPointer, arrowEdge: .bottom) {
-                    PhonePointerPanel(device: device)
-                }
-                .help(String(localized: "Move the pointer on \(device.name) from this Mac"))
+            MenuQuickActions(device: device, menu: menu) { action, perform in
+                Button(action: perform) { RoundControlLabel(title: action.title, state: action.state) }
+                    .buttonStyle(RoundControlStyle(systemImage: action.systemImage, isOn: action.isOn))
             }
         }
         .padding(.vertical, 2)

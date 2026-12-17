@@ -129,6 +129,45 @@ struct MenuModelTests {
         #expect(content.moreTitle == nil)
     }
 
+    // MARK: - Quick actions
+
+    @Test func quickActionsFollowThePhonesPlugins() {
+        let menu = Self.menu(.mock())
+        let phone = DeviceViewModel.mockConnectedPhone()
+        #expect(menu.quickActions(on: phone).map(\.id) == [.ring, .sendFiles, .clipboard, .pointer])
+        phone.disabledPlugins = [.share, .remotecontrol]
+        #expect(menu.quickActions(on: phone).map(\.id) == [.ring, .clipboard])
+        #expect(menu.quickActions(on: .mockOfflinePhone()).isEmpty)
+    }
+
+    @Test func clipboardSaysWhatItWouldSend() throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        let menu = Self.menu(.mock(), pasteboard: pasteboard)
+        let phone = DeviceViewModel.mockConnectedPhone()
+        func clipboard() throws -> MenuQuickAction {
+            try #require(menu.quickActions(on: phone).first { $0.id == .clipboard })
+        }
+        menu.opened()
+        #expect(try !clipboard().isEnabled)
+        pasteboard.clearContents()
+        pasteboard.setString("Gate 14", forType: .string)
+        menu.opened()
+        #expect(try clipboard().isEnabled)
+        #expect(try clipboard().help.contains("Gate 14"))
+    }
+
+    @Test func ringingShowsForAWhile() async throws {
+        let menu = Self.menu(.mock())
+        let phone = DeviceViewModel.mockConnectedPhone()
+        menu.ring(phone, showsFor: .milliseconds(50))
+        #expect(menu.isRinging(phone))
+        #expect(menu.quickActions(on: phone).first?.isOn == true)
+        for _ in 0..<200 where menu.isRinging(phone) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!menu.isRinging(phone))
+    }
+
     // MARK: - Opening and closing
 
     @Test func looksForPhonesOnlyOnceOpened() {

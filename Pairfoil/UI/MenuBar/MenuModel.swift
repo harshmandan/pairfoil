@@ -45,6 +45,10 @@ final class MenuModel {
     var enlargedPhoto: PhonePhoto?
     /// Files are being dragged over the menu.
     var isDropTargeted = false
+    /// When each phone was last rung from here, while that shows. A phone
+    /// rings until someone taps it, which it doesn't report, so the button
+    /// stays on for a while after.
+    private var rung: [String: Date] = [:]
     /// The pasteboard's change count when it was last read.
     @ObservationIgnored private var clipboardChangeCount: Int?
     @ObservationIgnored private let pasteboard: NSPasteboard
@@ -103,6 +107,23 @@ final class MenuModel {
     /// A chosen phone that has gone leaves All showing, not a blank.
     func leaveGoneTab() {
         if case .phone(let id) = tab, !appModel.connectedDevices.contains(where: { $0.id == id }) { tab = .all }
+    }
+
+    // MARK: - Ringing
+
+    static let ringingShows = Duration.seconds(10)
+
+    func isRinging(_ device: DeviceViewModel) -> Bool { rung[device.id] != nil }
+
+    func ring(_ device: DeviceViewModel, showsFor duration: Duration = ringingShows) {
+        DeviceAction.findPhone.perform(on: device)
+        let now = Date.now
+        rung[device.id] = now
+        Task { [weak self, id = device.id] in
+            try? await Task.sleep(for: duration)
+            // Rung again meanwhile: that one takes it off.
+            if self?.rung[id] == now { self?.rung[id] = nil }
+        }
     }
 
     // MARK: - Opening and closing

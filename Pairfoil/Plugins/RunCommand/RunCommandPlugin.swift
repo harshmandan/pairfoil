@@ -296,27 +296,15 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
         appendLog(commandId: command.id, line: "▶ Running: \(command.command)")
 
-        let process = Self.process(for: command)
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-
+        let run = CommandRun(Self.process(for: command),
+                             onOutput: forwardOutput(of: command, id: currentId, to: connection)) { [weak self, weak connection] exitCode in
+            self?.finished(command, id: currentId, exitCode: exitCode, connection: connection)
+        }
         lock.withLock {
-            self.activeProcesses[currentId] = process
+            self.activeProcesses[currentId] = run.process
         }
-
-        stdoutPipe.fileHandleForReading.readabilityHandler = forwardOutput(of: command, id: currentId, isError: false, to: connection)
-        stderrPipe.fileHandleForReading.readabilityHandler = forwardOutput(of: command, id: currentId, isError: true, to: connection)
-
-        process.terminationHandler = { [weak self, weak connection] proc in
-            stdoutPipe.fileHandleForReading.readabilityHandler = nil
-            stderrPipe.fileHandleForReading.readabilityHandler = nil
-            self?.finished(command, id: currentId, exitCode: proc.terminationStatus, connection: connection)
-        }
-
         do {
-            try process.run()
+            try run.start()
         } catch {
             PairfoilLog("[RunCommandPlugin] Failed to run process: \(error)")
             finished(command, id: currentId, exitCode: -1, connection: connection)
@@ -373,13 +361,9 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     }
 
     /// Passes a command's output, as it comes, to the log and the phone.
-    nonisolated private func forwardOutput(of command: RemoteCommand, id: UInt32, isError: Bool,
-                                           to connection: DeviceConnection?) -> @Sendable (FileHandle) -> Void {
-        { [weak self, weak connection] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            let lines = text.components(separatedBy: .newlines).filter { !$0.isEmpty }
-            guard !lines.isEmpty else { return }
+    nonisolated private func forwardOutput(of command: RemoteCommand, id: UInt32,
+                                           to connection: DeviceConnection?) -> @Sendable ([String], Bool) -> Void {
+        { [weak self, weak connection] lines, isError in
             DispatchQueue.main.async {
                 for line in lines {
                     self?.appendLog(commandId: command.id, line: isError ? "stderr: \(line)" : line)

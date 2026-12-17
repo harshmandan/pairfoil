@@ -95,7 +95,7 @@ Optional, a matter of style: the Xcode template header (`//`, `//  File.swift`, 
 
 | Feature | Where | Saves |
 |---|---|---|
-| Tether to Pairfoil migration | `App/TetherMigration.swift` + call in `PairfoilApp.swift:19` | ~65 |
+| Migration from the earlier app | `App/` migration file + call in `PairfoilApp.swift:19` | ~65 |
 | Legacy identity/trust migrations (KDEConnect folder, `kdeconnect_*` keys, legacy p12 passphrases and re-wrap, preloaded-device purge, legacy trust key) | `DeviceIdentity.swift:36-38,66-80,124-154`; `TrustStore.swift:21-29` | ~45 |
 | GitHub API fallback for update checks (keep only `latest.json`) | `ReleaseFeed.swift:59-70,85-89,122-183` | ~60 |
 | Raw mDNS traffic watcher (fast reconnect of a rejoining phone) | `MDNSDiscovery.swift:189-310` + `didHear`/`heardAt` plumbing | ~125 |

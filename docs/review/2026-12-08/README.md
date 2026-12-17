@@ -43,7 +43,7 @@ Weak spots: the hand-written network layer (SecureTransport, blocking sockets, t
 |---|---|
 | Safe cuts: dead code, duplication, generated inits, protocol defaults | ~1,140 (6%) |
 | Riskier refactors: drop `AnyCodable`, `@MainActor` plugin protocol, merge TLS read/write, action closures | ~260 |
-| Optional removals: old Tether/KDE migrations, GitHub update fallback, extra discovery paths, `RemoteVolumePlugin`, lock-phone sending | ~580 |
+| Optional removals: old app and KDE migrations, GitHub update fallback, extra discovery paths, `RemoteVolumePlugin`, lock-phone sending | ~580 |
 | Strategic: SSH/SFTP via Citadel (~1,000, adds ~8 packages), drop ADB (~350), FSKit instead of NFS (~300, needs macOS 26) | up to ~1,650 |
 
 About 2.6k lines are our own SSH/SFTP client and NFS server. That is the price of no dependencies and a streaming Finder drive, and its protocol surface is already minimal. Keep `DeviceBatteryInfo.thresholdBatteryEvent` (needed for battery alerts) and `Quarantine.isSet` (used by tests).

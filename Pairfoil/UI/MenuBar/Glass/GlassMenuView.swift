@@ -480,6 +480,9 @@ struct GlassMessagesSection: View {
     @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
     @Environment(\.glassMenuOpenings) private var openings
+    /// Texts put away with ×, by conversation and time: a newer text in
+    /// the same conversation shows again.
+    @State private var hidden = Set<String>()
     @State private var expanded: String?
 
     var body: some View {
@@ -489,7 +492,8 @@ struct GlassMessagesSection: View {
 
     @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
-        let items = showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : []
+        let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
+            .filter { !hidden.contains(Self.hiddenKey($0)) }
         let unread = MenuBarFeed.unreadMessages(on: devices)
         if !items.isEmpty || unread > 0 {
             GlassMenuSection {
@@ -507,6 +511,10 @@ struct GlassMessagesSection: View {
         }
     }
 
+    static func hiddenKey(_ item: MenuBarFeed.MessageItem) -> String {
+        "\(item.id)@\(item.date.timeIntervalSinceReferenceDate)"
+    }
+
     private func card(_ item: MenuBarFeed.MessageItem) -> some View {
         let device = scope.device(item.deviceId)
         let threadId = item.threadId
@@ -517,9 +525,8 @@ struct GlassMessagesSection: View {
         // A business's sender ID takes no replies.
         let canReply = threadId != nil && !item.isSenderID
         if canReply { actions.append(.reply()) }
-        // A code's card has Copy and Reply, as the board has it; other
-        // unread texts can be marked read.
-        if item.code == nil, item.isUnread, let threadId, let device {
+        // Any unread text can be marked read, a code's too.
+        if item.isUnread, let threadId, let device {
             actions.append(GlassCardAction(title: String(localized: "Mark as Read"),
                                            kind: .perform { device.markThreadRead(threadId) }))
         }
@@ -542,8 +549,12 @@ struct GlassMessagesSection: View {
             avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
             badge: .messages,
             actions: actions, reply: reply,
-            dismiss: notes.isEmpty || device == nil ? nil : {
+            // Every text card has ×: it marks the text read, clears it on
+            // the phone, and takes it off the menu until another comes.
+            dismiss: {
                 for note in notes { device?.dismiss(note) }
+                if item.isUnread, let threadId { device?.markThreadRead(threadId) }
+                withAnimation(GlassNotificationCard.animation) { hidden.insert(Self.hiddenKey(item)) }
             },
             open: {
                 close()

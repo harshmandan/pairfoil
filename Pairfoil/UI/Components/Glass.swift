@@ -29,6 +29,18 @@ extension View {
         background(Color(nsColor: .quaternarySystemFill), in: .rect(cornerRadius: radius, style: .continuous))
     }
 
+    /// Put on the scroll view itself: a solid backing under the toolbar,
+    /// window in front or not. The soft effect left the page reading
+    /// straight through the toolbar's title while the window was in front.
+    @ViewBuilder
+    func hardTopScrollEdge() -> some View {
+        if #available(macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
+    }
+
     /// Put on the scroll view itself: no edge effect at the top, for a list
     /// whose rows should simply pass under a floating control.
     @ViewBuilder

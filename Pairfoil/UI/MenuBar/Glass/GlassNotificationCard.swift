@@ -112,17 +112,23 @@ struct GlassNotificationCard: View {
                 GlassAvatarView(avatar: avatar, badge: badge)
                 VStack(alignment: .leading, spacing: 1) {
                     titleLine
-                    if let subject, !subject.isEmpty {
-                        Text(subject)
-                            .font(GlassMetrics.bodyFont.weight(.semibold))
-                            .lineLimit(1)
+                    // As Notification Center's: the words stop a little short
+                    // of the right edge, and read a shade softer than the title.
+                    VStack(alignment: .leading, spacing: 1) {
+                        if let subject, !subject.isEmpty {
+                            Text(subject)
+                                .font(GlassMetrics.bodyFont.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        // Closed: two lines, or three when the second is blank,
+                        // so a gap the sender left doesn't use up the preview.
+                        Text(Self.trimmed(text))
+                            .font(GlassMetrics.bodyFont)
+                            .foregroundStyle(Color.primary.opacity(0.88))
+                            .lineLimit(expanded ? nil : Self.previewLines(text))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    // Closed: two lines, or three when the second is blank,
-                    // so a gap the sender left doesn't use up the preview.
-                    Text(Self.trimmed(text))
-                        .font(GlassMetrics.bodyFont)
-                        .lineLimit(expanded ? nil : Self.previewLines(text))
-                        .fixedSize(horizontal: false, vertical: true)
+                    .padding(.trailing, GlassMetrics.textTrailingInset)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

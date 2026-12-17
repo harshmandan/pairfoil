@@ -25,7 +25,9 @@ enum GlassMetrics {
     static let badgeSize: CGFloat = 16
     static let titleFont = Font.system(size: 13, weight: .semibold)
     static let bodyFont = Font.system(size: 13)
-    static let timeFont = Font.system(size: 11)
+    static let timeFont = Font.system(size: 12)
+    /// Room a card's text leaves on its right, as Notification Center's.
+    static let textTrailingInset: CGFloat = 14
     static let sectionFont = Font.system(size: 13, weight: .bold)
 }
 

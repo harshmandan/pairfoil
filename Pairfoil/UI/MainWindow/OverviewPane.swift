@@ -62,6 +62,7 @@ struct OverviewPane: View {
             .padding(.bottom, OverviewMetrics.pageMargin)
             .frame(maxWidth: .infinity)
         }
+        .hardTopScrollEdge()
         .toolbar { OverviewToolbar(device: device) }
     }
 

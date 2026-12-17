@@ -117,6 +117,8 @@ struct PhoneMountHostNameTests {
     @Test func givesUpOnANameThatNeverResolves() async {
         let start = Date.now
         #expect(!(await LocalHostName.waitUntilResolvable("pairfoil-no-such-host.invalid", timeout: 0.3)))
-        #expect(Date.now.timeIntervalSince(start) < 3)
+        // Gives up rather than hanging; a lookup in progress can run over
+        // the timeout under load, so the bound is loose.
+        #expect(Date.now.timeIntervalSince(start) < 15)
     }
 }

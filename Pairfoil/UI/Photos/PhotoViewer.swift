@@ -19,13 +19,15 @@ struct PhotoViewer: View {
     let deviceId: String
     let select: (PhonePhoto) -> Void
     let close: () -> Void
-    /// Where a photo sits in the grid, in the page's space: it grows from
-    /// there on opening and shrinks back on closing, as in Photos.
-    var gridFrame: (PhonePhoto) -> CGRect? = { _ in nil }
+    /// The photos to page through. False while the photo flies between its
+    /// thumbnail and here (drawn over this view by PhotoGalleryView): the
+    /// page stays empty under it.
+    var showsCarousel = true
+    /// Where its photos go on the gallery page, for the photo flying in.
+    var photoArea: (CGRect) -> Void = { _ in }
     var library = RecentPhotos.shared
-    /// Grown to full size; false while opening or closing.
-    @State private var isPresented = false
-    @State private var hasStarted = false
+    /// How much of the page the floating sidebar covers.
+    @State private var sidebarInset: CGFloat = 0
     @State private var size: CGSize = .zero
 
     @FocusState private var isFocused: Bool
@@ -45,7 +47,18 @@ struct PhotoViewer: View {
 
     var body: some View {
         ZStack {
+            // Made at once, hidden under the photo flying in, so it's on
+            // the right page by the time it shows. Made only on landing, it
+            // started on the first page and showed another photo for a frame.
             carousel
+                .opacity(showsCarousel ? 1 : 0)
+                // The page runs under the floating sidebar, and the carousel
+                // took its width as an inset before the first photo, which
+                // then sat off-centre with the next one showing. No inset:
+                // it starts beside the sidebar.
+                .padding(.leading, sidebarInset)
+                .ignoresSafeArea(.container, edges: .leading)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("photosPage")) } action: { photoArea($0) }
                 // Zoomed, the photo runs up under the toolbar, as Photos'.
                 .ignoresSafeArea(edges: zoom > 1 ? .top : [])
                 .overlay(alignment: .top) { ToolbarBlurBand(isOn: zoom > 1) }
@@ -56,27 +69,12 @@ struct PhotoViewer: View {
             }
             .padding(.horizontal, 12)
         }
-        // Grows from the photo's place in the grid, the page dimming in
-        // behind it, and shrinks back there on closing. The pages' neutral
-        // grey: the window's own colour takes a tint from the wallpaper.
-        .modifier(GrowFrom(rect: gridFrame(photo), size: size, isPresented: isPresented))
-        .background(Color.pageBackground.opacity(isPresented ? 1 : 0))
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-            size = newSize
-            // Grows once its size is known: started before, it had nothing
-            // to scale from and only faded in.
-            guard !hasStarted, newSize.width > 0 else { return }
-            hasStarted = true
-            #if DEBUG
-            PairfoilLog("[Photos] Viewer opens from \(gridFrame(photo).map { "\($0)" } ?? "no thumbnail frame") in \(newSize)")
-            #endif
-            // Two frames on: the small first frame must be drawn for the
-            // grow to start from it, or only the end shows.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(34))
-                withAnimation(.spring(duration: 0.4, bounce: 0.1)) { isPresented = true }
-            }
-        }
+        // The pages' neutral grey: the window's own colour takes a tint from
+        // the wallpaper. It fades in and out with the viewer; the photo
+        // itself moves (see PhotoGalleryView).
+        .background(Color.pageBackground)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.leading } action: { sidebarInset = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .toolbar { toolbar }
         .focusable()
         .focused($isFocused)
@@ -97,6 +95,7 @@ struct PhotoViewer: View {
     /// swipe moves them with the fingers and settles on the next, the
     /// arrows scroll to it. Lazy, so only the ones on screen are fetched.
     private var carousel: some View {
+        ScrollViewReader { reader in
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(photos) { item in
@@ -123,13 +122,36 @@ struct PhotoViewer: View {
         .onTapGesture(count: 2) { toggleZoom() }
         // The page settled on another photo: it's the one shown now.
         .onChange(of: current) {
-            guard let current, current != photo else { return }
+            // Only once it shows: while it settles on its page under the
+            // flying photo, the page it passes isn't a choice.
+            guard showsCarousel, let current, current != photo else { return }
             resetZoom()
             select(current)
         }
         .onChange(of: photo) {
             if current != photo { current = photo }
         }
+        // Each page is the viewer's width. When that changes (it settles
+        // after the first layout, or the window is resized), the offset
+        // stayed at the old width, between two photos: back onto this one.
+        // Made when the flying photo lands, it started on the first page,
+        // not the photo opened: onto it at once (and again once laid out).
+        .onAppear {
+            snap(reader)
+            DispatchQueue.main.async { snap(reader) }
+        }
+        .onChange(of: size.width) { snap(reader) }
+        .onChange(of: showsCarousel) { if showsCarousel { snap(reader) } }
+        // The sidebar's width arrives after the first layout too.
+        .onChange(of: sidebarInset) { snap(reader) }
+        }
+    }
+
+    /// Back onto the photo shown, at once.
+    private func snap(_ reader: ScrollViewProxy) {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) { reader.scrollTo(current ?? photo) }
     }
 
     /// The photo's name and when it was taken in the middle of the toolbar,
@@ -215,11 +237,7 @@ struct PhotoViewer: View {
     /// Shrinks back into the grid, then closes.
     private func dismiss() {
         resetZoom()
-        withAnimation(.spring(duration: 0.3, bounce: 0)) {
-            isPresented = false
-        } completion: {
-            close()
-        }
+        close()
     }
 
     private func toggleZoom() {
@@ -301,9 +319,11 @@ private struct PhotoSlide: View {
                 .accessibilityLabel(label)
         } else {
             ZStack {
-                PhotoImage(url: RecentPhotos.shared.gallery(for: deviceId).thumbnailURLIfMade(photo), isVideo: photo.isVideo)
-                    .scaledToFit()
-                    .blur(radius: photo.isVideo ? 0 : 2)
+                // The thumbnail until the whole photo comes, fitted as the
+                // photo will be: the photo flying in lands on exactly this.
+                // Filling the page, it zoomed in once the flight landed.
+                PhotoImage(url: RecentPhotos.shared.gallery(for: deviceId).thumbnailURLIfMade(photo),
+                           isVideo: photo.isVideo, contentMode: .fit)
                 if let progress = library.fetching[photo] {
                     ProgressView(value: progress)
                         .progressViewStyle(.circular)
@@ -380,35 +400,5 @@ private struct PhotoSlide: View {
     }
 }
 
-/// Scaled and moved onto a grid cell until presented.
-private struct GrowFrom: ViewModifier {
-    let rect: CGRect?
-    let size: CGSize
-    let isPresented: Bool
-
-    func body(content: Content) -> some View {
-        // One view whose scale and place change, so the change animates as
-        // a move. Two branches (small, then full) were two views, and
-        // SwiftUI cross-faded between them.
-        let start = startTransform
-        content
-            .scaleEffect(isPresented ? 1 : start.scale)
-            .offset(isPresented ? .zero : start.offset)
-            // Hidden until its size is known, so it never shows full size
-            // before starting small; with no thumbnail to grow from, it fades.
-            .opacity(rect == nil ? (isPresented ? 1 : 0) : (size.width > 0 ? 1 : 0))
-    }
-
-    /// Scaled and moved so the photo lies exactly on its thumbnail: it fills
-    /// the viewer at its own shape, which is the thumbnail's.
-    private var startTransform: (scale: CGFloat, offset: CGSize) {
-        guard let rect, size.width > 0, size.height > 0, rect.width > 0, rect.height > 0 else {
-            return (1, .zero)
-        }
-        let shape = rect.width / rect.height
-        let shown = size.width / size.height > shape ? size.height * shape : size.width
-        return (rect.width / shown, CGSize(width: rect.midX - size.width / 2, height: rect.midY - size.height / 2))
-    }
-}
 
 

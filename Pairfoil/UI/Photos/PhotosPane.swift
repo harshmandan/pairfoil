@@ -63,21 +63,45 @@ private struct PhotoGalleryView: View {
         max(1, Int((gridWidth - 2 * Self.margin + Self.spacing) / (CGFloat(cellSize) + Self.spacing)))
     }
 
-    /// Where each photo shown in the grid is, for the viewer to grow from.
+    /// Each grid photo's thumbnail, for the photo that moves into the viewer.
     @State private var cellFrames = CellFrames()
+    /// The photo moving between its thumbnail and the viewer, and its frame
+    /// on the page. One picture whose frame animates between the two
+    /// measured frames, as SwiftUI Lab's hero examples drive theirs: a
+    /// matchedGeometryEffect from a cell of the lazy grid cross-faded.
+    @State private var movingPhoto: PhonePhoto?
+    @State private var movingRect: CGRect = .zero
+    /// The viewer's own photos are showing; false while the photo moves.
+    @State private var viewerSettled = false
+    static let heroAnimation = Animation.spring(duration: 0.4, bounce: 0.08)
+    /// The viewer's margin around its photo.
+    static let viewerPadding: CGFloat = 16
     static let page = "photosPage"
 
     var body: some View {
         ZStack {
             content
             if let photo = viewing {
+                // Only its background, arrows and toolbar fade; the photo moves.
                 PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
                             select: { viewing = $0; gallery.selection.focus(on: $0); gallery.reveal($0) },
-                            close: { viewing = nil; isGridFocused = true },
-                            gridFrame: { cellFrames.frames[$0] })
+                            close: closePhoto,
+                            showsCarousel: viewerSettled,
+                            photoArea: { cellFrames.viewerArea = $0 })
+                    .transition(.opacity)
+            }
+            if let photo = movingPhoto {
+                // The thumbnail's own picture, flying between its cell and its
+                // place in the viewer.
+                MovingPhoto(photo: photo, thumbnail: cellFrames.thumbnails[photo], rect: movingRect)
             }
         }
         .coordinateSpace(.named(Self.page))
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .pairfoilDebugOpenPhoto)) { note in
+            if note.object as? Bool == true, let first = gallery.photos.first { openPhoto(first) } else { closePhoto() }
+        }
+        #endif
         // An inset, not a stack: in a stack the scroll view wasn't the
         // page's top, and macOS drew the bar's backing all the time.
         .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
@@ -188,7 +212,8 @@ private struct PhotoGalleryView: View {
     }
 
     private func cell(_ photo: PhonePhoto) -> some View {
-        GalleryCell(frames: cellFrames, photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
+        GalleryCell(frames: cellFrames, isOpen: viewing == photo || movingPhoto == photo,
+                    photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
                     isSelecting: !gallery.selection.isEmpty,
                     isFocused: isGridFocused && gallery.selection.focus == photo,
                     toggle: { gallery.selection.toggle(photo); isGridFocused = true })
@@ -225,9 +250,71 @@ private struct PhotoGalleryView: View {
         }
     }
 
-    /// Shows the photo large, grown from its place in the grid.
+    /// Shows the photo large, flying from its place in the grid; the
+    /// viewer's carousel takes over once it has landed.
     private func openPhoto(_ photo: PhonePhoto) {
-        viewing = photo
+        guard let start = cellFrames.frames[photo], start.width > 0, start.height > 0 else {
+            // Not in the grid to fly from: shown at once.
+            viewerSettled = true
+            viewing = photo
+            return
+        }
+        movingPhoto = photo
+        movingRect = start
+        viewerSettled = false
+        withAnimation(.easeOut(duration: 0.2)) { viewing = photo }
+        // Once the viewer has laid out and said where its photo goes.
+        DispatchQueue.main.async {
+            let end = Self.fitted(start.size, in: cellFrames.viewerArea.insetBy(dx: Self.viewerPadding,
+                                                                                 dy: Self.viewerPadding))
+            #if DEBUG
+            PairfoilLog("[Photos] Flying from \(start) to \(end.map { "\($0)" } ?? "nowhere") in \(cellFrames.viewerArea)")
+            #endif
+            withAnimation(Self.heroAnimation) {
+                movingRect = end ?? start
+            } completion: {
+                guard viewing == photo else { return }
+                viewerSettled = true
+                // Over the carousel a moment longer, while it moves onto
+                // this photo, so its first page never shows.
+                DispatchQueue.main.async {
+                    DispatchQueue.main.async { if movingPhoto == photo { movingPhoto = nil } }
+                }
+            }
+        }
+    }
+
+    /// Back to the grid, the photo flying back into its cell.
+    private func closePhoto() {
+        guard let photo = viewing else { return }
+        isGridFocused = true
+        guard let end = cellFrames.frames[photo], end.width > 0, end.height > 0,
+              let start = Self.fitted(end.size, in: cellFrames.viewerArea.insetBy(dx: Self.viewerPadding,
+                                                                                   dy: Self.viewerPadding)) else {
+            withAnimation(.easeOut(duration: 0.2)) { viewing = nil }
+            return
+        }
+        movingPhoto = photo
+        movingRect = start
+        viewerSettled = false
+        withAnimation(.easeOut(duration: 0.25)) { viewing = nil }
+        // From where it is now: its first frame drawn, then the flight.
+        DispatchQueue.main.async {
+            withAnimation(Self.heroAnimation) {
+                movingRect = end
+            } completion: {
+                if movingPhoto == photo { movingPhoto = nil }
+            }
+        }
+    }
+
+    /// A picture of `size`'s shape as large as fits in `area`, centred.
+    nonisolated static func fitted(_ size: CGSize, in area: CGRect) -> CGRect? {
+        guard size.width > 0, size.height > 0, area.width > 0, area.height > 0 else { return nil }
+        let scale = min(area.width / size.width, area.height / size.height)
+        let fitted = CGSize(width: size.width * scale, height: size.height * scale)
+        return CGRect(x: area.midX - fitted.width / 2, y: area.midY - fitted.height / 2,
+                      width: fitted.width, height: fitted.height)
     }
 
     private func selectAll() {
@@ -450,14 +537,40 @@ private struct SectionHeading: View {
 
 /// One thumbnail. It asks for its picture when it comes into view, and
 /// the ask is dropped if it scrolls away first.
-/// Each grid photo's place, written as cells lay out and read when one
-/// opens. A plain box: writing it as the grid scrolls redraws nothing.
+/// Each grid photo's thumbnail and its picture's frame on the page, and
+/// where the viewer shows its photo: written as they lay out, read when a
+/// photo opens or closes. A plain box: writing it redraws nothing.
 final class CellFrames {
+    var thumbnails: [PhonePhoto: URL] = [:]
     var frames: [PhonePhoto: CGRect] = [:]
+    var viewerArea: CGRect = .zero
+}
+
+/// The photo on its way between its cell and the viewer: the picture the
+/// cell shows, at `rect` on the page, which animates.
+private struct MovingPhoto: View {
+    let photo: PhonePhoto
+    let thumbnail: URL?
+    let rect: CGRect
+
+    var body: some View {
+        GeometryReader { proxy in
+            let origin = proxy.frame(in: .named(PhotoGalleryView.page)).origin
+            PhotoImage(url: thumbnail, isVideo: photo.isVideo, contentMode: .fill)
+                .frame(width: rect.width, height: rect.height)
+                .clipShape(.rect(cornerRadius: 4, style: .continuous))
+                .position(x: rect.midX - origin.x, y: rect.midY - origin.y)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
 }
 
 private struct GalleryCell: View {
     let frames: CellFrames
+    /// Its photo is in the viewer, or on its way: hidden here, though still
+    /// laid out, so its frame is known for the way back.
+    let isOpen: Bool
     let photo: PhonePhoto
     let gallery: PhotoGallery
     let isSelected: Bool
@@ -473,11 +586,12 @@ private struct GalleryCell: View {
         // Photos shows them; the rings and badges sit on the photo itself.
         Color.clear
             .aspectRatio(1, contentMode: .fit)
-            .overlay { picture }
+            .overlay { picture.opacity(isOpen ? 0 : 1) }
             .contentShape(.rect)
             .onHover { isHovering = $0 }
             .task(id: photo) {
                 thumbnail = await gallery.thumbnail(for: photo)
+                frames.thumbnails[photo] = thumbnail
             }
             .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
             .accessibilityElement()
@@ -488,6 +602,10 @@ private struct GalleryCell: View {
     private var picture: some View {
         PhotoImage(url: thumbnail, isVideo: photo.isVideo, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 4, style: .continuous))
+            // Where it is on the page, for the photo flying to and from it.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PhotoGalleryView.page)) } action: {
+                frames.frames[photo] = $0
+            }
             .overlay {
                 if photo.isVideo { VideoDurationBadge(url: thumbnail) }
             }
@@ -499,9 +617,6 @@ private struct GalleryCell: View {
                         .strokeBorder(Color.accentColor.opacity(isSelected ? 1 : 0.5), lineWidth: 3.5)
                         .padding(-6)
                 }
-            }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(PhotoGalleryView.page)) } action: {
-                frames.frames[photo] = $0
             }
 
     }

@@ -276,8 +276,9 @@ private struct RingPhoneButton: View {
     var body: some View {
         Button(isRinging ? String(localized: "Ringing…") : String(localized: "Ring Phone"),
                systemImage: DeviceAction.findPhone.systemImage) {
-            device.findMyPhone()
-            isRinging = true
+            let refusal = device.findMyPhone()
+            RefusalNotice.post(refusal)
+            isRinging = refusal == nil
         }
         .symbolEffect(.variableColor.iterative, isActive: isRinging)
         .disabled(isRinging)

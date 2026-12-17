@@ -56,7 +56,7 @@ private struct MenuFileDrop: DropDelegate {
         isTargeted = false
         let files = files
         guard let target, !files.isEmpty else { return false }
-        target.sendFiles(files)
+        RefusalNotice.post(target.sendFiles(files))
         return true
     }
 }
@@ -107,7 +107,7 @@ final class MenuBarDropView: NSView {
         MenuBarDropState.shared.targetName = nil
         let files = files(from: sender)
         guard let target, !files.isEmpty else { return false }
-        target.sendFiles(files)
+        RefusalNotice.post(target.sendFiles(files))
         return true
     }
 }

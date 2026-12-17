@@ -368,14 +368,7 @@ private struct PhotoPreview: View {
     private func load() async {
         image = nil
         guard !photo.isVideo, let url = try? await photos.file(for: photo, on: deviceId) else { return }
-        let picture = await Task.detached { () -> CGImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 800,
-            ] as CFDictionary)
-        }.value
+        let picture = await Task.detached { ImageScaler.scaled(url, maxPixels: 800) }.value
         if let picture, !Task.isCancelled { image = NSImage(cgImage: picture, size: .zero) }
     }
 }

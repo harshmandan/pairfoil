@@ -89,7 +89,7 @@ struct DeviceDetailView: View {
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             guard !files.isEmpty, Self.takesDrops(device, on: section) else { return false }
-            device.sendFiles(files)
+            RefusalNotice.post(device.sendFiles(files))
             onSelectSection(.files)
             return true
         } isTargeted: { isDropTargeted = $0 && Self.takesDrops(device, on: section) }

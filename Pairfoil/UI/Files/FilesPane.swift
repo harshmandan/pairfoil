@@ -96,7 +96,7 @@ struct TransfersCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Button("Choose Files…") {
-                    device.sendFiles(FilePicker.chooseFiles(sendingTo: device.name))
+                    DeviceAction.sendFiles.perform(on: device)
                 }
                 .disabled(!canSend)
             }

@@ -52,7 +52,8 @@ struct ImageScalerTests {
                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        return try #require(ImageScaler.encoded(#require(context.makeImage()), as: .png))
+        let image = try #require(context.makeImage())
+        return try #require(ImageScaler.encoded(image, as: .png))
     }
 
     @Test func shrinksToTheLongerSideAndNeverEnlarges() throws {

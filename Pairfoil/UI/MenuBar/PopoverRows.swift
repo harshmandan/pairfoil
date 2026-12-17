@@ -379,10 +379,12 @@ struct PopoverDismissButton: View {
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
             } else {
-                // As the hover pills: a see-through grey, darker on hover.
+                // As the hover pills' grey, darker on hover, over a blur so
+                // the text under it doesn't show through.
                 Button(action: action) { label }
                     .buttonStyle(.plain)
                     .background(Color.primary.opacity(isHovering ? 0.2 : 0.13), in: .circle)
+                    .background(.ultraThinMaterial, in: .circle)
                     .onHover { isHovering = $0 }
                     .animation(.easeOut(duration: 0.12), value: isHovering)
             }

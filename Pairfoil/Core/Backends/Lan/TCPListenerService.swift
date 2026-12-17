@@ -56,7 +56,7 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
     private var serverFD: Int32 = -1
     private var readSource: DispatchSourceRead?
     private var retryTimer: DispatchSourceTimer?
-    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.tcplistener", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.tcplistener", qos: .utility)
     private var isRunning = false
     private var rateLimiter = ConnectionRateLimiter()
 
@@ -89,6 +89,7 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
             if result == 0 {
                 retryTimer?.cancel()
                 retryTimer = nil
+                retryDelay = Self.retryInterval
                 activePort = port
                 DeviceIdentity.shared.advertisedTCPPort = Int(port)
                 if !taken.isEmpty {
@@ -108,17 +109,25 @@ nonisolated final class TCPListenerService: @unchecked Sendable {
         scheduleRetry()
     }
 
+    /// Waits twice as long after each failed try, up to 5 minutes: ports
+    /// held by other apps usually stay held, and each try wakes the Mac.
     private func scheduleRetry() {
         guard retryTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + Self.retryInterval, repeating: Self.retryInterval, leeway: .seconds(1))
+        let delay = retryDelay
+        timer.schedule(deadline: .now() + delay, leeway: .seconds(max(1, Int(delay / 10))))
         timer.setEventHandler { [weak self] in
-            guard let self, self.readSource == nil else { return }
+            guard let self else { return }
+            self.retryTimer?.cancel()
+            self.retryTimer = nil
+            guard self.readSource == nil else { self.retryDelay = Self.retryInterval; return }
+            self.retryDelay = min(300, delay * 2)
             self.bindFirstFreePort(isRetry: true)
         }
         timer.resume()
         retryTimer = timer
     }
+    private var retryDelay: TimeInterval = TCPListenerService.retryInterval
 
     /// 0 on success, else the errno that stopped it.
     private func bindAndListen(on port: UInt16) -> Int32 {

@@ -133,8 +133,12 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
 
     func onConnected(connection: DeviceConnection) {
         sendConfig(to: connection)
-        refreshShortcuts()
+        // Listing Shortcuts runs a tool; a connection swapped after wake, or
+        // a second phone, within minutes reuses the last list.
+        if Date.now.timeIntervalSince(shortcutsListedAt) > Self.shortcutsFresh { refreshShortcuts() }
     }
+    private var shortcutsListedAt = Date.distantPast
+    private static let shortcutsFresh: TimeInterval = 300
 
     /// The phone's list is kept with its other defaults, which unpairing
     /// removes; only the copy read into memory is left here.
@@ -148,6 +152,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     /// Reads the Mac's Shortcuts, if any paired phone may run them, and
     /// sends the updated list to every connected phone.
     func refreshShortcuts() {
+        shortcutsListedAt = .now
         let enabled = trustStore.pairedDevices.keys.contains(where: sharesShortcuts)
         // Listing them runs the shortcuts tool, which can take a while.
         DispatchQueue.global(qos: .utility).async {

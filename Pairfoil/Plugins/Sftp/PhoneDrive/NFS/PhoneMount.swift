@@ -108,7 +108,9 @@ final class PhoneMount {
             "soft", "intr", "timeo=100", "retrans=5",       // give up after ~50 s, never hang
             "locallocks", "nonegnamecache",
             "rsize=131072", "wsize=262144", "readahead=1",   // Pairfoil decides how far to read ahead
-            "acregmax=10", "acdirmax=10",
+            // Folders checked again every 30 s rather than 10: each check
+            // can wake the phone's radio.
+            "acregmax=10", "acdirmax=30",
         ].joined(separator: ",")
     }
 

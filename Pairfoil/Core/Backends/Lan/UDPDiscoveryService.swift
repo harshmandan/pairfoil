@@ -21,7 +21,7 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
 
     private var socketFD: Int32 = -1
     private var readSource: DispatchSourceRead?
-    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "com.harshmandan.pairfoil.udp", qos: .utility)
     private var isRunning = false
     private var listenPort = UDPDiscoveryService.defaultPort
     /// Set while the port couldn't be bound; tries again every 10 s.
@@ -166,17 +166,29 @@ nonisolated final class UDPDiscoveryService: @unchecked Sendable {
     /// Without a socket Pairfoil neither hears phones nor announces itself,
     /// so a failed bind (another app holding the port) is retried rather
     /// than given up on for the rest of the session. On `queue`.
+    /// Tries again after 10 s, then waits twice as long each time up to 5
+    /// minutes: an app that holds the port (KDE Connect desktop, GSConnect)
+    /// usually keeps it all day, and each try wakes the Mac.
     private func scheduleBindRetry() {
         guard bindRetryTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 10, repeating: 10, leeway: .seconds(1))
+        let delay = bindRetryDelay
+        timer.schedule(deadline: .now() + delay, leeway: .seconds(max(1, Int(delay / 10))))
         timer.setEventHandler { [weak self] in
-            guard let self, self.socketFD < 0 else { return }
-            if self.setupSocket(port: self.listenPort) { self.cancelBindRetry() }
+            guard let self else { return }
+            self.cancelBindRetry()
+            guard self.socketFD < 0 else { return }
+            if self.setupSocket(port: self.listenPort) {
+                self.bindRetryDelay = 10
+            } else {
+                self.bindRetryDelay = min(300, delay * 2)
+                self.scheduleBindRetry()
+            }
         }
         timer.resume()
         bindRetryTimer = timer
     }
+    private var bindRetryDelay: TimeInterval = 10
 
     private func cancelBindRetry() {
         bindRetryTimer?.cancel()

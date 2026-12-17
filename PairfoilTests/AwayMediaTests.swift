@@ -78,6 +78,16 @@ import Testing
         #expect(!AwayLock.hasLeft(isBack: true, disconnectedAt: dropped, networkChangedAt: .distantPast))
     }
 
+    @Test func aConnectionDyingJustAfterWakeIsNotLeaving() {
+        let dropped = Date(timeIntervalSinceReferenceDate: 1000)
+        // Noticed 40 s after the lid opened: it died while the Mac slept.
+        #expect(!AwayLock.hasLeft(isBack: false, disconnectedAt: dropped, networkChangedAt: .distantPast,
+                                  wokeAt: dropped.addingTimeInterval(-40)))
+        // Long after waking, it's the phone that went.
+        #expect(AwayLock.hasLeft(isBack: false, disconnectedAt: dropped, networkChangedAt: .distantPast,
+                                 wokeAt: dropped.addingTimeInterval(-600)))
+    }
+
     // MARK: - Coming back
 
     @Test func playsAgainWhenThePhoneIsBackSoon() async {

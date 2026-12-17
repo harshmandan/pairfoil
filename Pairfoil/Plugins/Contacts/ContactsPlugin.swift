@@ -27,6 +27,10 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     /// Last-changed time per contact ID, per device, as the phone reported it.
     nonisolated(unsafe) private var timestamps: [String: [String: Int64]] = [:]
     nonisolated(unsafe) private var working: [String: ContactBook] = [:]
+    /// Timestamps of contacts asked for, kept once their vCard arrives: a
+    /// vCard lost when the connection dropped is then asked for again at
+    /// the next sync, not only after a relaunch. Only on `queue`, as above.
+    nonisolated(unsafe) private var awaiting: [String: [String: Int64]] = [:]
     /// Holds one folder per device.
     nonisolated private let root: URL
 
@@ -83,6 +87,7 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
         queue.sync {
             self.working[deviceId] = nil
             self.timestamps[deviceId] = nil
+            self.awaiting[deviceId] = nil
             try? FileManager.default.removeItem(at: self.directory(for: deviceId))
             self.publish(deviceId)
         }
@@ -105,10 +110,9 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
             timestamps[deviceId]?[uid] = nil
             try? FileManager.default.removeItem(at: self.file(for: uid, deviceId: deviceId))
         }
-        // Remember the phone's timestamps now; a vCard that never arrives is
-        // fetched again next time because its file is missing.
-        for uid in changed { timestamps[deviceId, default: [:]][uid] = packet.int64(for: uid) }
-        saveIndex(deviceId)
+        // The phone's timestamps are kept once each vCard arrives (store).
+        for uid in changed { awaiting[deviceId, default: [:]][uid] = packet.int64(for: uid) }
+        if !removed.isEmpty { saveIndex(deviceId) }
 
         PairfoilLog("[Contacts] \(uids.count) contact(s) on the phone, \(changed.count) to fetch, \(removed.count) removed")
         if !removed.isEmpty { publish(deviceId) }
@@ -126,8 +130,12 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
             guard let text = packet.string(for: uid) else { continue }
             try? Data(text.utf8).write(to: self.file(for: uid, deviceId: deviceId), options: .atomic)
             book.set(VCard.parse(text), for: uid)
+            if let time = awaiting[deviceId]?.removeValue(forKey: uid) {
+                timestamps[deviceId, default: [:]][uid] = time
+            }
         }
         working[deviceId] = book
+        saveIndex(deviceId)
         PairfoilLog("[Contacts] Saved \(uids.count) contact(s)")
         publish(deviceId)
     }

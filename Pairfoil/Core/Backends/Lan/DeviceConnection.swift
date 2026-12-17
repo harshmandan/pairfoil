@@ -578,7 +578,9 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
             self.delegate?.deviceConnection(self, didUpdatePairState: .notPaired)
         }
         pairingTimeoutWork = work
-        connectionQueue.asyncAfter(deadline: .now() + Self.pairingTimeout, execute: work)
+        // On the wall clock, which goes on while the Mac sleeps: a request
+        // made just before sleep is over when it wakes.
+        connectionQueue.asyncAfter(wallDeadline: .now() + Self.pairingTimeout, execute: work)
     }
 
     private func cancelPairingTimeout() {

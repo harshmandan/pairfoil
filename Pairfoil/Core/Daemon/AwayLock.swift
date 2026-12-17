@@ -25,6 +25,7 @@ final class AwayLock {
     private let pathMonitor = NWPathMonitor()
     /// When the Mac's own network last changed.
     private var networkChangedAt = Date.distantPast
+    private var wokeAt = Date.distantPast
 
     private init() {
         pathMonitor.pathUpdateHandler = { _ in
@@ -51,9 +52,20 @@ final class AwayLock {
     /// Whether a phone that dropped really left: it isn't back, and the
     /// Mac's own network didn't change around the time it dropped (then
     /// every phone drops and none went anywhere).
-    nonisolated static func hasLeft(isBack: Bool, disconnectedAt: Date, networkChangedAt: Date) -> Bool {
+    nonisolated static func hasLeft(isBack: Bool, disconnectedAt: Date, networkChangedAt: Date,
+                                    wokeAt: Date = .distantPast) -> Bool {
+        // A connection that died while the Mac slept is only noticed up to a
+        // minute or so after it wakes (the socket's keepalive), and says
+        // nothing about where the phone is.
         !isBack && networkChangedAt < disconnectedAt.addingTimeInterval(-5)
+            && disconnectedAt > wokeAt.addingTimeInterval(Self.afterWake)
     }
+
+    /// How long after a wake a drop isn't counted as the phone leaving.
+    nonisolated static let afterWake: TimeInterval = 90
+
+    /// The Mac woke: see `hasLeft`.
+    func systemWoke() { wokeAt = .now }
 
     func phoneDisconnected(_ deviceId: String, name: String) {
         guard isEnabled else { return }
@@ -67,7 +79,8 @@ final class AwayLock {
             // could claim its ID.
             let isBack = PairfoilService.shared.connection(for: deviceId)?.pairState == .paired
             guard isEnabled, !isBack else { return }
-            guard Self.hasLeft(isBack: isBack, disconnectedAt: disconnectedAt, networkChangedAt: networkChangedAt) else {
+            guard Self.hasLeft(isBack: isBack, disconnectedAt: disconnectedAt, networkChangedAt: networkChangedAt,
+                               wokeAt: wokeAt) else {
                 PairfoilLog("[AwayLock] \(name) disconnected while this Mac changed networks; not treating it as gone")
                 return
             }

@@ -166,7 +166,13 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
     /// without a connection.
     func receive(_ info: DeviceBatteryInfo, deviceId: String, deviceName: String) {
         let charge = info.currentCharge
-        defaults.set(["charge": charge, "charging": info.isCharging], forKey: Self.key(deviceId))
+        // Only a change is saved: each write wakes everything watching the
+        // defaults, and phones repeat the same report.
+        let saved: [String: Any] = ["charge": charge, "charging": info.isCharging]
+        let previous = defaults.dictionary(forKey: Self.key(deviceId))
+        if previous?["charge"] as? Int != charge || previous?["charging"] as? Bool != info.isCharging {
+            defaults.set(saved, forKey: Self.key(deviceId))
+        }
         if deviceBatteries[deviceId] != info { deviceBatteries[deviceId] = info }
 
         // Tracked with the setting off or Pairfoil paused too, so turning it

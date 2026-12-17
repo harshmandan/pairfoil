@@ -305,13 +305,27 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         // Paused reads as speed 0, which parse leaves at 1; the speed it was
         // playing at still holds for when it resumes.
         if !newTrack, state?.isPlaying == false, let rate = current?.rate { state?.rate = rate }
-        guard state != current else { return }
+        guard Self.differs(state, from: current) else { return }
         current = state
         onChange?(state)
         if newTrack {
             artwork = nil
             if let state { fetchArtwork(for: state.trackKey) }
         }
+    }
+
+    /// Whether a report says something new. macOS repeats a playing track
+    /// with only a new timestamp and the position that time implies; each
+    /// such repeat used to go to the phone as a packet. A seek, or drift of
+    /// more than 2 s, still counts.
+    nonisolated static func differs(_ new: MacNowPlaying?, from old: MacNowPlaying?) -> Bool {
+        guard let new, let old else { return new != old }
+        var aligned = old
+        aligned.timestamp = new.timestamp
+        aligned.elapsed = new.elapsed
+        guard aligned == new else { return true }
+        let expected = old.elapsed + (old.isPlaying ? new.timestamp.timeIntervalSince(old.timestamp) * old.rate : 0)
+        return abs(expected - new.elapsed) > 2
     }
 
     /// Artwork as a JPEG or PNG no bigger than 1024 px. Safari hands over TIFF

@@ -160,7 +160,20 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
 
     /// The device was unpaired: the player chosen for it goes too. Now
     /// Playing follows this change and stops showing the phone's track.
+    /// The last few tracks' art per phone, by the phone's URL for it: a
+    /// reconnect or a switch back to another player shows it without asking
+    /// the phone to send it again. Kept across connections, gone on unpair.
+    private var artCache: [String: [(url: String, art: Data)]] = [:]
+    private static let artKept = 8
+
+    private func keepArt(_ art: Data, url: String, deviceId: String) {
+        var kept = artCache[deviceId, default: []].filter { $0.url != url }
+        kept.append((url, art))
+        artCache[deviceId] = Array(kept.suffix(Self.artKept))
+    }
+
     func forget(deviceId: String) {
+        artCache[deviceId] = nil
         guard media[deviceId] != nil else { return }
         objectWillChange.send()
         media[deviceId] = nil
@@ -221,6 +234,9 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
             phone.albumArtURL = url
             if url.isEmpty {
                 phone.albumArt = nil
+            } else if let deviceId = connection.peerDeviceInfo?.deviceId, let art = artCache[deviceId]?.last(where: { $0.url == url })?.art {
+                // Shown before, on this connection or an earlier one.
+                phone.albumArt = art
             } else {
                 connection.send(packet: NetworkPacket(
                     type: PacketType.mprisRequest,
@@ -265,6 +281,7 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
                 guard let self, let data, var phone = self.media[deviceId], phone.albumArtURL == url else { return }
                 phone.albumArt = data
                 self.store(phone, for: deviceId)
+                self.keepArt(data, url: url, deviceId: deviceId)
             }
         }
     }
@@ -274,11 +291,10 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
     func requestState(connection: DeviceConnection) {
         let packet = NetworkPacket(
             type: PacketType.mprisRequest,
-            body: [
-                "requestPlayerList": true,
-                "requestNowPlaying": true,
-                "requestVolume": true
-            ]
+            // The list alone, as KDE Connect desktop asks: each player is
+            // asked for its state by name when the list comes back, and
+            // these two without a player went unused.
+            body: ["requestPlayerList": true]
         )
         connection.send(packet: packet)
     }

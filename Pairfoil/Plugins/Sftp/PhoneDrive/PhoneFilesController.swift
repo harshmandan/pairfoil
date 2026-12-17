@@ -107,9 +107,19 @@ final class PhoneFilesController {
     private var ejectCheck: Task<Void, Never>?
     private var started = false
 
+    private var sleepObserver: NSObjectProtocol?
+
     private init() {
         let saved = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool
         isEnabled = Self.isEnabledAtLaunch(saved: saved, mountedBefore: saved == nil && Self.hasMountedBefore(in: .standard))
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    for router in PhoneFilesController.shared.routers.values {
+                        Task { await router.dropSession() }
+                    }
+                }
+            }
     }
 
     /// Whether the drive is on at launch. The setting is saved only when
@@ -153,7 +163,9 @@ final class PhoneFilesController {
         } else if ejectCheck == nil {
             ejectCheck = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(10), tolerance: .seconds(2))
+                    // A backup only (the unmount notification catches most
+                    // ejects), so it can be seldom.
+                    try? await Task.sleep(for: .seconds(60), tolerance: .seconds(10))
                     self?.checkForEjectedDrives()
                 }
             }
@@ -459,6 +471,13 @@ actor PhoneFilesRouter {
         self.deviceId = deviceId
         self.sftp = sftp
         self.adb = adb
+    }
+
+    /// Before sleep: the phone's file server won't keep the session, and
+    /// after wake the first request would wait for it to time out, past what
+    /// Finder waits before it says the server isn't responding.
+    func dropSession() async {
+        await sftp.close()
     }
 
     func setADB(_ transport: ADBTransport?) async {

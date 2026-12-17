@@ -81,6 +81,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     /// Between willSleep and didWake. A dark wake (Power Nap) runs code but
     /// posts no didWake, so this stays set through it.
     var isSystemAsleep = false
+    /// This Mac's addresses as it went to sleep: one gone at wake means it
+    /// woke on another network, and every connection from before is dead.
+    var addressesAtSleep = Set<UInt32>()
     /// The displays are off: nobody is using the Mac.
     var areDisplaysAsleep = false
     var lastUserLook = Date.distantPast
@@ -91,7 +94,7 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
     var redialTasks: [String: Task<Void, Never>] = [:]
     var pathMonitor: NWPathMonitor?
     var reachOutTasks: [String: Task<Void, Never>] = [:]
-    var tailscaleTimer: DispatchSourceTimer?
+    var tailscaleTimer: Task<Void, Never>?
     var warnedMismatches: Set<String> = []
     let tcpListener = TCPListenerService()
     var discoveredDeviceEndpoints: [String: (host: String, port: Int)] = [:]

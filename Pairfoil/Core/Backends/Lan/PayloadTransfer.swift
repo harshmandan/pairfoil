@@ -377,7 +377,9 @@ nonisolated final class PayloadUploader: @unchecked Sendable {
                 self.stream(fileURL: fileURL, size: size, over: connection, onProgress: onProgress)
             }
         }
-        queue.asyncAfter(deadline: .now() + PayloadPort.acceptTimeout) { [weak self] in
+        // The wall clock, which goes on through sleep: the port isn't held
+        // for the rest of the wait after a wake.
+        queue.asyncAfter(wallDeadline: .now() + PayloadPort.acceptTimeout) { [weak self] in
             guard let self, self.stateLock.withLock({ self.connection == nil }) else { return }
             PairfoilLog("[PayloadUploader] Timed out waiting for receiver to connect")
             self.finish(.failure(PayloadError.connectionTimeout))

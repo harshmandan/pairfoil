@@ -424,7 +424,7 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
 
     /// Parsing, and checking the disk for fetched attachments, happens here
     /// rather than on the main thread, where packets are delivered.
-    nonisolated private static let parseQueue = DispatchQueue(label: "com.harshmandan.pairfoil.sms-parse", qos: .userInitiated)
+    nonisolated private static let parseQueue = DispatchQueue(label: "com.harshmandan.pairfoil.sms-parse", qos: .utility)
 
     /// Internal so tests can feed messages without a connection.
     func handleBatchMessages(packet: NetworkPacket, deviceId: String) {

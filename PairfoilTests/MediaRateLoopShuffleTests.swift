@@ -194,3 +194,36 @@ struct MediaRateLoopShuffleTests {
         #expect(abs(state.position - 20) < 0.5)
     }
 }
+
+struct NowPlayingRepeatTests {
+    private let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+    private func playing(at elapsed: Double, time: Date) -> MacNowPlaying {
+        var state = MacNowPlaying()
+        state.title = "Song"
+        state.isPlaying = true
+        state.duration = 200
+        state.elapsed = elapsed
+        state.timestamp = time
+        return state
+    }
+
+    @Test func aRepeatWithOnlyANewTimestampIsNotNew() {
+        let old = playing(at: 10, time: start)
+        let new = playing(at: 15, time: start.addingTimeInterval(5))
+        #expect(!NowPlayingReader.differs(new, from: old))
+    }
+
+    @Test func aSeekIsNew() {
+        let old = playing(at: 10, time: start)
+        let new = playing(at: 90, time: start.addingTimeInterval(5))
+        #expect(NowPlayingReader.differs(new, from: old))
+    }
+
+    @Test func aPauseIsNew() {
+        let old = playing(at: 10, time: start)
+        var new = playing(at: 15, time: start.addingTimeInterval(5))
+        new.isPlaying = false
+        #expect(NowPlayingReader.differs(new, from: old))
+    }
+}

@@ -21,7 +21,7 @@ final class PhoneNowPlaying {
     static var isEnabled: Bool { UserDefaults.standard.object(forKey: settingKey) as? Bool ?? true }
 
     private var subscription: AnyCancellable?
-    private var settingObserver: NSObjectProtocol?
+    private var settingObserver: DefaultsKeyObserver?
     private var deviceId: String?
     private var shown: NowPlaying?
     private var shownArt: Data?
@@ -33,13 +33,11 @@ final class PhoneNowPlaying {
         subscription = service.mediaControlPlugin.objectWillChange
             .throttle(for: .milliseconds(200), scheduler: DispatchQueue.main, latest: true)
             .sink { [weak self] _ in self?.update() }
-        // Not queue: .main: a change made on another thread would then wait
-        // for the main thread, and freeze the app if the main thread waited
-        // on that thread.
-        settingObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { [weak self] _ in
-            Task { @MainActor in self?.update() }
+        // Its own setting only: every write anywhere in the app (a battery
+        // report saves one) used to run this. Called back on the main actor
+        // without blocking the thread that wrote.
+        settingObserver = DefaultsKeyObserver(key: Self.settingKey) { [weak self] in
+            self?.update()
         }
     }
 

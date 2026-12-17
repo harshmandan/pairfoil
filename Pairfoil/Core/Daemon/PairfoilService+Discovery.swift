@@ -98,6 +98,12 @@ extension PairfoilService {
     func announceAfterWake() {
         DiscoveryActivityLog.shared.record(.wake)
         isSystemAsleep = false
+        AwayLock.shared.systemWoke()
+        // A call that ended while asleep never said so, and the phone won't
+        // repeat it: its card would stay, and media stay paused.
+        for deviceId in trustStore.pairedDevices.keys {
+            telephonyPlugin.endCalls(on: deviceId)
+        }
         // A wake that leaves the displays off posts screensDidSleep again.
         areDisplaysAsleep = false
         discoverySchedule.reset(.woke)
@@ -110,11 +116,28 @@ extension PairfoilService {
                 try? await Task.sleep(for: .seconds(second - elapsed))
                 elapsed = second
                 guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
+                if second == 4 { dropConnectionsFromAnotherNetwork() }
                 udpDiscovery.broadcastPresence(routine: true)
             }
-            // The poll's first run came at wake, likely before the network.
+            // The poll's first run came at wake, likely before the network,
+            // and tailscaled can take longer still.
+            if isSearching { refreshTailscale() }
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, isRunning, !isSystemAsleep else { return }
             if isSearching { refreshTailscale() }
         }
+    }
+
+    /// Woke on another network, or with a new address: the connections from
+    /// before can't carry anything, but take up to a minute to time out, all
+    /// the while showing the phone as connected and keeping it from being
+    /// dialled again. Closed now, so it is.
+    func dropConnectionsFromAnotherNetwork() {
+        let now = Set(IPv4Interface.list().map(\.address))
+        guard !addressesAtSleep.isEmpty, !addressesAtSleep.isSubset(of: now) else { return }
+        PairfoilLog("[PairfoilService] Woke on another network; reconnecting")
+        for connection in connectedDevices.values { connection.disconnect() }
+        redialPairedDevices()
     }
 
     // MARK: - When to announce
@@ -132,8 +155,13 @@ extension PairfoilService {
         workspace.publisher(for: NSWorkspace.willSleepNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.isSystemAsleep = true
-                self?.updateDiscoveryActivity()
+                guard let self else { return }
+                self.isSystemAsleep = true
+                self.addressesAtSleep = Set(IPv4Interface.list().map(\.address))
+                // A ring doesn't go on through the lid closing and pick up
+                // again on wake.
+                for deviceId in self.trustStore.pairedDevices.keys { CallRinger.shared.stop(deviceId: deviceId) }
+                self.updateDiscoveryActivity()
             }
             .store(in: &activityObservers)
         workspace.publisher(for: NSWorkspace.screensDidSleepNotification)
@@ -168,6 +196,10 @@ extension PairfoilService {
     /// Switching between windows shouldn't announce each time.
     func userOpenedWindow() {
         guard isRunning, Date.now.timeIntervalSince(lastUserLook) > 30 else { return }
+        // Every paired phone connected: nothing to look for, and opening a
+        // window or the menu restarted the search and the Tailscale poll.
+        let paired = trustStore.pairedDevices.keys
+        guard paired.isEmpty || paired.contains(where: { !isDeviceConnected(deviceId: $0) }) else { return }
         refreshDiscovery(thorough: false)
     }
 
@@ -182,6 +214,8 @@ extension PairfoilService {
             discoverySchedule.reset(.networkChanged)
             udpDiscovery.broadcastPresence(routine: true)
             restartAnnouncements()
+            // A phone may be reachable over Tailscale now: poll soon again.
+            if isSearching { setTailscalePolling(true) }
         }
     }
 
@@ -250,7 +284,9 @@ extension PairfoilService {
     /// After a wake or a network change: every paired device with a known
     /// address that isn't connected.
     func redialPairedDevices() {
-        guard isRunning else { return }
+        // Not in Power Nap: the network comes up while the Mac sleeps, and
+        // dialling then leaves the phone holding a socket that goes dead.
+        guard isRunning, !isSystemAsleep else { return }
         for deviceId in trustStore.pairedDevices.keys {
             guard let endpoint = discoveredDeviceEndpoints[deviceId] else { continue }
             redial(deviceId, lastHost: endpoint.host, restart: true)
@@ -273,8 +309,11 @@ extension PairfoilService {
             for second in [0.0, 2, 5, 10, 20, 30, 45, 60] {
                 try? await Task.sleep(for: .seconds(second - elapsed))
                 elapsed = second
-                guard !Task.isCancelled, isRunning, trustStore.isTrusted(deviceId: deviceId),
-                      !isDeviceConnected(deviceId: deviceId) else { break }
+                guard !Task.isCancelled, isRunning, !isSystemAsleep, trustStore.isTrusted(deviceId: deviceId),
+                      !isDeviceConnected(deviceId: deviceId),
+                      // The phone is already connecting to us from there: a
+                      // second handshake would only replace it.
+                      !pendingConnections.keys.contains(where: { $0.hasPrefix("in_\(lastHost):") }) else { break }
                 let endpoint = discoveredDeviceEndpoints[deviceId]
                     ?? (host: lastHost, port: Int(UDPDiscoveryService.defaultPort))
                 connect(to: deviceId, host: endpoint.host, port: endpoint.port)
@@ -298,22 +337,23 @@ extension PairfoilService {
         tailscaleTimer?.cancel()
         tailscaleTimer = nil
         guard poll else { return }
-        // On the main queue: the service is main-actor isolated, so its
-        // handler must run there (Swift 6 traps a main-actor closure called
-        // from a background queue). The handler only reads a setting and
-        // starts the CLI run off the main thread.
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        // Peers come and go as phones sleep or switch networks; a minute keeps
-        // reconnection quick without spawning the CLI constantly.
-        timer.schedule(deadline: .now(), repeating: .seconds(60), leeway: .seconds(10))
-        timer.setEventHandler { [weak self] in
-            // No CLI run every minute for a setting that's off; turning it
-            // on is picked up on the next tick.
-            guard TailscaleDiscovery.isEnabled else { return }
-            Task { @MainActor in self?.refreshTailscale() }
+        // Straight away, then less and less often: each run starts the
+        // Tailscale tool, a large program, and a phone left at home kept it
+        // running every minute all day. A wake, a network change or someone
+        // looking for a phone starts it over at the shortest wait.
+        tailscaleTimer = Task { [weak self] in
+            let waits = [0, 60, 120, 240, 480]
+            var run = 0
+            while !Task.isCancelled {
+                let wait = run < waits.count ? waits[run] : 900
+                run += 1
+                try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(max(10, wait / 10)))
+                guard !Task.isCancelled, let self else { return }
+                // No run for a setting that's off; turning it on is picked up
+                // on the next one.
+                if TailscaleDiscovery.isEnabled { self.refreshTailscale() }
+            }
         }
-        timer.resume()
-        tailscaleTimer = timer
     }
 
     /// Re-reads the tailnet and points discovery at the user's online phones.

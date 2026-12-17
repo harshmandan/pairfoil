@@ -80,17 +80,38 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
             // Catch up silently: a copy made while nobody was connected
             // isn't sent the moment a phone appears.
             lastChangeCount = NSPasteboard.general.changeCount
-            // On the main run loop, so it fires on the main actor.
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.checkPasteboard() }
-            }
-            timer.tolerance = 0.5
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
+            startTimer(every: Self.activeInterval)
         } else if !wanted, let timer {
             timer.invalidate()
             self.timer = nil
         }
+    }
+
+    /// Once a second while someone is using the Mac; every few seconds
+    /// once nobody has touched it for a minute, since nothing is being
+    /// copied then and each check wakes the processor.
+    private static let activeInterval: TimeInterval = 1
+    private static let idleInterval: TimeInterval = 5
+    private static let idleAfter: TimeInterval = 60
+
+    private func startTimer(every interval: TimeInterval) {
+        timer?.invalidate()
+        // On the main run loop, so it fires on the main actor.
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        timer.tolerance = interval / 2
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    private func tick() {
+        checkPasteboard()
+        // Seconds since any keyboard or mouse input.
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                           eventType: CGEventType(rawValue: ~0)!)
+        let interval = idle > Self.idleAfter ? Self.idleInterval : Self.activeInterval
+        if let timer, timer.timeInterval != interval { startTimer(every: interval) }
     }
 
     private func observeAwayIfNeeded() {
@@ -110,6 +131,18 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
                     self.updateMonitoring()
                 }
             }
+        }
+        // A locked screen too: the displays can stay on behind it.
+        let locks: [(String, Bool)] = [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)]
+        awayObservers += locks.map { name, away in
+            DistributedNotificationCenter.default().addObserver(
+                forName: .init(name), object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.isAway != away else { return }
+                        self.isAway = away
+                        self.updateMonitoring()
+                    }
+                }
         }
     }
 

@@ -262,16 +262,18 @@ actor PhoneNFSServer {
         let port = try await rpc.start()
         Task { [weak self] in
             while let self, await self.logActivity() {
-                try? await Task.sleep(for: .seconds(10), tolerance: .seconds(5))
+                // Once a minute: it only logs, and ran all the while a
+                // drive was mounted.
+                try? await Task.sleep(for: .seconds(60), tolerance: .seconds(15))
             }
         }
         return port
     }
 
-    /// Logs what Finder asked for in the last 10 seconds. Returns false once stopped.
+    /// Logs what Finder asked for in the last minute. Returns false once stopped.
     private func logActivity() -> Bool {
         if !stats.isEmpty {
-            PairfoilLog("[NFS] 10 s: \(stats.reads) reads of \(stats.files.count) file(s), served \(stats.servedBytes / 1024) KB, fetched \(stats.fetchedBytes / 1024) KB from the phone, \(stats.listings) listing(s)")
+            PairfoilLog("[NFS] Last minute: \(stats.reads) reads of \(stats.files.count) file(s), served \(stats.servedBytes / 1024) KB, fetched \(stats.fetchedBytes / 1024) KB from the phone, \(stats.listings) listing(s)")
             stats = Stats()
         }
         return !stopped

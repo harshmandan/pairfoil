@@ -234,8 +234,15 @@ chosen in Settings › General › Menu Bar › Menu Style
   system's glass, in a scroll view when it's taller than the screen. Rows
   share the glass cards' hover pills and states.
 
-Both close on a Space change, sleep and a click outside, and start each
-opening with replies closed and long lists folded. The phone's status
+Only the chosen style is built, ahead of its first opening, and nothing in
+it ticks, scans or searches while it's closed (`\.isOffScreen`). What both
+do is written once: `MenuModel` (tabs, the phone shown, dropping files,
+opening and closing), `MenuSections` (messages and notifications) and
+`MenuQuickActions`. Each style only draws it.
+
+Both close on a Space change, sleep, a click outside and another app
+coming to the front, and start each opening with replies closed and long
+lists folded. The phone's status
 shows as separate stats or as one ring (`pairfoil_menu_status_style`).
 
 The two menus and the main window show the same states (loading, empty,
@@ -256,8 +263,8 @@ and each phone's Photos page in the main window
 (`Plugins/Sftp/RecentPhotos/`, `UI/MenuBar/PopoverPhotos.swift`,
 `UI/Photos/`). KDE Connect has no packet for a camera roll.
 
-- **Gates.** Off until Settings › General › Menu Bar › "Show your phone's
-  photos in the menu bar and window" is on (the
+- **Gates.** Off until Settings › General › Menu Bar › "Show Recent
+  Photos" is on (the
   stored key is still `pairfoil_menubar_recent_photos`). Only while the
   phone is connected and its `sftp` plugin switch is on; the sidebar's
   Photos row follows both. Over Tailscale both wait for a "Load Anyway",

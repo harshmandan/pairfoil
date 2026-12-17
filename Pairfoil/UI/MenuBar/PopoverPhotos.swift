@@ -232,6 +232,8 @@ private struct PhotoThumb: View {
     let thumbnail: URL?
     let show: () -> Void
     var photos = RecentPhotos.shared
+    /// For its shape. Held here, as the cache may drop it.
+    @State private var loaded: Thumbnail?
 
     var body: some View {
         Button(action: show) {
@@ -247,6 +249,7 @@ private struct PhotoThumb: View {
         .contextMenu { PhotoMenu(photo: photo, deviceId: deviceId, show: show) }
         .help(Text("\(photo.name), \(photo.modified.formatted(date: .abbreviated, time: .shortened))"))
         .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
+        .task(id: thumbnail) { loaded = await ThumbnailImages.load(thumbnail) }
     }
 
     @ViewBuilder private var badge: some View {
@@ -268,7 +271,7 @@ private struct PhotoThumb: View {
     /// photo is for that, within reason for a panorama.
     private var width: CGFloat {
         let size = PopoverRecentPhotos.thumbnailSize
-        guard let thumbnail, let image = ThumbnailImages.image(at: thumbnail),
+        guard let image = ThumbnailImages.shown(loaded, at: thumbnail)?.image,
               image.size.height > 0 else { return size }
         return min(max(size * image.size.width / image.size.height, size * 0.45), size * 2.2).rounded()
     }

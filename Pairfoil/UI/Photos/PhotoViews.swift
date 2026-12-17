@@ -141,15 +141,6 @@ enum ThumbnailImages {
         return cached(at: url) ?? keep(read.image, read.videoDuration, at: url, ifStill: started)
     }
 
-    /// The image, read here and now if it isn't in memory. For the menu's
-    /// strip, whose tiles need its shape to lay out; there it has been
-    /// loaded already unless the cache dropped it.
-    static func image(at url: URL) -> NSImage? {
-        if let thumbnail = cached(at: url) { return thumbnail.image }
-        guard let read = decode(url) else { return nil }
-        return keep(read.image, read.videoDuration, at: url, ifStill: generation).image
-    }
-
     /// Everything, as on unpair or when memory runs short.
     static func removeAll() {
         generation += 1

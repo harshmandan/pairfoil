@@ -210,7 +210,6 @@ private struct PhotoGalleryView: View {
     private func cell(_ photo: PhonePhoto) -> some View {
         GalleryCell(frames: cellFrames, isOpen: viewing == photo || movingPhoto == photo,
                     photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
-                    isSelecting: !gallery.selection.isEmpty,
                     isFocused: isGridFocused && gallery.selection.focus == photo)
             .id(photo)
             .onAppear { gallery.cellAppeared(photo) }
@@ -569,8 +568,6 @@ private struct GalleryCell: View {
     let photo: PhonePhoto
     let gallery: PhotoGallery
     let isSelected: Bool
-    /// Something is selected: every photo shows its ring.
-    let isSelecting: Bool
     let isFocused: Bool
     @State private var thumbnail: URL?
 

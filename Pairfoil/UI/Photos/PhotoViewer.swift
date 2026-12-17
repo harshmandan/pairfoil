@@ -39,25 +39,12 @@ struct PhotoViewer: View {
     @State private var panAtStart: CGSize = .zero
     /// Where a pinch began: the photo grows from there, not its middle.
     @State private var zoomAnchor: UnitPoint = .center
-    /// Two-finger swipes on the trackpad, sideways, step through photos.
-    @State private var swipe = SwipeTracker()
-    /// The side the next photo slides in from, as a carousel.
-    @State private var slideFrom: Edge = .trailing
+    /// The photo the carousel is on, as it scrolls.
+    @State private var current: PhonePhoto?
 
     var body: some View {
         ZStack {
-            PhotoSlide(photo: photo, deviceId: deviceId, library: library)
-                .scaleEffect(zoom, anchor: zoomAnchor)
-                .offset(pan)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(zoom > 1 ? 0 : 16)
-                .clipped()
-                .contentShape(.rect)
-                .gesture(magnify.simultaneously(with: drag))
-                .onTapGesture(count: 2) { toggleZoom() }
-                // Each photo its own view, so stepping slides the next one in.
-                .id(photo)
-                .transition(.push(from: slideFrom))
+            carousel
                 // Zoomed, the photo runs up under the toolbar, as Photos'.
                 .ignoresSafeArea(edges: zoom > 1 ? .top : [])
                 .overlay(alignment: .top) { ToolbarBlurBand(isOn: zoom > 1) }
@@ -68,10 +55,9 @@ struct PhotoViewer: View {
             }
             .padding(.horizontal, 12)
         }
-        // The pages' neutral grey: the window's own colour takes a tint
-        // from the wallpaper, which showed blue around the photo.
         // Grows from the photo's place in the grid, the page dimming in
-        // behind it, and shrinks back there on closing.
+        // behind it, and shrinks back there on closing. The pages' neutral
+        // grey: the window's own colour takes a tint from the wallpaper.
         .modifier(GrowFrom(rect: gridFrame(photo), size: size, isPresented: isPresented))
         .background(Color.pageBackground.opacity(isPresented ? 1 : 0))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -80,23 +66,55 @@ struct PhotoViewer: View {
         .focused($isFocused)
         .focusEffectDisabled()
         .onAppear {
+            current = photo
             withAnimation(.spring(duration: 0.35, bounce: 0.1)) { isPresented = true }
             isFocused = true
-            swipe.start { offset in _ = step(offset) }
         }
-        .onChange(of: photo) {
-            // The handler sees this photo, not the one shown when it began.
-            swipe.onSwipe = { offset in _ = step(offset) }
-        }
-        .onChange(of: zoom) { swipe.isZoomed = zoom > 1 }
         .onKeyPress(.leftArrow) { step(-1) }
         .onKeyPress(.rightArrow) { step(1) }
         .onKeyPress(.space) { dismiss(); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
         // Escape reaches here whatever holds the focus.
         .onExitCommand(perform: dismiss)
-        .onChange(of: photo) { resetZoom() }
-        .onDisappear { swipe.stop() }
+    }
+
+    /// Every photo side by side, one page each, as a carousel: a two-finger
+    /// swipe moves them with the fingers and settles on the next, the
+    /// arrows scroll to it. Lazy, so only the ones on screen are fetched.
+    private var carousel: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(photos) { item in
+                    let isShown = item == photo
+                    PhotoSlide(photo: item, deviceId: deviceId, library: library)
+                        .scaleEffect(isShown ? zoom : 1, anchor: zoomAnchor)
+                        .offset(isShown ? pan : .zero)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(isShown && zoom > 1 ? 0 : 16)
+                        .containerRelativeFrame([.horizontal, .vertical])
+                        .clipped()
+                        .id(item)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $current)
+        .scrollIndicators(.never)
+        // Zoomed, the fingers move the photo, not to the next one.
+        .scrollDisabled(zoom > 1)
+        .contentShape(.rect)
+        .gesture(magnify.simultaneously(with: drag))
+        .onTapGesture(count: 2) { toggleZoom() }
+        // The page settled on another photo: it's the one shown now.
+        .onChange(of: current) {
+            guard let current, current != photo else { return }
+            resetZoom()
+            select(current)
+        }
+        .onChange(of: photo) {
+            if current != photo { current = photo }
+        }
     }
 
     /// The photo's name and when it was taken in the middle of the toolbar,
@@ -226,9 +244,8 @@ struct PhotoViewer: View {
 
     private func step(_ offset: Int) -> KeyPress.Result {
         guard let next = target(offset) else { return .ignored }
-        // The next photo slides in from its side, as a carousel.
-        slideFrom = offset > 0 ? .trailing : .leading
-        withAnimation(.easeInOut(duration: 0.28)) { select(next) }
+        // Scrolls the carousel there, so it slides as a swipe does.
+        withAnimation(.easeInOut(duration: 0.3)) { current = next }
         return .handled
     }
 
@@ -368,57 +385,3 @@ private struct GrowFrom: ViewModifier {
 }
 
 
-/// Two-finger swipes sideways on the trackpad, seen through the window's
-/// scroll events: SwiftUI has no swipe gesture on the Mac. One step per
-/// swipe, not per event, and not while the photo is zoomed (then the
-/// fingers move it).
-@MainActor
-final class SwipeTracker {
-    var onSwipe: (Int) -> Void = { _ in }
-    var isZoomed = false
-    private var monitor: Any?
-    private var travel: CGFloat = 0
-    private var stepped = false
-    private static let distance: CGFloat = 60
-
-    func start(_ onSwipe: @escaping (Int) -> Void) {
-        self.onSwipe = onSwipe
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            // Only plain values cross into the main actor; the event stays here.
-            let precise = event.hasPreciseScrollingDeltas
-            let phase = event.phase.rawValue
-            let (dx, dy) = (event.scrollingDeltaX, event.scrollingDeltaY)
-            let consumed = MainActor.assumeIsolated {
-                self?.handle(precise: precise, phase: NSEvent.Phase(rawValue: phase), dx: dx, dy: dy) ?? false
-            }
-            return consumed ? nil : event
-        }
-    }
-
-    func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-
-    /// Whether the event was a sideways swipe, used up here.
-    private func handle(precise: Bool, phase: NSEvent.Phase, dx: CGFloat, dy: CGFloat) -> Bool {
-        guard precise, !isZoomed else { return false }
-        if phase == .began {
-            travel = 0
-            stepped = false
-        }
-        guard abs(dx) > abs(dy) || travel != 0 else { return false }
-        if phase == .changed || phase == .began {
-            travel += dx
-            if !stepped, abs(travel) > Self.distance {
-                stepped = true
-                // Fingers moving left bring in the next (older) photo.
-                onSwipe(travel < 0 ? 1 : -1)
-            }
-        }
-        if phase == .ended || phase == .cancelled { travel = 0 }
-        // The momentum after a swipe is the swipe's too.
-        return true
-    }
-}

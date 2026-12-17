@@ -32,6 +32,15 @@ import ScreenCaptureKit
                 try await render(MainWindowView(appModel: .mock(), initialSection: section),
                                  size: windowSize, dark: dark, to: dir.appendingPathComponent("main-\(section.rawValue)-\(suffix).png"))
             }
+            // A photo shown large, the third of the demo album.
+            RecentPhotos.shared.showDemo(for: "mock_phone", count: 8)
+            let demo = RecentPhotos.shared.gallery(for: "mock_phone").photos
+            if demo.count > 2 {
+                try await render(PhotoViewer(photos: demo, photo: demo[2], deviceId: "mock_phone", select: { _ in },
+                                             close: {}),
+                                 size: CGSize(width: 900, height: 600), dark: dark,
+                                 to: dir.appendingPathComponent("main-viewer-\(suffix).png"))
+            }
             // The toolbar's backing once a page is scrolled.
             try await render(MainWindowView(appModel: .mock(), initialSection: .overview)
                                 .environment(\.showsScrolledEdge, true),

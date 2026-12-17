@@ -148,13 +148,13 @@ struct GlassMenuRoot: View {
         // (the title, then ⋯): Notification Center draws none either.
         .focusEffectDisabled()
         .background {
-            // The blur is the panel's own AppKit root view, shaped to the
-            // cards (see GlassMenuController): from inside SwiftUI's layers a
+            // The blur is the panel's own AppKit content view (see
+            // GlassMenuController): from inside SwiftUI's layers a
             // behind-window blur draws no blur at all.
-            Color.clear
             // A click on the halo, outside every card, closes the menu.
-            .contentShape(.rect)
-            .onTapGesture(perform: actions.close)
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture(perform: actions.close)
         }
     }
 

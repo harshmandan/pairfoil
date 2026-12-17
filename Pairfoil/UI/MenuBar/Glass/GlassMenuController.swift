@@ -128,7 +128,21 @@ final class GlassMenuController: NSObject {
                 let command = note.object as? String
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    if command == "end" {
+                    if command == "layers" {
+                        func dump(_ layer: CALayer, _ depth: Int) {
+                            var line = String(repeating: "  ", count: depth) + String(describing: type(of: layer))
+                            line += " name=\(layer.name ?? "-") opacity=\(layer.opacity) bg=\(String(describing: layer.backgroundColor)) compositing=\(String(describing: layer.compositingFilter))"
+                            if let filters = layer.filters { line += " filters=\(filters)" }
+                            for filter in layer.filters ?? [] {
+                                if let object = filter as? NSObject {
+                                    line += " [\(object.value(forKey: "name") ?? "?") radius=\(String(describing: object.value(forKey: "inputRadius")))]"
+                                }
+                            }
+                            PairfoilLog("[Layers] " + line)
+                            for sub in layer.sublayers ?? [] { dump(sub, depth + 1) }
+                        }
+                        if let layer = self.halo?.layer { dump(layer, 0) }
+                    } else if command == "end" {
                         self.state.scrollToEndRequests += 1
                     } else if command == "open" {
                         // The same path as a click on the icon.
@@ -189,33 +203,22 @@ final class GlassMenuController: NSObject {
         let host = NSHostingView(rootView: root)
         // The controller sizes the window; the stack only reports its height.
         host.sizingOptions = []
-        // The blur sits behind the SwiftUI stack as its sibling, in a plain
-        // container: from inside SwiftUI's layers a behind-window blur draws
-        // no blur at all, and as the stack's parent its mask (the cards'
-        // shapes) would clip the stack too.
-        let container = NSView()
+        // The blur is the window's content view, the stack inside it, as
+        // Notification Center blurs its whole column with soft edges: its
+        // soft mask fades the blur only there, not on a subview, and from
+        // inside SwiftUI's layers a behind-window blur draws none at all.
+        // The mask's fade lies in the margin round the cards, so it never
+        // fades the stack itself.
         let halo = HaloBackdrop.makeEffectView(feather: GlassMenuRoot.haloMargin, topFeather: GlassMenuRoot.topInset)
-        halo.cardShapes = []
+        halo.cardShapes = nil
         self.halo = halo
-        for view in [halo, host] as [NSView] {
-            view.frame = container.bounds
-            view.autoresizingMask = [.width, .height]
-            container.addSubview(view)
-        }
-        panel.contentView = container
+        host.frame = halo.bounds
+        host.autoresizingMask = [.width, .height]
+        halo.addSubview(host)
+        panel.contentView = halo
         panel.onCancel = { [weak self] in self?.close() }
         observeHeight()
-        observeCardShapes()
         return panel
-    }
-
-    /// The blur follows the cards as they come, go and scroll.
-    private func observeCardShapes() {
-        withObservationTracking {
-            halo?.cardShapes = state.cardShapes
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.observeCardShapes() }
-        }
     }
 
     /// Keeps the open window as tall as the stack as cards come and go.

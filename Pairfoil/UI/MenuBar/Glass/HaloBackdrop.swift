@@ -12,9 +12,9 @@ import AppKit
 import SwiftUI
 
 struct HaloBackdrop: View {
-    /// The mask's peak. Keep it at 1: macOS blurs behind a window only
-    /// where its mask is fully opaque, and below that draws the tint alone,
-    /// with the desktop sharp through it.
+    /// The mask's peak. A soft mask fades the blur itself, not only its
+    /// tint, but only on the window's own content view: on a subview, the
+    /// fading edge drew the tint over a sharp desktop.
     static let strength: CGFloat = 1
 
     /// How far the blur fades out at the sides and the bottom.
@@ -82,34 +82,76 @@ final class FeatheredEffectView: NSVisualEffectView {
     /// grey band over a sharp desktop.
     var cardShapes: [GlassCardShape]? { didSet { if cardShapes != oldValue { updateMask() } } }
     private var maskedSize: CGSize = .zero
-    /// How far the column's blur reaches past the cards, its corners, and
-    /// where it stops above the window's bottom, under the bottom bar.
-    static let columnMargin: CGFloat = 14
-    static let columnRadius: CGFloat = 30
-    static let columnBottomGap: CGFloat = 8
 
     override func layout() {
         super.layout()
         if bounds.size != maskedSize { updateMask() }
+        lighten()
+    }
+
+    // AppKit sets the material's layers in its own update: lightened
+    // after it, or it puts them back.
+    override func updateLayer() {
+        super.updateLayer()
+        lighten()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        lighten()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsLayout = true
+    }
+
+    /// Notification Center's backdrop is light: the desktop softly blurred,
+    /// its shapes still there, under a faint grey. Every public material
+    /// blurs at a radius of 30 under a half-grey fill, which reads as a
+    /// solid grey box. The material's own layers are named ("backdrop",
+    /// "fill", "tone"), not public API: if they change, nothing here
+    /// matches and the material draws as it always has.
+    static let blurRadius: CGFloat = 5
+    /// The material also boosts colour behind it, which turned a blue
+    /// desktop bluer; 1 leaves colours as they are.
+    static let saturation: CGFloat = 1
+    static let fillOpacity: Float = 0.35
+    static let toneOpacity: Float = 0
+
+    private func lighten() {
+        guard let material = layer?.sublayers?.first(where: { $0.name?.hasPrefix("kCUIVariant") == true }) else { return }
+        for sublayer in material.sublayers ?? [] {
+            switch sublayer.name {
+            case "backdrop":
+                if (sublayer.value(forKeyPath: "filters.gaussianBlur.inputRadius") as? CGFloat) != Self.blurRadius {
+                    sublayer.setValue(Self.blurRadius, forKeyPath: "filters.gaussianBlur.inputRadius")
+                }
+                if (sublayer.value(forKeyPath: "filters.colorSaturate.inputAmount") as? CGFloat) != Self.saturation {
+                    sublayer.setValue(Self.saturation, forKeyPath: "filters.colorSaturate.inputAmount")
+                }
+            case "fill":
+                sublayer.opacity = Self.fillOpacity
+            case "tone":
+                sublayer.opacity = Self.toneOpacity
+            default:
+                break
+            }
+        }
     }
 
     private func updateMask() {
         maskedSize = bounds.size
         guard bounds.width > 0, bounds.height > 0 else { return }
         if let cardShapes {
-            // One rounded area round all the cards, the headers and gaps
-            // between them too, as Notification Center blurs its whole
-            // column: blurring only the cards left the headers on a sharp
-            // desktop. Flipped: the cards report frames from the top.
-            let size = bounds.size
-            maskImage = NSImage(size: size, flipped: true) { _ in
-                guard let union = cardShapes.map(\.rect).reduce(nil, { $0?.union($1) ?? $1 }) else { return true }
-                let margin = Self.columnMargin
-                let rect = NSRect(x: union.minX - margin, y: union.minY - margin,
-                                  width: union.width + margin * 2,
-                                  height: max(size.height - Self.columnBottomGap, union.maxY + margin) - (union.minY - margin))
+            // Each card's own shape, as Notification Center blurs under its
+            // cards; the space round them only dims (GlassMenuRoot), since a
+            // blur area ends in a hard line. Flipped: frames come from the top.
+            maskImage = NSImage(size: bounds.size, flipped: true) { _ in
                 NSColor.black.setFill()
-                NSBezierPath(roundedRect: rect, xRadius: Self.columnRadius, yRadius: Self.columnRadius).fill()
+                for shape in cardShapes {
+                    NSBezierPath(roundedRect: shape.rect, xRadius: shape.radius, yRadius: shape.radius).fill()
+                }
                 return true
             }
             return

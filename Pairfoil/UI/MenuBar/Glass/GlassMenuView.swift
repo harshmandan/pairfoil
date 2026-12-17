@@ -16,6 +16,10 @@ import SwiftUI
 /// What the menu's window tells the stack, and the other way round.
 @MainActor @Observable
 final class GlassMenuState {
+    /// The classic menu fits on screen without scrolling, and a count of
+    /// its resizes, so its scroll view can go back to the top.
+    var classicFits = true
+    var classicResizes = 0
     /// Goes up each time the menu opens, so the stack reads the clipboard
     /// and looks for new photos then, as the popover did.
     var openings = 0

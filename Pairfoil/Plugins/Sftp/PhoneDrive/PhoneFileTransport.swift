@@ -128,14 +128,26 @@ actor SFTPTransport: PhoneFileTransport {
 
         let plugin = plugin, deviceId = deviceId
         let task = Task { () throws -> (SFTPClient, [(path: String, name: String)]) in
-            let credentials = try await plugin.requestCredentials(deviceId: deviceId)
+            var credentials = try await plugin.requestCredentials(deviceId: deviceId)
             let pinKey = Self.hostKeyDefaultsKey(deviceId)
-            let client = try await SFTPClient.connect(
-                host: credentials.address, port: credentials.port,
-                user: credentials.user, password: credentials.password,
-                checkHostKey: { Self.checkPinnedHostKey($0, pinKey: pinKey) }
-            )
-            return (client, credentials.volumes)
+            func connect(_ credentials: SftpPlugin.Credentials) async throws -> SFTPClient {
+                try await SFTPClient.connect(
+                    host: credentials.address, port: credentials.port,
+                    user: credentials.user, password: credentials.password,
+                    checkHostKey: { Self.checkPinnedHostKey($0, pinKey: pinKey) }
+                )
+            }
+            do {
+                return (try await connect(credentials), credentials.volumes)
+            } catch SSHError.authenticationFailed {
+                // A newer answer replaced this password (the phone makes one
+                // each time it starts its server): once more with the newest.
+                try await Task.sleep(for: .seconds(1.5))
+                guard let newest = plugin.latestCredentials(deviceId: deviceId),
+                      newest.password != credentials.password else { throw SSHError.authenticationFailed }
+                credentials = newest
+                return (try await connect(credentials), credentials.volumes)
+            }
         }
         let waiting = Task { try await task.value.0 }
         connecting = waiting

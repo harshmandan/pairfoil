@@ -482,9 +482,15 @@ private struct ActionPill: ViewModifier {
 struct ActionsCutout: ViewModifier {
     let isOn: Bool
     let width: CGFloat
+    /// Keeps the mask on and only shows the cutout under the pointer. In
+    /// the classic menu's vibrant material, a mask that came and went
+    /// changed how the text drew, which flashed on hover.
+    var keepsMask = false
+    var height: CGFloat = 22
+    var offset: CGFloat = 4
 
     func body(content: Content) -> some View {
-        if isOn {
+        if isOn || keepsMask {
             content.mask {
                 Rectangle()
                     .overlay(alignment: .bottomTrailing) {
@@ -493,9 +499,10 @@ struct ActionsCutout: ViewModifier {
                                 .frame(width: 28)
                             Rectangle()
                         }
-                        .frame(width: width + 28, height: 22)
-                        .offset(y: 4)
+                        .frame(width: width + 28, height: height)
+                        .offset(y: offset)
                         .blendMode(.destinationOut)
+                        .opacity(isOn ? 1 : 0)
                     }
                     .compositingGroup()
             }

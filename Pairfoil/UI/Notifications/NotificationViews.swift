@@ -136,11 +136,14 @@ struct InlineReplyField: View {
 
     var body: some View {
         if isCompact {
-            // A macOS banner's reply: the field, and a wide Send under it.
+            // A macOS banner's reply: the field, and Cancel and Send under it.
             VStack(spacing: 8) {
                 compactField
-                sendButton
-                    .disabled(!canSend)
+                HStack(spacing: 8) {
+                    wideButton("Cancel", action: onCancel)
+                    wideButton("Send", action: send)
+                        .disabled(!canSend)
+                }
             }
             .controlSize(.large)
             // Once it's in the window: set while the card was still
@@ -155,12 +158,12 @@ struct InlineReplyField: View {
     }
 
     /// Wide, in Liquid Glass where macOS has it.
-    @ViewBuilder private var sendButton: some View {
-        let label = Text("Send").frame(maxWidth: .infinity)
+    @ViewBuilder private func wideButton(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        let label = Text(title).frame(maxWidth: .infinity)
         if #available(macOS 26.0, *) {
-            Button(action: send) { label }.buttonStyle(.glass)
+            Button(action: action) { label }.buttonStyle(.glass)
         } else {
-            Button(action: send) { label }.buttonStyle(.bordered)
+            Button(action: action) { label }.buttonStyle(.bordered)
         }
     }
 

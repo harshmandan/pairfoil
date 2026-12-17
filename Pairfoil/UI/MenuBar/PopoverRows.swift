@@ -18,6 +18,8 @@ private struct RowTitleLine: View {
     var chip: PhoneChip.Info?
     /// Hidden while the row's × sits over where the time is.
     var hidesDate = false
+    /// Unread: a blue dot after the name.
+    var isUnread = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -25,6 +27,12 @@ private struct RowTitleLine: View {
                 .font(PopoverMetrics.titleFont)
                 .lineLimit(1)
                 .layoutPriority(1)
+            if isUnread {
+                Circle()
+                    .fill(.tint)
+                    .frame(width: 7, height: 7)
+                    .accessibilityHidden(true)
+            }
             if let chip {
                 PhoneChip(info: chip)
             }
@@ -79,18 +87,9 @@ struct PopoverMessageRow: View {
                 HStack(alignment: .center, spacing: 10) {
                     GlassAvatarView(avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
                                     badge: .messages, size: PopoverMetrics.iconSize)
-                        // Unread at the leading edge, as the window's list.
-                        .overlay(alignment: .leading) {
-                            if item.isUnread {
-                                Circle()
-                                    .fill(.tint)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: -9)
-                                    .accessibilityHidden(true)
-                            }
-                        }
                     VStack(alignment: .leading, spacing: 1) {
-                        RowTitleLine(title: item.title, date: item.date, chip: chip, hidesDate: showsDismiss)
+                        RowTitleLine(title: item.title, date: item.date, chip: chip, hidesDate: showsDismiss,
+                                     isUnread: item.isUnread)
                         // Two lines, as a macOS banner shows a message;
                         // three when the second is blank.
                         Text(GlassNotificationCard.trimmed(item.snippet))
@@ -101,7 +100,7 @@ struct PopoverMessageRow: View {
                     }
                     // As the glass cards: the text fades out where the
                     // actions sit over it.
-                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
+                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth, keepsMask: true, height: 26, offset: 0))
                 }
             }
             // The actions over the row's bottom right on hover, as the glass
@@ -147,6 +146,7 @@ struct PopoverMessageRow: View {
                 .transition(.identity)
             }
         }
+        .modifier(PopoverReplyCard(isOn: isReplying?.wrappedValue ?? false))
     }
 
     @State private var actionsWidth: CGFloat = 0
@@ -238,7 +238,7 @@ struct PopoverNotificationRow: View {
                             .lineLimit(GlassNotificationCard.previewLines(subtitle))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
+                    .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth, keepsMask: true, height: 26, offset: 0))
                 }
             }
             // As the message row: the actions over the bottom right on hover.
@@ -277,6 +277,7 @@ struct PopoverNotificationRow: View {
                 .transition(.identity)
             }
         }
+        .modifier(PopoverReplyCard(isOn: isReplying?.wrappedValue ?? false))
     }
 
     @State private var actionsWidth: CGFloat = 0
@@ -362,23 +363,28 @@ struct PopoverHoverButton: View {
 struct PopoverDismissButton: View {
     static let size: CGFloat = 20
     let action: () -> Void
+    /// The classic menu's × is a plain blurred circle, not glass.
+    @Environment(\.menuIsClassic) private var isClassic
+    @State private var isHovering = false
 
     var body: some View {
         let label = Image(systemName: "xmark")
             .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(isClassic ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
             .frame(width: Self.size, height: Self.size)
             .contentShape(.circle)
         Group {
-            if #available(macOS 26.0, *) {
+            if #available(macOS 26.0, *), !isClassic {
                 Button(action: action) { label }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
             } else {
+                // As the hover pills: a see-through grey, darker on hover.
                 Button(action: action) { label }
                     .buttonStyle(.plain)
-                    .background(.regularMaterial, in: .circle)
-                    .overlay(Circle().strokeBorder(.separator, lineWidth: 0.5))
+                    .background(Color.primary.opacity(isHovering ? 0.2 : 0.13), in: .circle)
+                    .onHover { isHovering = $0 }
+                    .animation(.easeOut(duration: 0.12), value: isHovering)
             }
         }
         .help("Dismiss on the phone")

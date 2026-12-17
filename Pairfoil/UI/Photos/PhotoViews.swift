@@ -33,30 +33,33 @@ struct PhotoImage: View {
 }
 
 /// A video's length on its thumbnail, as Photos shows it: small white
-/// digits in the bottom-trailing corner. Nothing until the thumbnail is
+/// digits in the bottom-trailing corner, the camera above them. Nothing until the thumbnail is
 /// made, as the placeholder already says it's a video.
 struct VideoDurationBadge: View {
     let url: URL?
 
-    /// A camera at the bottom leading corner and the length at the trailing
-    /// one, as Photos marks a video. Placed over the whole tile.
+    /// A camera at the top trailing corner and the length at the bottom
+    /// trailing one, each on its own line, so a narrow (portrait) tile
+    /// doesn't wrap the length. Placed over the whole tile.
     var body: some View {
         if let url, ThumbnailImages.image(at: url) != nil {
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
+            VStack(alignment: .trailing, spacing: 0) {
                 Image(systemName: "video.fill")
                     .font(.system(size: 9, weight: .semibold))
-                Spacer(minLength: 4)
+                Spacer(minLength: 0)
                 if let seconds = ThumbnailImages.videoDuration(at: url) {
                     Text(verbatim: VideoDuration.text(seconds))
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.6), radius: 1.5, y: 0.5)
             .padding(.horizontal, 5)
-            .padding(.vertical, 3)
-            .frame(maxHeight: .infinity, alignment: .bottom)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             .accessibilityHidden(true)
         }
     }

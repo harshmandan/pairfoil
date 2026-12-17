@@ -108,7 +108,8 @@ struct PopoverSectionHeader<Accessory: View>: View {
         }
         .lineLimit(1)
         .padding(.horizontal, PopoverMetrics.textInset)
-        .padding(.bottom, 2)
+        // Room between the title and a hovered first row's highlight.
+        .padding(.bottom, 6)
     }
 
     @ViewBuilder private var titleView: some View {
@@ -146,6 +147,7 @@ extension PopoverSectionHeader where Accessory == EmptyView {
 extension EnvironmentValues {
     /// The row is a menu item: it highlights in the accent colour.
     @Entry var popoverRowIsMenuItem = false
+    @Entry var popoverRowInHighlightedCard = false
     /// The pointer is on a section: its header shows its link.
     @Entry var popoverSectionHovered = false
 }
@@ -218,6 +220,9 @@ struct PopoverRow<Content: View, Trailing: View>: View {
     /// as a menu's; the rest of the content a light grey, so the menu isn't
     /// blue all over.
     @Environment(\.popoverRowIsMenuItem) private var isMenuItem
+    /// The row is in a card that's highlighted as a whole (a reply open
+    /// under it), so it doesn't highlight again on its own.
+    @Environment(\.popoverRowInHighlightedCard) private var inCard
 
     private var isFocused: Bool {
         popoverFocus.map { $0.wrappedValue == .row(focusID) } ?? hasOwnFocus
@@ -227,9 +232,14 @@ struct PopoverRow<Content: View, Trailing: View>: View {
         isHighlighted && isMenuItem ? AnyShapeStyle(.white) : AnyShapeStyle(.primary)
     }
 
-    private var fill: AnyShapeStyle {
-        guard isHighlighted else { return AnyShapeStyle(.clear) }
-        return isMenuItem ? AnyShapeStyle(PopoverMetrics.highlight) : AnyShapeStyle(.primary.opacity(0.08))
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// One colour that only fades in and out. Switching between styles of
+    /// different kinds (clear, then a tint of primary) can't be animated,
+    /// and drew full white for a frame when the row's hover animated.
+    private var fill: Color {
+        if isMenuItem { return PopoverMetrics.highlight }
+        return colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07)
     }
 
     /// Focus is drawn as hover is, so keyboard users see where they are.
@@ -256,6 +266,7 @@ struct PopoverRow<Content: View, Trailing: View>: View {
         .background {
             RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
                 .fill(fill)
+                .opacity(isHighlighted && !inCard ? 1 : 0)
         }
         .padding(.horizontal, PopoverMetrics.highlightInset)
         .contentShape(.rect)
@@ -450,5 +461,23 @@ struct OptionalShortcut: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A row with its reply open: the row, the field and its buttons as one
+/// highlighted card, in the hover's grey.
+struct PopoverReplyCard: ViewModifier {
+    let isOn: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.popoverRowInHighlightedCard, isOn)
+            .background {
+                RoundedRectangle(cornerRadius: Metrics.Radius.menuItem, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.07))
+                    .opacity(isOn ? 1 : 0)
+                    .padding(.horizontal, PopoverMetrics.highlightInset)
+            }
     }
 }

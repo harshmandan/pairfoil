@@ -32,6 +32,10 @@ import ScreenCaptureKit
                 try await render(MainWindowView(appModel: .mock(), initialSection: section),
                                  size: windowSize, dark: dark, to: dir.appendingPathComponent("main-\(section.rawValue)-\(suffix).png"))
             }
+            // The toolbar's backing once a page is scrolled.
+            try await render(MainWindowView(appModel: .mock(), initialSection: .overview)
+                                .environment(\.showsScrolledEdge, true),
+                             size: windowSize, dark: dark, to: dir.appendingPathComponent("main-scrolled-\(suffix).png"))
             if let phone = PairfoilAppModel.mock().connectedDevices.first(where: { $0.id == "mock_phone" }) {
                 try await render(MessagesPane(device: phone, startsComposing: true), size: CGSize(width: 820, height: 560),
                                  dark: dark, to: dir.appendingPathComponent("messages-compose-\(suffix).png"))

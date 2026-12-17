@@ -72,46 +72,46 @@ struct PageTitle<Subtitle: View>: View {
 }
 
 extension View {
-    /// On a page's scroll view: once it's scrolled, a soft blur under the
-    /// toolbar, fading out downward, so what passes beneath the page's
-    /// header doesn't read through it. Nothing at the top, as native apps.
-    /// The system's own scroll edge effect didn't show on these pages.
+    /// On a page's scroll view: once it's scrolled, the toolbar's backing
+    /// and hairline, as macOS shows them; nothing at the top of the page.
     func pageScrollEdge() -> some View {
         modifier(PageScrollEdge())
     }
 }
 
+extension EnvironmentValues {
+    /// Screenshots: draws the toolbar's backing as if the page were
+    /// scrolled, since a capture can't scroll.
+    @Entry var showsScrolledEdge = false
+}
+
 private struct PageScrollEdge: ViewModifier {
     @State private var isScrolled = false
+    @Environment(\.showsScrolledEdge) private var showsScrolledEdge
 
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
                 isScrolled = scrolled
             }
-            .overlay(alignment: .top) { ToolbarBlurBand(isOn: isScrolled) }
+            .overlay(alignment: .top) { ToolbarBlurBand(isOn: isScrolled || showsScrolledEdge) }
     }
 }
 
-/// A soft blur under the toolbar, fading out downward: what passes under
-/// the page's header reads through it softly rather than sharp.
+/// The toolbar's backing once content scrolls under it, drawn as macOS
+/// draws it: the bar material the full height of the toolbar, a hairline
+/// at its foot, nothing at the top of the page. (The system's own scroll
+/// edge effect didn't show on these pages.)
 struct ToolbarBlurBand: View {
     let isOn: Bool
-    /// How far below the toolbar the blur fades out.
-    var fade: CGFloat = 24
 
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
                 Rectangle()
                     .fill(.bar)
-                    .mask {
-                        LinearGradient(stops: [.init(color: .black, location: 0),
-                                               .init(color: .black, location: 0.55),
-                                               .init(color: .clear, location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .frame(height: proxy.safeAreaInsets.top + fade)
+                    .frame(height: proxy.safeAreaInsets.top)
+                    .overlay(alignment: .bottom) { Divider() }
                 Spacer(minLength: 0)
             }
             .ignoresSafeArea(edges: .top)

@@ -190,10 +190,7 @@ struct AddPhoneSheet: View {
                 DeviceHero(type: phone?.deviceType ?? .phone, isActive: true)
             }
             if let key = phone?.pairingVerificationKey {
-                VerificationKeyView(key: key, deviceName: name)
-                    .padding(12)
-                    .frame(maxWidth: 360)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                VerificationKeyTile(key: key, deviceName: name, maxWidth: 360)
             }
             HStack(spacing: 8) {
                 // The text beside it says what's being waited for.

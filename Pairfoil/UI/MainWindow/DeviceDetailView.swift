@@ -183,10 +183,7 @@ struct NearbyDeviceView: View {
                     Text("Accept the request on \(device.name) to finish pairing.")
                         .foregroundStyle(.secondary)
                     if let key = device.pairingVerificationKey {
-                        VerificationKeyView(key: key, deviceName: device.name)
-                            .padding(12)
-                            .frame(maxWidth: .infinity)
-                            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                        VerificationKeyTile(key: key, deviceName: device.name)
                     }
                 }
                 .frame(minHeight: 64)
@@ -360,10 +357,7 @@ struct PairRequestSheet: View {
             }
 
             if let key = request.verificationKey {
-                VerificationKeyView(key: key, deviceName: request.deviceName)
-                    .padding(12)
-                    .frame(maxWidth: .infinity)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Metrics.Radius.tile, style: .continuous))
+                VerificationKeyTile(key: key, deviceName: request.deviceName)
             }
 
             HStack(spacing: 12) {

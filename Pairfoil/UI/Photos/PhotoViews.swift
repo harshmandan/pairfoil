@@ -90,6 +90,8 @@ enum ThumbnailImages {
     private static let cache: NSCache<NSURL, Entry> = {
         let cache = NSCache<NSURL, Entry>()
         cache.countLimit = 800
+        // By size too: 800 thumbnails drawn are over 300 MB.
+        cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
 
@@ -101,9 +103,13 @@ enum ThumbnailImages {
         if let entry = cache.object(forKey: url as NSURL) { return entry }
         guard let data = try? Data(contentsOf: url), let image = NSImage(data: data) else { return nil }
         let entry = Entry(image: image, duration: PhotoThumbnailer.videoDuration(inThumbnail: data))
-        cache.setObject(entry, forKey: url as NSURL)
+        let pixels = image.representations.first.map { $0.pixelsWide * $0.pixelsHigh } ?? 320 * 320
+        cache.setObject(entry, forKey: url as NSURL, cost: pixels * 4)
         return entry
     }
+
+    /// Everything, as on unpair or when memory runs short.
+    static func removeAll() { cache.removeAllObjects() }
 }
 
 /// A photo dragged out of the gallery among others: fetched whole when

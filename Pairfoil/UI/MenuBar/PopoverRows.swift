@@ -375,7 +375,7 @@ struct AppGlyphIcon: View {
                     .resizable()
                     .scaledToFit()
                     .padding(size * 0.22)
-            } else if let picture, let image = NSImage(data: picture) {
+            } else if let picture, let image = ImageCache.image(picture, maxPixels: Int(size * 2)) {
                 if NotificationImages.isIconOnClearBackground(picture) {
                     // An app's icon on a clear background: inset like a glyph,
                     // in its own colours.

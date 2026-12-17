@@ -61,13 +61,14 @@ enum MenuBarFeed {
                          hidesPreviews: Bool = false) -> [MessageItem] {
         var items: [MessageItem] = []
         for device in devices {
-            let threads = device.isPluginEnabled(.sms) ? device.smsThreads : []
+            let smsEnabled = device.isPluginEnabled(.sms)
+            let threads = smsEnabled ? device.smsThreads : []
+            let matches = device.textThreadMatches(smsEnabled: smsEnabled)
             // A text's notification and its conversation are one row: the
             // conversation's, with the notification's code.
             var codes: [Int64: String] = [:]
             for note in device.notifications where isText(note) {
-                if let threadId = SMSNotificationMatcher.threadId(title: note.title, text: note.text,
-                                                                  threads: threads, contacts: device.contacts) {
+                if let threadId = matches[note.id] {
                     if let code = note.code, codes[threadId] == nil { codes[threadId] = code }
                     continue
                 }
@@ -99,11 +100,8 @@ enum MenuBarFeed {
     /// holds as one more.
     static func unreadMessages(on devices: [DeviceViewModel]) -> Int {
         devices.reduce(0) { total, device in
-            let threads = device.isPluginEnabled(.sms) ? device.smsThreads : []
-            let loose = device.notifications.filter { note in
-                isText(note) && SMSNotificationMatcher.threadId(title: note.title, text: note.text,
-                                                                threads: threads, contacts: device.contacts) == nil
-            }
+            let matches = device.textThreadMatches(smsEnabled: device.isPluginEnabled(.sms))
+            let loose = device.notifications.filter { isText($0) && matches[$0.id] == nil }
             return total + device.unreadMessageCount + loose.count
         }
     }

@@ -37,33 +37,7 @@ extension EnvironmentValues {
     @Entry var forcedExpansion: String? = nil
 }
 
-/// A card's place and corner radius in the menu's window, for the blur
-/// behind it.
-struct GlassCardShape: Equatable, Sendable {
-    var rect: CGRect
-    var radius: CGFloat
-}
-
-struct GlassCardShapesKey: PreferenceKey {
-    static let defaultValue: [GlassCardShape] = []
-    static func reduce(value: inout [GlassCardShape], nextValue: () -> [GlassCardShape]) {
-        value.append(contentsOf: nextValue())
-    }
-}
-
 extension View {
-    /// Tells the window where this card is, so the desktop is blurred
-    /// behind it, and only behind it, as under Notification Center's cards.
-    func reportsGlassCardShape(radius: CGFloat) -> some View {
-        background {
-            GeometryReader { proxy in
-                Color.clear.preference(key: GlassCardShapesKey.self,
-                                       value: [GlassCardShape(rect: proxy.frame(in: .named(GlassMenuRoot.space)),
-                                                              radius: radius)])
-            }
-        }
-    }
-
     /// Text that sits on the backdrop, not on a card: the blur behind it is
     /// light whatever the appearance, so a soft shadow keeps light text
     /// readable there, as Notification Center's heading is.
@@ -123,12 +97,15 @@ struct GlassMenuSection<Content: View>: View {
     @ViewBuilder let content: Content
     @State private var isHovering = false
     @Environment(\.forcedHighlight) private var forcedHighlight
+    @Environment(\.glassIsScrolling) private var isScrolling
 
     var body: some View {
         VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
             content
         }
-        .onHover { isHovering = $0 }
+        // Not while scrolling, as the cards.
+        .onHover { isHovering = $0 && !isScrolling }
+        .onChange(of: isScrolling) { if isScrolling { isHovering = false } }
         .environment(\.glassSectionHovered, isHovering || forcedHighlight != nil)
     }
 }

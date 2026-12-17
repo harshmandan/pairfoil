@@ -78,7 +78,9 @@ final class ContactsPlugin: ObservableObject, PairfoilPlugin {
     /// contacts queue, after any vCards already being saved, so none is
     /// written back after the folder goes.
     func forget(deviceId: String) {
-        queue.async {
+        // Waits for it, so the folder is gone before unpairing reports done
+        // and a sync still running can't write it back after.
+        queue.sync {
             self.working[deviceId] = nil
             self.timestamps[deviceId] = nil
             try? FileManager.default.removeItem(at: self.directory(for: deviceId))

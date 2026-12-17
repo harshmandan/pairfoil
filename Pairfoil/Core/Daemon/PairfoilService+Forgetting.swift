@@ -26,6 +26,11 @@ extension PairfoilService {
         // well as by Recent Photos, which knows only the app's own storage.
         RecentPhotos.shared.forget(deviceId)
         PhotoCache(root: storage.recentPhotosRoot, deviceId: deviceId).clear()
+        // Decoded pictures from the phone (contact photos, album art,
+        // thumbnails) held in memory: the caches can't be searched by phone,
+        // so all of it goes and other phones' are decoded again.
+        ImageCache.removeAll()
+        ThumbnailImages.removeAll()
         udpDiscovery.forgetHosts(of: deviceId)
         AwayLock.shared.forget(deviceId)
         outgoingPairingKeys[deviceId] = nil

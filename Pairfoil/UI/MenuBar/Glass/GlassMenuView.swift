@@ -26,8 +26,12 @@ final class GlassMenuState {
     /// Where the bottom bar ends, from the window's top: the blur stops
     /// a little past it, not at the window's bottom.
     var contentBottom: CGFloat = 0
-    /// Where the cards are, for the blur behind them.
-    var cardShapes: [GlassCardShape] = []
+    /// While the end of a scrolling stack is out of sight, a pinned copy
+    /// of the bottom bar stands in; the stack's own shows once it's in view.
+    var footerInContent = true
+    /// The stack is being scrolled: hover is ignored, as Notification
+    /// Center does, so cards passing under a still pointer don't light up.
+    var isScrolling = false
     /// Debug builds: goes up to scroll to the end, for checking the sticky
     /// buttons on screen from a script.
     var scrollToEndRequests = 0
@@ -48,6 +52,8 @@ struct GlassMenuRoot: View {
     /// The end of a scrolling stack is in view: its own buttons show.
     @State private var reachedEnd = false
     @State private var scrolledDown = false
+    /// The blur's bottom edge, held while the stack scrolls.
+    @State private var pendingBottom: CGFloat?
     let appModel: PairfoilAppModel
     let state: GlassMenuState
     var actions = GlassMenuActions()
@@ -79,7 +85,7 @@ struct GlassMenuRoot: View {
             if scrolls {
                 let overflows = state.contentHeight > state.maxHeight
                 ScrollView(.vertical) {
-                    stack(showsFooter: !overflows || reachedEnd)
+                    stack
                         // Room for the last cards to scroll clear of the fade.
                         .padding(.bottom, overflows ? Self.bottomFade : 0)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -94,6 +100,14 @@ struct GlassMenuRoot: View {
                     geometry.visibleRect.maxY >= geometry.contentSize.height - Self.footerHandover
                 } action: { _, atEnd in
                     reachedEnd = atEnd
+                    let inContent = !overflows || atEnd
+                    if state.footerInContent != inContent { state.footerInContent = inContent }
+                }
+                .onScrollPhaseChange { _, phase in
+                    let scrolling = phase != .idle
+                    if state.isScrolling != scrolling { state.isScrolling = scrolling }
+                    // The blur's bottom edge, held while scrolling, catches up.
+                    if !scrolling, let bottom = pendingBottom { applyContentBottom(bottom) }
                 }
                 .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY > 1 } action: { _, down in
                     scrolledDown = down
@@ -106,22 +120,7 @@ struct GlassMenuRoot: View {
                 // As Notification Center when it's taller than the screen:
                 // the cards fade out under the menu bar and at the bottom
                 // instead of being cut off.
-                .mask {
-                    if overflows {
-                        VStack(spacing: 0) {
-                            // Only once scrolled: at the top it dimmed the
-                            // status card's first line.
-                            LinearGradient(colors: [scrolledDown ? .clear : .black, .black],
-                                           startPoint: .top, endPoint: .bottom)
-                                .frame(height: Self.topFade)
-                            Color.black
-                            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: Self.bottomFade)
-                        }
-                    } else {
-                        Color.black
-                    }
-                }
+                .modifier(ScrollFade(isOn: overflows, scrolledDown: scrolledDown))
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
                     if overflows && !reachedEnd {
@@ -141,7 +140,11 @@ struct GlassMenuRoot: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .coordinateSpace(.named(Self.space))
         .onPreferenceChange(GlassContentBottomKey.self) { bottom in
-            MainActor.assumeIsolated { state.contentBottom = bottom }
+            MainActor.assumeIsolated {
+                // Every frame at the end of a scroll, the bar moves: held
+                // until the scroll stops, so the blur's edge doesn't chase it.
+                if state.isScrolling { pendingBottom = bottom } else { applyContentBottom(bottom) }
+            }
         }
         // The menu only shows while its panel is key, but the panel doesn't
         // make Pairfoil the active app, and in an inactive app glass
@@ -163,11 +166,17 @@ struct GlassMenuRoot: View {
         }
     }
 
-    private var stack: some View { stack(showsFooter: true) }
+    private func applyContentBottom(_ bottom: CGFloat) {
+        pendingBottom = nil
+        if abs(state.contentBottom - bottom) > 1 { state.contentBottom = bottom }
+    }
 
-    private func stack(showsFooter: Bool) -> some View {
-        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab,
-                       showsFooter: showsFooter)
+    /// Equatable, so the scroll state changing up here (the fade, the
+    /// pinned bar) doesn't run every section's body again.
+    private var stack: some View {
+        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab)
+            .equatable()
+            .environment(\.glassIsScrolling, state.isScrolling)
             .frame(width: GlassMetrics.width)
             .padding(.horizontal, Self.haloMargin)
             .padding(.top, Self.topInset)
@@ -176,7 +185,13 @@ struct GlassMenuRoot: View {
 }
 
 /// The cards, top to bottom.
-struct GlassMenuStack: View {
+struct GlassMenuStack: View, Equatable {
+    /// Its inputs are the same objects each time; what changes inside them
+    /// is observed by the views that read it.
+    nonisolated static func == (lhs: GlassMenuStack, rhs: GlassMenuStack) -> Bool {
+        lhs.appModel === rhs.appModel && lhs.state === rhs.state
+    }
+
     @Bindable var appModel: PairfoilAppModel
     let state: GlassMenuState
     let actions: GlassMenuActions
@@ -186,17 +201,10 @@ struct GlassMenuStack: View {
     @State private var clipboardPreview: String?
     @State private var clipboardChangeCount: Int?
 
-    /// Off while the end of a scrolling stack is out of sight: a pinned copy
-    /// then stands in at the bottom, as Notification Center's Edit Widgets,
-    /// and hands back to these as the end scrolls into view.
-    var showsFooter = true
-
-    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all,
-         showsFooter: Bool = true) {
+    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all) {
         self.appModel = appModel
         self.state = state
         self.actions = actions
-        self.showsFooter = showsFooter
         _tab = State(initialValue: initialTab)
     }
 
@@ -233,11 +241,8 @@ struct GlassMenuStack: View {
             }
             // Always laid out, so the stack's height doesn't jump; hidden
             // while a pinned copy stands in at the bottom of the window.
-            GlassMenuFooter(appModel: appModel, actions: actions)
-                .reportsContentBottom(showsFooter)
+            StackFooter(appModel: appModel, state: state, actions: actions)
                 .padding(.top, 6)
-                .opacity(showsFooter ? 1 : 0)
-                .allowsHitTesting(showsFooter)
         }
         // The More menu's key equivalents only work while it's open; these
         // keep ⌘, and ⌘Q working whenever the menu has focus.
@@ -694,11 +699,9 @@ enum GlassMenuFeed {
         case .notification(let note):
             return note.isDismissable ? [note] : []
         case .thread(let threadId):
-            let threads = device.isPluginEnabled(.sms) ? device.smsThreads : []
+            let matches = device.textThreadMatches(smsEnabled: device.isPluginEnabled(.sms))
             return device.notifications.filter { note in
-                note.isDismissable && MenuBarFeed.isText(note)
-                    && SMSNotificationMatcher.threadId(title: note.title, text: note.text, threads: threads,
-                                                       contacts: device.contacts) == threadId
+                note.isDismissable && MenuBarFeed.isText(note) && matches[note.id] == threadId
             }
         }
     }
@@ -783,4 +786,52 @@ extension View {
             }
         }
     }
+}
+
+/// The stack's own bottom bar, shown once the stack's end is in view. Its
+/// own view, so only it follows the scroll.
+private struct StackFooter: View {
+    let appModel: PairfoilAppModel
+    let state: GlassMenuState
+    let actions: GlassMenuActions
+
+    var body: some View {
+        let shows = state.footerInContent
+        GlassMenuFooter(appModel: appModel, actions: actions)
+            .reportsContentBottom(shows)
+            .opacity(shows ? 1 : 0)
+            .allowsHitTesting(shows)
+    }
+}
+
+/// The cards fading out under the menu bar and at the bottom, as
+/// Notification Center's when taller than the screen. Only while the stack
+/// overflows: a mask draws everything under it offscreen first.
+private struct ScrollFade: ViewModifier {
+    let isOn: Bool
+    let scrolledDown: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.mask {
+                VStack(spacing: 0) {
+                    // Only once scrolled: at the top it dimmed the status
+                    // card's first line.
+                    LinearGradient(colors: [scrolledDown ? .clear : .black, .black],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: GlassMenuRoot.topFade)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: GlassMenuRoot.bottomFade)
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// The glass menu is scrolling: hover is ignored meanwhile.
+    @Entry var glassIsScrolling = false
 }

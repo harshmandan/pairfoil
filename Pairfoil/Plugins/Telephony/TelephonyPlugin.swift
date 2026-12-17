@@ -251,6 +251,11 @@ final class TelephonyPlugin: PairfoilPlugin {
     private static func attachment(_ photo: Data) -> UNNotificationAttachment? {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-caller-\(UUID().uuidString).jpg")
         guard (try? photo.write(to: url)) != nil else { return nil }
-        return try? UNNotificationAttachment(identifier: "photo", url: url, options: nil)
+        guard let attachment = try? UNNotificationAttachment(identifier: "photo", url: url, options: nil) else {
+            // Not taken: nothing else would remove the caller's photo.
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return attachment
     }
 }

@@ -81,7 +81,11 @@ struct PairfoilApp: App {
         }
         // After the body: the status bar is ready once the app has launched.
         let appModel = appModel
-        DispatchQueue.main.async { GlassMenuController.install(appModel: appModel) }
+        DispatchQueue.main.async {
+            GlassMenuController.install(appModel: appModel)
+            MemoryPressure.start()
+            TemporaryFiles.sweep()
+        }
     }
 
     /// Demo data opens the main window at `-PairfoilDemoSection <section>`

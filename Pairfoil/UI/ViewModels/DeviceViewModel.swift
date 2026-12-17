@@ -103,7 +103,36 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored private var summaryInputsRevision = 0
     @ObservationIgnored private var summaryCache: (revision: Int, summaries: [ThreadSummary])?
     var commands: [RemoteCommand] = []
-    var notifications: [PhoneNotification] = []
+    var notifications: [PhoneNotification] = [] {
+        didSet { textMatchRevision &+= 1 }
+    }
+    /// Which conversation each text notification belongs to, by
+    /// notification ID; a text with none isn't in the map. Matched once
+    /// when notifications, threads or contacts change: the menu asked for
+    /// it several times a render, each match walking every thread.
+    func textThreadMatches(smsEnabled: Bool) -> [String: Int64] {
+        // Read so a view using the matches redraws when they change.
+        _ = notifications; _ = smsThreads; _ = contacts
+        let key = TextMatchKey(notes: textMatchRevision, threads: summaryInputsRevision, smsEnabled: smsEnabled)
+        if let cached = textMatchCache, cached.key == key { return cached.matches }
+        let threads = smsEnabled ? smsThreads : []
+        var matches: [String: Int64] = [:]
+        for note in notifications where MenuBarFeed.isText(note) {
+            if let threadId = SMSNotificationMatcher.threadId(title: note.title, text: note.text,
+                                                              threads: threads, contacts: contacts) {
+                matches[note.id] = threadId
+            }
+        }
+        textMatchCache = (key, matches)
+        return matches
+    }
+    private struct TextMatchKey: Equatable {
+        let notes: Int
+        let threads: Int
+        let smsEnabled: Bool
+    }
+    @ObservationIgnored private var textMatchRevision = 0
+    @ObservationIgnored private var textMatchCache: (key: TextMatchKey, matches: [String: Int64])?
     /// The last few things the device sent to this Mac's clipboard, newest first.
     var receivedClipboard: [String] = []
     /// Each app's status-bar glyph from the phone, by package (or app name
@@ -299,7 +328,19 @@ final class DeviceViewModel: Identifiable, Hashable {
     /// "VM-HDFCBK": a two-letter route, a dash, the sender, and maybe a
     /// letter for its kind. These take no replies.
     nonisolated static func looksLikeSenderID(_ name: String) -> Bool {
-        name.range(of: #"^[A-Z0-9]{2}-[A-Z0-9]{3,}(-[A-Z])?$"#, options: .regularExpression) != nil
+        // By hand, not a regular expression: it runs for every row of every
+        // render, and a pattern string is compiled again each time.
+        let parts = name.split(separator: "-", omittingEmptySubsequences: false)
+        func isCode(_ part: Substring) -> Bool {
+            part.allSatisfy { ($0.isASCII && $0.isUppercase) || ($0.isASCII && $0.isNumber) }
+        }
+        guard parts.count == 2 || parts.count == 3,
+              parts[0].count == 2, isCode(parts[0]),
+              parts[1].count >= 3, isCode(parts[1]) else { return false }
+        if parts.count == 3 {
+            return parts[2].count == 1 && parts[2].allSatisfy { $0.isASCII && $0.isUppercase }
+        }
+        return true
     }
 
     /// Whether a thread is from a business's sender ID rather than a person:

@@ -80,6 +80,7 @@ struct GlassNotificationCard: View {
     @Binding var isExpanded: Bool
 
     @State private var isHovering = false
+    @Environment(\.glassIsScrolling) private var isScrolling
     /// The hover actions' width: the text fades out under them.
     @State private var actionsWidth: CGFloat = 0
     /// Copy 739104 says Copied for a moment after a click.
@@ -135,23 +136,9 @@ struct GlassNotificationCard: View {
             // As Notification Center: the end of the last line fades out
             // where the actions sit, so they read cleanly over the text,
             // which keeps its width and doesn't rewrap.
-            .mask {
-                Rectangle()
-                    .overlay(alignment: .bottomTrailing) {
-                        if showsActions {
-                            HStack(spacing: 0) {
-                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
-                                    .frame(width: 28)
-                                Rectangle()
-                            }
-                            .frame(width: actionsWidth + 28, height: 22)
-                            .offset(y: 4)
-                            .blendMode(.destinationOut)
-                            .transition(.opacity)
-                        }
-                    }
-                    .compositingGroup()
-            }
+            // Only while the actions show: a mask draws the card's text
+            // offscreen first, which every card paid while scrolling.
+            .modifier(ActionsCutout(isOn: showsActions, width: actionsWidth))
             .overlay(alignment: .bottomTrailing) {
                 if showsActions {
                     // Partly in the card's bottom padding, so the pills cover
@@ -183,7 +170,10 @@ struct GlassNotificationCard: View {
                     .offset(x: -6, y: -6)
             }
         }
-        .onHover { isHovering = $0 }
+        // Not while scrolling: cards passing under a still pointer would
+        // light up one after another, as Notification Center's don't.
+        .onHover { isHovering = $0 && !isScrolling }
+        .onChange(of: isScrolling) { if isScrolling { isHovering = false } }
         .contextMenu { menuItems }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text([title, subject, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
@@ -483,5 +473,33 @@ private struct ActionPill: ViewModifier {
             .contentShape(.capsule)
             .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.12), value: isHovering)
+    }
+}
+
+/// The end of the last line fading out where the hover actions sit, as
+/// Notification Center's, so they read cleanly over the text.
+private struct ActionsCutout: ViewModifier {
+    let isOn: Bool
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.mask {
+                Rectangle()
+                    .overlay(alignment: .bottomTrailing) {
+                        HStack(spacing: 0) {
+                            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 28)
+                            Rectangle()
+                        }
+                        .frame(width: width + 28, height: 22)
+                        .offset(y: 4)
+                        .blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+            }
+        } else {
+            content
+        }
     }
 }

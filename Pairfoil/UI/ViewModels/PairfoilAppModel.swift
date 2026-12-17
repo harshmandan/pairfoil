@@ -301,9 +301,14 @@ final class PairfoilAppModel {
         let byName: (DeviceViewModel, DeviceViewModel) -> Bool = {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
-        connectedDevices = connected.sorted(by: byName)
-        availableDevices = available.sorted(by: byName)
-        offlineDevices = offline.sorted(by: byName)
+        // Only when they differ: each write redraws the menu bar and the
+        // sidebar, and this runs on every connection event.
+        func assign(_ list: [DeviceViewModel], to keyPath: ReferenceWritableKeyPath<PairfoilAppModel, [DeviceViewModel]>) {
+            if !list.elementsEqual(self[keyPath: keyPath], by: ===) { self[keyPath: keyPath] = list }
+        }
+        assign(connected.sorted(by: byName), to: \.connectedDevices)
+        assign(available.sorted(by: byName), to: \.availableDevices)
+        assign(offline.sorted(by: byName), to: \.offlineDevices)
 
         updateDevicePluginStates()
         ShareInbox.shared.publishConnectedDevices(connectedDevices)

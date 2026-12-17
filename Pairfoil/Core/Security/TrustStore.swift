@@ -110,6 +110,8 @@ nonisolated final class TrustStore: ObservableObject, @unchecked Sendable {
     /// as `encodedDevices` asks. `change` returns false when nothing changed.
     private func modify(_ change: () -> Bool) {
         let data = lock.withLock { change() ? encodedDevices() : nil }
+        // Nothing changed: nothing to save, and no one to tell.
+        guard data != nil else { return }
         write(data)
         DispatchQueue.main.async {
             self.objectWillChange.send()

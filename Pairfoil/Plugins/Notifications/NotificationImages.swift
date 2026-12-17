@@ -111,14 +111,23 @@ final class NotificationImages {
     }
 
     /// Retains a picture that `normalized` produced.
+    private var keptSincePrune = 0
+
     func keep(_ png: Data, deviceId: String, hash: String?) {
         if let hash, !hash.isEmpty {
             let key = key(deviceId: deviceId, hash: hash)
             cache.setObject(png as NSData, forKey: key, cost: png.count)
             if let url = fileURL(for: key, deviceId: deviceId) {
+                // The cap is checked every so often too, not only at launch:
+                // the app runs for weeks.
+                keptSincePrune += 1
+                let prunes = keptSincePrune >= 50
+                if prunes { keptSincePrune = 0 }
+                let directory = directory
                 Self.ioQueue.async {
                     try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? png.write(to: url, options: .atomic)
+                    if prunes, let directory { Self.prune(directory) }
                 }
             }
         }
@@ -152,6 +161,23 @@ final class NotificationImages {
     /// a photo. A photo, even a round one (a contact or a group, about 78%
     /// of its square), is mostly solid; an icon's shape covers much less.
     nonisolated static func isIconOnClearBackground(_ data: Data) -> Bool {
+        // Asked from view bodies on every render; the answer for a picture
+        // never changes, and finding it means decoding the picture.
+        let key = "\(data.count):\(data.hashValue)" as NSString
+        if let known = iconAnswers.object(forKey: key) { return known.boolValue }
+        let answer = measureIconOnClearBackground(data)
+        iconAnswers.setObject(NSNumber(value: answer), forKey: key)
+        return answer
+    }
+
+    /// Safe to share across threads: NSCache locks itself.
+    nonisolated(unsafe) private static let iconAnswers: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 500
+        return cache
+    }()
+
+    private nonisolated static func measureIconOnClearBackground(_ data: Data) -> Bool {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
         switch image.alphaInfo {

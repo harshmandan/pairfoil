@@ -70,6 +70,8 @@ extension MenuBarIcon {
         let key = Key(count: count, isConnected: isConnected, battery: battery, isPaused: isPaused)
         if let image = cache[key] { return image }
         let image = image(count: count, isConnected: isConnected, battery: battery, isPaused: isPaused)
+        // Charges make it thousands over weeks: only the recent few matter.
+        if cache.count > 64 { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image
     }

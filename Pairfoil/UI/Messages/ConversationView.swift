@@ -368,8 +368,10 @@ struct AttachmentView: View {
 
     /// The phone's preview, decoded once per attachment.
     private var thumbnail: NSImage? {
-        guard let encoded = attachment.encodedThumbnail, let data = Data(base64Encoded: encoded) else { return nil }
-        return ImageCache.image(data, key: attachment.uniqueIdentifier, maxPixels: 400)
+        guard let encoded = attachment.encodedThumbnail else { return nil }
+        // Looked up by name first: decoding the base64 on every redraw only
+        // to find the cache key cost each visible attachment every time.
+        return ImageCache.image(key: attachment.uniqueIdentifier, maxPixels: 400) { Data(base64Encoded: encoded) }
     }
 
     private var kind: String {

@@ -133,10 +133,14 @@ final class FeatheredEffectView: NSVisualEffectView {
         layer?.sublayers?.first(where: { $0.name?.hasPrefix("kCUIVariant") == true })
     }
 
+    private static let black = NSColor.black.cgColor
+
+    /// Runs on every layout pass, so it only sets what AppKit has put back.
     private func lighten() {
         guard let material = materialLayer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         for sublayer in material.sublayers ?? [] {
             switch sublayer.name {
             case "backdrop":
@@ -147,17 +151,16 @@ final class FeatheredEffectView: NSVisualEffectView {
                     sublayer.setValue(Self.saturation, forKeyPath: "filters.colorSaturate.inputAmount")
                 }
             case "fill":
-                sublayer.backgroundColor = NSColor.black.cgColor
-                sublayer.opacity = Self.fillOpacity
+                if sublayer.backgroundColor !== Self.black { sublayer.backgroundColor = Self.black }
+                if sublayer.opacity != Self.fillOpacity { sublayer.opacity = Self.fillOpacity }
             case "tone", "Chameleon":
                 // No lightening and no colour: Notification Center only dims.
-                sublayer.opacity = Self.toneOpacity
+                if sublayer.opacity != Self.toneOpacity { sublayer.opacity = Self.toneOpacity }
             default:
                 break
             }
         }
         if material.mask !== softMask { material.mask = softMask }
-        CATransaction.commit()
         placeMask()
     }
 

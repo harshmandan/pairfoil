@@ -85,6 +85,7 @@ final class GlassMenuController: NSObject {
     /// Kept for the app's life, apart from `observers`, which closing
     /// clears: closing used to drop these too.
     private var appObservers: [NSObjectProtocol] = []
+    private var batteryObserver: DefaultsKeyObserver?
     /// When the menu last closed: a click on the icon that closed it by
     /// taking focus away shouldn't open it again straight after.
     private var closedAt = Date.distantPast
@@ -108,11 +109,11 @@ final class GlassMenuController: NSObject {
         }
         observeIcon()
         // The battery setting lives in UserDefaults, which Observation
-        // doesn't see.
-        observers.append(NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.renderIcon() }
-            })
+        // doesn't see. Its key alone: every write anywhere in the app used
+        // to redraw the icon.
+        batteryObserver = DefaultsKeyObserver(key: MenuBarIcon.batterySettingKey) { [weak self] in
+            self?.renderIcon()
+        }
         // Once a swipe to another desktop has slid it away, it's closed
         // there too, so it isn't waiting on the old desktop.
         appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
@@ -122,6 +123,17 @@ final class GlassMenuController: NSObject {
                     self.close()
                 }
             })
+        // Nor is it still open after the lid opens or the screen unlocks.
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+                forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.panel.isVisible else { return }
+                        self.close()
+                    }
+                })
+        }
         #if DEBUG
         // For checking the real blur on screen from a script: shows the menu
         // without making it key, so nobody's focus moves, and hides it.
@@ -261,7 +273,7 @@ final class GlassMenuController: NSObject {
         let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let visible = screen.visibleFrame
         // A stack taller than the screen scrolls.
-        state.maxHeight = visible.height
+        if state.maxHeight != visible.height { state.maxHeight = visible.height }
         let height = state.contentHeight > 0 ? state.contentHeight : visible.height
         let frame = GlassMenuLayout.frame(iconMidX: icon.midX, visibleFrame: visible, height: height)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
@@ -345,10 +357,8 @@ final class GlassMenuController: NSObject {
     private func stopWatching() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        // The first observer is the icon's, kept for the app's life.
-        while observers.count > 1 {
-            NotificationCenter.default.removeObserver(observers.removeLast())
-        }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
     }
 
     private func openMainWindow() {
@@ -361,5 +371,28 @@ final class GlassMenuController: NSObject {
         close()
         appModel.openSettingsAction?()
         NSApp.activate()
+    }
+}
+
+/// Calls back when one UserDefaults key changes, on the main actor.
+nonisolated final class DefaultsKeyObserver: NSObject, Sendable {
+    private let key: String
+    private let changed: @MainActor @Sendable () -> Void
+
+    init(key: String, changed: @escaping @MainActor @Sendable () -> Void) {
+        self.key = key
+        self.changed = changed
+        super.init()
+        UserDefaults.standard.addObserver(self, forKeyPath: key, options: [], context: nil)
+    }
+
+    deinit {
+        UserDefaults.standard.removeObserver(self, forKeyPath: key)
+    }
+
+    override func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                               change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        let changed = changed
+        Task { @MainActor in changed() }
     }
 }

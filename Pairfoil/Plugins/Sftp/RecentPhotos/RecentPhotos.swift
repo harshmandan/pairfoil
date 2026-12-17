@@ -192,9 +192,10 @@ final class RecentPhotos {
                 // left and the phone's server has one read to answer.
                 for photo in photos where feeds[deviceId]?.thumbnails[photo] == nil {
                     guard libraries[deviceId] === library, !Task.isCancelled else { return }
-                    if let url = try? await library.thumbnail(for: photo), libraries[deviceId] === library {
-                        feeds[deviceId]?.thumbnails[photo] = url
-                    }
+                    guard let url = try? await library.thumbnail(for: photo) else { continue }
+                    // Decoded first, so the strip has nothing to read.
+                    _ = await ThumbnailImages.load(url)
+                    if libraries[deviceId] === library { feeds[deviceId]?.thumbnails[photo] = url }
                 }
             } catch {
                 guard libraries[deviceId] === library, !(error is CancellationError) else { return }

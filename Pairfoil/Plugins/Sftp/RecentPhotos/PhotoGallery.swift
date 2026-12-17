@@ -275,7 +275,18 @@ final class PhotoGallery {
     /// task when it scrolls away, before costing the phone a read if it
     /// was still waiting its turn.
     func thumbnail(for photo: PhonePhoto) async -> URL? {
-        try? await library.thumbnail(for: photo)
+        guard let url = try? await library.thumbnail(for: photo) else { return nil }
+        // In memory before the cell hears of it, so it draws it at once and
+        // VoiceOver can say a video's length.
+        _ = await ThumbnailImages.load(url)
+        return url
+    }
+
+    /// The photo's thumbnail if it's in memory, for a cell coming back into
+    /// view to show it from its first frame.
+    func thumbnailInMemory(_ photo: PhonePhoto) -> URL? {
+        let url = library.cache.thumbnailURL(for: photo)
+        return ThumbnailImages.cached(at: url) == nil ? nil : url
     }
 
     /// The thumbnail if it's already made, without asking the phone.

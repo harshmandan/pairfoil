@@ -7,6 +7,7 @@
 //  and size cap, and that unpairing or the setting leaves nothing behind.
 //
 
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -160,6 +161,32 @@ struct RecentPhotosTests {
                                date: Date(timeIntervalSince1970: 2))
         #expect(try await library.scan(PhotoFolderChoice()).first?.name == "c.jpg")
         #expect(await source.listings == [camera, camera])
+    }
+
+    // MARK: - Thumbnails in memory
+
+    @MainActor
+    @Test func aThumbnailIsDecodedOnceAndHeldWhileShown() async throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("a.jpg"), other = root.appendingPathComponent("b.jpg")
+        let source = try #require(CGImageSourceCreateWithData(try cameraJPEG(width: 64, height: 48) as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        try #require(PhotoThumbnailer.jpegData(image, videoDuration: 42)).write(to: url)
+
+        #expect(ThumbnailImages.cached(at: url) == nil)
+        let loaded = try #require(await ThumbnailImages.load(url))
+        #expect(loaded.image.size == CGSize(width: 64, height: 48))
+        #expect(loaded.videoDuration == 42)
+        // Dropped from memory, a view still has the one it holds, but never
+        // for another photo.
+        ThumbnailImages.removeAll()
+        #expect(ThumbnailImages.cached(at: url) == nil)
+        #expect(ThumbnailImages.shown(loaded, at: url) === loaded)
+        #expect(ThumbnailImages.shown(loaded, at: other) == nil)
+        #expect(await ThumbnailImages.load(other) == nil)
+        #expect(await ThumbnailImages.load(nil) == nil)
     }
 
     // MARK: - Copying

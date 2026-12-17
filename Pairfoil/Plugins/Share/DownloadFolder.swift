@@ -9,7 +9,6 @@
 //
 
 import AppKit
-import UserNotifications
 
 @MainActor
 @Observable
@@ -71,10 +70,9 @@ final class DownloadFolder {
         if let missing = unavailable, !announcedUnavailable.contains(missing) {
             announcedUnavailable.insert(missing)
             PairfoilLog("[DownloadFolder] \(missing.path) isn't available; saving to Downloads")
-            let content = UNMutableNotificationContent()
-            content.title = String(localized: "Saving to Downloads")
-            content.body = String(localized: "The folder \(missing.lastPathComponent) can't be found, so received files go to Downloads. You can choose another folder in Settings › Files.")
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            Banner.post(title: String(localized: "Saving to Downloads"),
+                        body: String(localized: "The folder \(missing.lastPathComponent) can't be found, so received files go to Downloads. You can choose another folder in Settings › Files."),
+                        deviceId: nil)
         }
         return folder
     }

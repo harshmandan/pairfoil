@@ -7,7 +7,6 @@
 //
 
 import AppKit
-import UserNotifications
 
 @MainActor
 final class ShareInbox {
@@ -110,7 +109,7 @@ final class ShareInbox {
         refusals += shared.texts.map { service.share(text: $0, to: device.id) }
         if let refusal = refusals.compactMap({ $0 }).first { return RefusalNotice.post(refusal) }
 
-        RefusalNotice.post(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count))
+        Banner.post(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count), deviceId: device.id)
     }
 
     /// What the share extension handed over, still fresh enough to send.

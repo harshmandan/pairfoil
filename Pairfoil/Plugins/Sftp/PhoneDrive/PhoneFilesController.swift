@@ -8,7 +8,6 @@
 
 import AppKit
 import Foundation
-import UserNotifications
 
 enum PhoneFilesMethod: String, CaseIterable, Identifiable {
     case sftp
@@ -469,11 +468,7 @@ final class PhoneFilesController {
     }
 
     private func notify(_ deviceId: String, title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.userInfo = ["deviceId": deviceId]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        Banner.post(title: title, body: body, deviceId: deviceId)
     }
 
     /// Asked when Pairfoil is about to quit. Quitting mid-upload would leave

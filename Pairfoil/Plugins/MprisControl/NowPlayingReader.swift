@@ -193,9 +193,11 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
         try? Self.perl([script.path, framework.path, "shuffle", String(mode)]).run()
     }
 
+    private static let perlPath = "/usr/bin/perl"
+
     private static func perl(_ arguments: [String], output: Any = FileHandle.nullDevice) -> Process {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        process.executableURL = URL(fileURLWithPath: perlPath)
         process.arguments = arguments
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -341,16 +343,9 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
             if type == UTType.jpeg.identifier { return (data, "image/jpeg") }
             if type == UTType.png.identifier { return (data, "image/png") }
         }
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1024,
-            kCGImageSourceCreateThumbnailWithTransform: true
-        ] as CFDictionary) else { return nil }
-        let output = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return (output as Data, "image/jpeg")
+        guard let image = ImageScaler.scaled(source, maxPixels: 1024),
+              let jpeg = ImageScaler.encoded(image, as: .jpeg, quality: 0.85) else { return nil }
+        return (jpeg, "image/jpeg")
     }
 
     /// Reads the artwork with a one-off `get`: the stream leaves it out, since
@@ -358,11 +353,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
     private func fetchArtwork(for trackKey: String) {
         guard let script, let framework else { return }
         DispatchQueue.global(qos: .utility).async {
-            let pipe = Pipe()
-            let process = Self.perl([script.path, framework.path, "get"], output: pipe)
-            guard (try? process.run()) != nil else { return }
-            let output = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
+            guard let output = Subprocess.run(Self.perlPath, [script.path, framework.path, "get"], timeout: 10)?.output else { return }
             guard let payload = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
                   let base64 = payload["artworkData"] as? String,
                   let raw = Data(base64Encoded: base64), !raw.isEmpty,
@@ -372,7 +363,7 @@ nonisolated final class NowPlayingReader: @unchecked Sendable {
                 // A name that changes with the image, so the phone never shows
                 // the previous track's art from its cache. KDE Connect on
                 // Android only asks the computer for file: and kdeconnect: URLs.
-                let url = "kdeconnect://artwork/\(data.hashValue.magnitude)"
+                let url = "kdeconnect://artwork/\(data.contentKey)"
                 self.artwork = (url, data)
                 state.artworkURL = url
                 self.current = state

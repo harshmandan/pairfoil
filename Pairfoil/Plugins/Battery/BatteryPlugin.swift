@@ -5,7 +5,6 @@
 
 import Foundation
 import Combine
-import UserNotifications
 
 nonisolated struct DeviceBatteryInfo: Sendable, Equatable {
     let currentCharge: Int // 0 - 100
@@ -214,36 +213,17 @@ final class BatteryPlugin: ObservableObject, PairfoilPlugin {
 
     private static func postChargedBanner(deviceId: String, deviceName: String, level: Int) {
         PairfoilLog("[Battery] \(deviceName) charged to \(level)%")
-        let content = UNMutableNotificationContent()
-        content.title = chargedText(deviceName: deviceName, level: level)
-        content.body = level >= 100
-            ? String(localized: "You can unplug it.")
-            : String(localized: "It's still charging.")
-        content.sound = .default
-        // Names its phone, so unpairing it can take the banner down.
-        content.userInfo = ["deviceId": deviceId]
         // One per phone: a later charge replaces the last instead of piling up.
-        let request = UNNotificationRequest(identifier: "pairfoil-battery-charged-\(deviceId)", content: content, trigger: nil)
-        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
-        UNUserNotificationCenter.current().add(request) { @Sendable error in
-            if let error { PairfoilLog("[Battery] Couldn't show the charged alert: \(error)") }
-        }
+        Banner.post(title: chargedText(deviceName: deviceName, level: level),
+                    body: level >= 100 ? String(localized: "You can unplug it.") : String(localized: "It's still charging."),
+                    deviceId: deviceId, identifier: "pairfoil-battery-charged-\(deviceId)", sounds: true)
     }
 
     private static func postLowBatteryBanner(deviceId: String, deviceName: String, charge: Int) {
         PairfoilLog("[Battery] \(deviceName) battery low: \(charge)%")
-        let content = UNMutableNotificationContent()
-        content.title = String(localized: "\(deviceName): Battery Low")
-        content.body = String(localized: "Battery at \(charge)%")
-        content.sound = .default
-        // Names its phone, so unpairing it can take the banner down.
-        content.userInfo = ["deviceId": deviceId]
         // One per phone: a newer warning replaces the last instead of piling up.
-        let request = UNNotificationRequest(identifier: "pairfoil-battery-low-\(deviceId)", content: content, trigger: nil)
-        // @Sendable: UserNotifications calls this on its own queue, not the main actor.
-        UNUserNotificationCenter.current().add(request) { @Sendable error in
-            if let error { PairfoilLog("[Battery] Couldn't show the low-battery warning: \(error)") }
-        }
+        Banner.post(title: String(localized: "\(deviceName): Battery Low"), body: String(localized: "Battery at \(charge)%"),
+                    deviceId: deviceId, identifier: "pairfoil-battery-low-\(deviceId)", sounds: true)
     }
 
     // MARK: - This Mac

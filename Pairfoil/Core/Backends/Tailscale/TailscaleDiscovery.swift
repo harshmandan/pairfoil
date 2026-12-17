@@ -101,40 +101,14 @@ nonisolated enum TailscaleDiscovery {
     }
 
     private static func run(_ path: String, arguments: [String], timeout: TimeInterval) -> Data? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
         // The binary inside Tailscale.app is both the GUI and the CLI. Started
         // from an app (no TERM/SHLVL in the environment) it tries to launch the
         // GUI and prints an error, still exiting 0. This forces CLI mode.
         var environment = ProcessInfo.processInfo.environment
         environment["TAILSCALE_BE_CLI"] = "1"
-        process.environment = environment
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-
-        let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-
-        // Read concurrently so a large status can't fill the pipe and stall the CLI.
-        // Safe unsynchronised: only the reader block writes it, and it is
-        // read after `reader.sync {}` has waited for that block to finish.
-        nonisolated(unsafe) var data = Data()
-        let reader = DispatchQueue(label: "com.harshmandan.pairfoil.tailscale.read")
-        reader.async { data = output.fileHandleForReading.readDataToEndOfFile() }
-
-        if finished.wait(timeout: .now() + timeout) == .timedOut {
-            process.terminate()
-            return nil
-        }
-        reader.sync {}
-        return process.terminationStatus == 0 ? data : nil
+        guard let result = Subprocess.run(path, arguments, environment: environment, timeout: timeout),
+              result.status == 0 else { return nil }
+        return result.output
     }
 }
 

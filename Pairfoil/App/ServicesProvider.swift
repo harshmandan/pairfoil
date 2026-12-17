@@ -75,7 +75,7 @@ final class ServicesProvider: NSObject {
         let device: DeviceViewModel?
         switch Self.target(connected: connected.map(\.id), selected: model.selectedDeviceId) {
         case .noneConnected:
-            RefusalNotice.post(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then try again."))
+            Banner.post(title: String(localized: "No phone connected"), body: String(localized: "Open KDE Connect on your phone, then try again."), deviceId: nil)
             return
         case .device(let id):
             device = connected.first { $0.id == id }
@@ -95,9 +95,9 @@ final class ServicesProvider: NSObject {
         switch payload {
         case .files(let urls):
             let what = urls.count == 1 ? urls[0].lastPathComponent : String(localized: "\(urls.count) files")
-            RefusalNotice.post(title: String(localized: "Sending to \(device.name)"), body: what)
+            Banner.post(title: String(localized: "Sending to \(device.name)"), body: what, deviceId: device.id)
         case .text(let text):
-            RefusalNotice.post(title: String(localized: "Sent to \(device.name)"), body: text)
+            Banner.post(title: String(localized: "Sent to \(device.name)"), body: text, deviceId: device.id)
         }
         PairfoilLog("[Services] Sent \(payload.kind) to \(device.name)")
     }
@@ -105,19 +105,7 @@ final class ServicesProvider: NSObject {
     /// Asks which phone, in a small alert; nil if cancelled. The person just
     /// picked the service, so bringing Pairfoil forward for it is expected.
     private func ask(among devices: [DeviceViewModel]) -> DeviceViewModel? {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Send to which phone?")
-        let popUp = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 240, height: 26), pullsDown: false)
-        // Item by item: addItems(withTitles:) drops repeated titles, and two
-        // phones can have the same name.
-        for device in devices { popUp.menu?.addItem(NSMenuItem(title: device.name, action: nil, keyEquivalent: "")) }
-        alert.accessoryView = popUp
-        alert.addButton(withTitle: String(localized: "Send"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        NSApplication.shared.activate()
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let index = popUp.indexOfSelectedItem
-        return devices.indices.contains(index) ? devices[index] : nil
+        PhonePicker.ask(String(localized: "Send to which phone?"), button: String(localized: "Send"), among: devices)
     }
 
 }

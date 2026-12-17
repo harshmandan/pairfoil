@@ -170,16 +170,7 @@ final class RunCommandPlugin: ObservableObject, PairfoilPlugin {
     }
 
     nonisolated private static func shortcutNames() -> [String] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/shortcuts")
-        process.arguments = ["list"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        guard (try? process.run()) != nil else { return [] }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        (Subprocess.run("/usr/bin/shortcuts", ["list"], timeout: 30)?.text ?? "")
             .components(separatedBy: .newlines)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }

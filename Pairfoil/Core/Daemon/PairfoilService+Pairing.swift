@@ -110,11 +110,9 @@ extension PairfoilService {
     /// said once per launch with what to do in the second case.
     func warnCertificateMismatch(_ info: DeviceInfo) {
         guard warnedMismatches.insert(info.deviceId).inserted else { return }
-        let content = UNMutableNotificationContent()
-        content.title = String(localized: "\(info.deviceName) Wasn't Connected")
-        content.body = String(localized: "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again.")
-        UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: "kde_mismatch_\(info.deviceId)", content: content, trigger: nil))
+        Banner.post(title: String(localized: "\(info.deviceName) Wasn't Connected"),
+                    body: String(localized: "It identified itself with a different key than when it was paired. If you reinstalled KDE Connect on it, unpair it in Pairfoil and pair again."),
+                    deviceId: info.deviceId, identifier: "kde_mismatch_\(info.deviceId)")
     }
 
     func dismissPairingRequestNotification(deviceId: String) {

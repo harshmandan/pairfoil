@@ -269,21 +269,14 @@ struct SystemMacControls: MacControls {
     nonisolated static func appearanceScript(toggle: Bool) async -> DarkModeResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 var lines = ["tell application \"System Events\" to tell appearance preferences"]
                 if toggle { lines.append("set dark mode to not dark mode") }
                 lines += ["return dark mode", "end tell"]
-                process.arguments = lines.flatMap { ["-e", $0] }
-                let out = Pipe(), err = Pipe()
-                process.standardOutput = out
-                process.standardError = err
-                guard (try? process.run()) != nil else { return continuation.resume(returning: .failed) }
-                let stdout = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                let stderr = String(decoding: err.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                process.waitUntilExit()
-                continuation.resume(returning: darkModeResult(exitCode: process.terminationStatus,
-                                                              stdout: stdout, stderr: stderr))
+                guard let result = Subprocess.run("/usr/bin/osascript", lines.flatMap { ["-e", $0] }) else {
+                    return continuation.resume(returning: .failed)
+                }
+                continuation.resume(returning: darkModeResult(exitCode: result.status, stdout: result.text,
+                                                              stderr: result.errorText))
             }
         }
     }

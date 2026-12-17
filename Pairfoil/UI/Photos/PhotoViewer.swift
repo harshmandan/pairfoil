@@ -357,14 +357,7 @@ private struct PhotoSlide: View {
         guard !photo.isVideo else { return }
         do {
             let url = try await library.file(for: photo, on: deviceId)
-            let picture = await Task.detached { () -> CGImage? in
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 2800,
-                ] as CFDictionary)
-            }.value
+            let picture = await Task.detached { ImageScaler.scaled(url, maxPixels: 2800) }.value
             guard !Task.isCancelled else { return }
             if let picture {
                 image = NSImage(cgImage: picture, size: .zero)

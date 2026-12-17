@@ -286,20 +286,11 @@ final class PhoneMount {
     }
 
     nonisolated private static func runNow(_ tool: String, _ arguments: [String]) -> (status: Int32, output: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do {
-            try process.run()
-        } catch {
-            return (-1, error.localizedDescription)
+        // mount_nfs gives up by itself long before this.
+        guard let result = Subprocess.run(tool, arguments, timeout: 120) else {
+            return (-1, String(localized: "\((tool as NSString).lastPathComponent) couldn't be started, or didn't finish."))
         }
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+        return (result.status, result.text + result.errorText)
     }
 }
 

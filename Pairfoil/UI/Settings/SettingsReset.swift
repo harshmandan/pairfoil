@@ -40,13 +40,23 @@ enum SettingsReset {
     }
 
     /// A phone's own stored settings, beside those in its pairing: its
-    /// built-ins and Shortcuts choice, its received-files folder, its drive
-    /// method and ADB address, and its photo folders. Its own commands stay.
+    /// built-ins and Shortcuts choice, its received-files folder, whether its
+    /// drive shows in Finder, the drive's method and ADB address, and its
+    /// photo folders.
     static func deviceKeys(for deviceId: String) -> [String] {
         [BuiltInCommandSettings.key(for: deviceId), RunCommandPlugin.shortcutsKey(for: deviceId),
          DownloadFolder.bookmarkKey(for: deviceId), DownloadFolder.pathKey(for: deviceId),
-         "pairfoil_files_method_\(deviceId)", "pairfoil_files_adb_\(deviceId)",
+         "pairfoil_files_finder_\(deviceId)", "pairfoil_files_method_\(deviceId)", "pairfoil_files_adb_\(deviceId)",
          PhotoFolderChoice.key(for: deviceId)]
+    }
+
+    /// What else is stored for a phone, which Restore Defaults leaves: its
+    /// own commands; its RCS chats' switch, as turning that off deletes the
+    /// chats; and what isn't a setting, its file server's pinned key and its
+    /// last battery charge. A test checks every stored key is in one list.
+    static func keptDeviceKeys(for deviceId: String) -> [String] {
+        [RunCommandPlugin.commandsKey(for: deviceId), "pairfoil_rcs_chats_\(deviceId)",
+         SFTPTransport.hostKeyDefaultsKey(deviceId), BatteryPlugin.key(deviceId)]
     }
 
     /// Puts a tab's settings back as they come.
@@ -88,6 +98,7 @@ enum SettingsReset {
             RecentPhotos.shared.setFolders(PhotoFolderChoice(), for: deviceId)
             // Only if changed: each change reconnects the phone's drive.
             let files = PhoneFilesController.shared
+            if !files.showsInFinder(deviceId) { files.setShowsInFinder(true, for: deviceId) }
             if files.method(for: deviceId) != .sftp { files.setMethod(.sftp, for: deviceId) }
             if !files.adbAddress(for: deviceId).isEmpty { files.setADBAddress("", for: deviceId) }
         }

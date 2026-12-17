@@ -148,6 +148,8 @@ struct DeviceSettingsPage: View {
     }
     @State private var deviceToUnpair: PairedDevice?
     @State private var choosingPhotoFolders = false
+    /// Counts Restore Defaults, for options that keep copies of saved values.
+    @State private var restores = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -180,6 +182,7 @@ struct DeviceSettingsPage: View {
                 RestoreDefaultsSection("Restore the defaults for \(device.deviceName)?",
                                        message: "Every feature is turned back on and its options go back to how they came. \(device.deviceName) stays paired, and its own commands, filters, muted apps and chats stay.") {
                     SettingsReset.restore(deviceId: device.deviceId)
+                    restores += 1
                     viewModel.refresh()
                 } leading: {
                     Button("Unpair \(device.deviceName)…", role: .destructive) { deviceToUnpair = device }
@@ -309,7 +312,7 @@ struct DeviceSettingsPage: View {
         case .share:
             ShareOptions(viewModel: viewModel, device: device)
         case .sftp:
-            PhoneFilesOptions(device: device) { choosingPhotoFolders = true }
+            PhoneFilesOptions(device: device, restores: restores) { choosingPhotoFolders = true }
         case .presenter:
             LabeledContent("Laser Pointer") {
                 Button("Show Test Pointer") {
@@ -500,6 +503,7 @@ private struct ShareOptions: View {
 
 private struct PhoneFilesOptions: View {
     let device: PairedDevice
+    let restores: Int
     let choosePhotoFolders: () -> Void
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     @Bindable private var files = PhoneFilesController.shared
@@ -514,7 +518,7 @@ private struct PhoneFilesOptions: View {
                              isOn: Binding(get: { files.showsInFinder(device.deviceId) },
                                            set: { files.setShowsInFinder($0, for: device.deviceId) }))
             if files.showsInFinder(device.deviceId) {
-                PhoneDriveOptions(deviceId: device.deviceId, name: device.deviceName)
+                PhoneDriveOptions(deviceId: device.deviceId, name: device.deviceName, restores: restores)
                     .settingSubRow()
             }
         } else {

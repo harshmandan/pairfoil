@@ -21,7 +21,7 @@ struct PhotosPane: View {
     @AppStorage(RecentPhotos.settingKey) private var isOn = false
 
     var body: some View {
-        if !isOn || !device.isPluginEnabled(.sftp) {
+        if !RecentPhotos.isShown(for: device, isOn: isOn) {
             ContentUnavailableView(
                 "Photos Are Off",
                 systemImage: "photo.on.rectangle",

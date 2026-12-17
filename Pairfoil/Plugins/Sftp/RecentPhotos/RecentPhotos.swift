@@ -106,10 +106,17 @@ final class RecentPhotos {
     }
     #endif
 
-    /// Whether the phone's photos may be read now: the setting is on, the
-    /// phone is connected, and its Filesystem plugin is on.
+    /// Whether the phone's photos are shown anywhere: the setting is on and
+    /// so is the phone's Phone Files. Views pass their own `@AppStorage` copy
+    /// of the setting, so they redraw when it changes.
+    static func isShown(for device: DeviceViewModel, isOn: Bool) -> Bool {
+        isOn && device.isPluginEnabled(.sftp)
+    }
+
+    /// Whether the phone's photos may be read now: shown, and the phone is
+    /// connected.
     func isAvailable(on device: DeviceViewModel) -> Bool {
-        Self.isEnabled(in: storage.defaults) && device.isConnected && device.isPluginEnabled(.sftp)
+        device.isConnected && Self.isShown(for: device, isOn: Self.isEnabled(in: storage.defaults))
     }
 
     /// Whether photos wait for the phone to be on the local network. Over

@@ -26,7 +26,7 @@ struct OverviewPane: View {
     }
 
     private var showsRecentPhotos: Bool {
-        showsPhotos && device.isPluginEnabled(.sftp)
+        RecentPhotos.isShown(for: device, isOn: showsPhotos)
     }
 
     var body: some View {

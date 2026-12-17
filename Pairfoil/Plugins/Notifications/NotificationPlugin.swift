@@ -36,6 +36,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     var onMessagingNotification: ((PhoneNotification) -> Void)?
     /// Given the device and ID of a notification the phone took down.
     var onNotificationRemoved: ((String, String) -> Void)?
+    /// Whether a device's conversations are here, so a text can be marked read.
+    var hasConversations: ((String) -> Bool)?
     /// Devices whose notifications are being mirrored right now.
     private var syncingDevices: Set<String> = []
     private var settingsObserver: AnyCancellable?
@@ -60,12 +62,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
+    private static let markReadAction = "PAIRFOIL_MARK_READ_ACTION"
     private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
         let reply = UNTextInputNotificationAction(identifier: Self.replyAction, title: String(localized: "Reply"), options: [],
                                                   textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
         let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
+        let markRead = UNNotificationAction(identifier: Self.markReadAction, title: String(localized: "Mark as Read"), options: [])
         func category(_ id: String, _ actions: [UNNotificationAction],
                       options: UNNotificationCategoryOptions = []) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: options)
@@ -83,6 +87,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             category(Self.codeCategory, [copyCode], options: .customDismissAction),
             // A code is what's wanted from a text that has one.
             category(Self.codeReplyCategory, [copyCode], options: .customDismissAction),
+            // A text that can't be answered, such as a business's.
+            category(Self.textCategory, [markRead], options: .customDismissAction),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
                 UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
                 UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
@@ -113,9 +119,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     nonisolated static let codeCategory = "PAIRFOIL_CODE_CATEGORY"
     nonisolated static let codeReplyCategory = "PAIRFOIL_CODE_REPLY_CATEGORY"
 
-    nonisolated static func category(hasCode: Bool, hasReply: Bool) -> String {
+    nonisolated static let textCategory = "PAIRFOIL_TEXT_CATEGORY"
+
+    /// `isText`: a text message whose conversation can be marked read.
+    nonisolated static func category(hasCode: Bool, hasReply: Bool, isText: Bool) -> String {
         switch (hasCode, hasReply) {
-        case (false, false): plainCategory
+        case (false, false): isText ? textCategory : plainCategory
         case (false, true): replyCategory
         case (true, false): codeCategory
         case (true, true): codeReplyCategory
@@ -668,7 +677,10 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if quietly { content.interruptionLevel = .passive }
         // A chat's banners stack together in Notification Center.
         content.threadIdentifier = "\(item.deviceId)|\(item.threadKey)"
-        content.categoryIdentifier = Self.category(hasCode: item.code != nil, hasReply: item.replyId != nil)
+        content.categoryIdentifier = Self.category(
+            hasCode: item.code != nil, hasReply: item.replyId != nil,
+            isText: SMSNotificationMatcher.isSMSApp(appName: item.appName, notificationId: item.id)
+                && hasConversations?(item.deviceId) == true)
         content.userInfo = [
             "deviceId": item.deviceId,
             "notifId": item.id,
@@ -800,6 +812,21 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             return
         }
 
+        // Kept on this Mac, like the menu's Mark as Read, so it works once
+        // the phone has gone.
+        if response.actionIdentifier == Self.markReadAction {
+            if let route = Self.messagesRoute(for: userInfo, body: response.notification.request.content.body),
+               let deviceId = route.deviceId,
+               let threadId = threadId(title: route.title, text: route.text, userInfo: userInfo, deviceId: deviceId) {
+                if let device = PairfoilAppModel.shared.connectedDevices.first(where: { $0.id == deviceId }) {
+                    device.markThreadRead(threadId)
+                } else {
+                    PairfoilService.shared.markThreadRead(threadId, on: deviceId)
+                }
+            }
+            return
+        }
+
         // Opening the Mac app is a local action, so it also works if the
         // phone has disconnected since this notification was delivered.
         if let id = userInfo["notifId"] as? String,
@@ -827,13 +854,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
            let route = Self.messagesRoute(for: userInfo, body: response.notification.request.content.body) {
             let deviceId = route.deviceId ?? PairfoilAppModel.shared.primaryDevice?.id
-            let threadId = deviceId.flatMap { deviceId in
-                let service = PairfoilService.shared
-                return SMSNotificationMatcher.threadId(
-                    title: route.title, text: route.text,
-                    threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
-                    contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
-                ) ?? rcsThreadId(notificationId: userInfo["notifId"] as? String, deviceId: deviceId)
+            let threadId = deviceId.flatMap {
+                threadId(title: route.title, text: route.text, userInfo: userInfo, deviceId: $0)
             }
             PairfoilAppModel.shared.openMessages(deviceId: deviceId, threadId: threadId)
             return
@@ -858,6 +880,17 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             // Not the ID: apps put names and chats in it.
             PairfoilLog("[NotificationPlugin] Sent dismiss request to \(deviceId)")
         }
+    }
+
+    /// The Messages thread a text's notification is from, or nil when it
+    /// can't be told which.
+    private func threadId(title: String, text: String, userInfo: [AnyHashable: Any], deviceId: String) -> Int64? {
+        let service = PairfoilService.shared
+        return SMSNotificationMatcher.threadId(
+            title: title, text: text,
+            threads: Array((service.smsPlugin.conversations[deviceId] ?? [:]).values),
+            contacts: service.contactsPlugin.books[deviceId] ?? ContactBook()
+        ) ?? rcsThreadId(notificationId: userInfo["notifId"] as? String, deviceId: deviceId)
     }
 
     /// The Messages thread of an RCS chat this notification is from, while

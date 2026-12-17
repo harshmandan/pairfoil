@@ -77,6 +77,18 @@ struct SMSNotificationRoutingTests {
         ], body: "") == nil)
     }
 
+    /// A banner has room for one button: a code's or a reply's goes first.
+    @Test func onlyATextWithNoCodeOrReplyOffersMarkAsRead() {
+        func category(code: Bool = false, reply: Bool = false, text: Bool) -> String {
+            NotificationPlugin.category(hasCode: code, hasReply: reply, isText: text)
+        }
+        #expect(category(text: true) == NotificationPlugin.textCategory)
+        #expect(category(text: false) == NotificationPlugin.plainCategory)
+        #expect(category(reply: true, text: true) == NotificationPlugin.replyCategory)
+        #expect(category(code: true, text: true) == NotificationPlugin.codeCategory)
+        #expect(category(code: true, reply: true, text: true) == NotificationPlugin.codeReplyCategory)
+    }
+
     @Test func openingMessagesAsksForTheSectionAndConversation() throws {
         let model = PairfoilAppModel.mock()
         model.openMessages(deviceId: "mock_phone", threadId: 102)

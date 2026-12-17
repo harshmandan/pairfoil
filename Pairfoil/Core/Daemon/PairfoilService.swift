@@ -182,6 +182,9 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         notificationPlugin.onMessagingNotification = { [weak self] notification in
             self?.smsPlugin.handleMessagingNotification(notification)
         }
+        notificationPlugin.hasConversations = { [weak self] deviceId in
+            self?.smsPlugin.conversations[deviceId]?.isEmpty == false
+        }
         notificationPlugin.onNotificationRemoved = { [weak self] deviceId, id in
             self?.smsPlugin.messagingNotificationRemoved(id: id, deviceId: deviceId)
         }

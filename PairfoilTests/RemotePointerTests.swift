@@ -7,6 +7,7 @@
 //  losing any.
 //
 
+import AppKit
 import Foundation
 import Testing
 @testable import Pairfoil
@@ -96,5 +97,22 @@ struct RemotePointerTests {
         device[plugin: .remotecontrol] = false
         #expect(!PluginCatalog.capabilities(for: device).outgoing.contains(PacketType.mousepadRequest))
         #expect(!PluginCatalog.allowsSending(PacketType.mousepadRequest, to: device))
+    }
+
+    // MARK: - Clicking in the panel
+
+    /// ⌃-click was a right click and then, on release, a tap as well.
+    @MainActor
+    @Test func aControlClickIsOnlyARightClick() throws {
+        let view = TrackpadView()
+        var sent: [PointerCommand] = []
+        view.send = { sent.append($0) }
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: .control, timestamp: 0, windowNumber: 0,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown))
+        view.mouseUp(with: try event(.leftMouseUp))
+        #expect(sent == [.click(.right)])
     }
 }

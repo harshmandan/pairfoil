@@ -36,6 +36,9 @@ enum RCSThreads {
             let threadId: Int64
             let isOutgoing: Bool
             let isGroup: Bool
+            /// Who the text is with: in a group, who wrote it, if not the
+            /// phone's owner.
+            let address: String?
         }
         private var byText: [String: [Entry]] = [:]
         /// Pictures with no words, by thread: the notification says "Photo".
@@ -52,7 +55,8 @@ enum RCSThreads {
                         continue
                     }
                     byText[text, default: []].append(Entry(date: message.date, threadId: thread.threadId,
-                                                           isOutgoing: message.isOutgoing, isGroup: thread.isGroup))
+                                                           isOutgoing: message.isOutgoing, isGroup: thread.isGroup,
+                                                           address: thread.isGroup ? message.sender : thread.addresses.first))
                 }
             }
         }
@@ -60,22 +64,52 @@ enum RCSThreads {
         /// Whether the SMS store holds this message: the same words, the
         /// same way, close in time, in a thread of the same kind. In the
         /// person's own thread when it's known; when it isn't, any thread
-        /// with one person, since the name may not have matched.
-        func holds(_ message: RCSMessage, isGroup: Bool, threadId: Int64?) -> Bool {
-            let window = RCSNotifications.matchWindow
+        /// not known to be with someone else, since the name may not have
+        /// matched.
+        func holdsText(of message: RCSMessage, in chat: RCSChat, threadId: Int64?, contacts: ContactBook) -> Bool {
             let entries = byText[RCSNotifications.normalized(message.body)] ?? []
-            if entries.contains(where: { entry in
-                entry.isOutgoing == message.isOutgoing && entry.isGroup == isGroup
-                    && abs(entry.date.timeIntervalSince(message.date)) <= window
-                    && (threadId == nil || entry.threadId == threadId)
-            }) { return true }
-            // An MMS picture, which the notification calls "Photo" in the
-            // phone's language: only in the person's own thread.
-            if let threadId, let dates = pictures[threadId] {
-                return dates.contains { abs($0.timeIntervalSince(message.date)) <= window }
+            return entries.contains { entry in
+                guard entry.isOutgoing == message.isOutgoing, entry.isGroup == chat.isGroup,
+                      abs(entry.date.timeIntervalSince(message.date)) <= RCSNotifications.matchWindow else { return false }
+                if let threadId { return entry.threadId == threadId }
+                guard let address = entry.address, let name = chat.isGroup ? message.sender : chat.title else { return true }
+                return RCSThreads.couldBe(address, named: name, contacts: contacts)
             }
-            return false
         }
+
+        /// Whether it's a text's copy, or an MMS picture's, which the
+        /// notification calls "Photo" in the phone's language: that only in
+        /// the person's own thread.
+        func holds(_ message: RCSMessage, in chat: RCSChat, threadId: Int64?, contacts: ContactBook) -> Bool {
+            if holdsText(of: message, in: chat, threadId: threadId, contacts: contacts) { return true }
+            guard let threadId, let dates = pictures[threadId] else { return false }
+            return dates.contains { abs($0.timeIntervalSince(message.date)) <= RCSNotifications.matchWindow }
+        }
+    }
+
+    /// Whether a text's address may be the person a notification names.
+    /// False only when it's known to be someone else: another number, or a
+    /// contact whose name isn't this one, in full or in part ("Alex" for
+    /// "Alex Rivera"). A number with no contact could be anyone.
+    static func couldBe(_ address: String, named name: String, contacts: ContactBook) -> Bool {
+        if ContactBook.isPhoneNumber(name), ContactBook.isPhoneNumber(address) {
+            return ContactBook.isSameNumber(name, address)
+        }
+        guard let known = contacts.contact(for: address)?.name ?? DeviceViewModel.businessName(address) else { return true }
+        func words(_ text: String) -> Set<String> {
+            Set(text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        }
+        let a = words(known), b = words(name)
+        // Nothing to compare, as in a name of emoji only.
+        guard !a.isEmpty, !b.isEmpty else { return true }
+        return a.isSubset(of: b) || b.isSubset(of: a)
+    }
+
+    /// The SMS thread of a person's chat, when there's one that fits.
+    static func smsThreadId(for chat: RCSChat, among people: SMSNotificationMatcher.Index) -> Int64? {
+        guard !chat.isGroup else { return nil }
+        return people.threadId(title: chat.title, text: chat.messages.last { !$0.isOutgoing }?.body ?? "")
     }
 
     /// The SMS threads with the RCS chats added. Each thread an RCS chat
@@ -86,14 +120,12 @@ enum RCSThreads {
         var threads = threads
         let oldest = chats.compactMap { $0.messages.first?.date }.min() ?? .distantFuture
         let index = SMSIndex(threads.values, since: oldest.addingTimeInterval(-RCSNotifications.matchWindow))
-        let people = Array(threads.values.filter { !$0.isGroup })
+        // Each thread's contact is looked up once here, not once per chat.
+        let people = SMSNotificationMatcher.Index(threads.values.filter { !$0.isGroup }, contacts: contacts)
 
         for chat in chats {
-            let smsThreadId = chat.isGroup ? nil : SMSNotificationMatcher.threadId(
-                title: chat.title,
-                text: chat.messages.last(where: { !$0.isOutgoing })?.body ?? "",
-                threads: people, contacts: contacts)
-            let kept = chat.messages.filter { !index.holds($0, isGroup: chat.isGroup, threadId: smsThreadId) }
+            let smsThreadId = smsThreadId(for: chat, among: people)
+            let kept = chat.messages.filter { !index.holds($0, in: chat, threadId: smsThreadId, contacts: contacts) }
             guard !kept.isEmpty else { continue }
 
             if let smsThreadId, var thread = threads[smsThreadId] {

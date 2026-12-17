@@ -92,6 +92,26 @@ nonisolated struct NotificationDeduper: Sendable {
         return ids.sorted()
     }
 
+    func hasCopies(of item: PhoneNotification) -> Bool {
+        let print = Self.fingerprint(of: item)
+        return hidden[item.deviceId]?.values.contains { Self.fingerprint(of: $0) == print } ?? false
+    }
+
+    /// Takes out the hidden ones that nothing listed says any more, because
+    /// what they copied has changed its words: they're to be listed, or
+    /// they'd never be seen. Of several the same, the newest; the others
+    /// stay hidden as its copies.
+    mutating func takeStrays(deviceId: String, listed: [PhoneNotification]) -> [PhoneNotification] {
+        var shown = Set(listed.map(Self.fingerprint))
+        var strays: [PhoneNotification] = []
+        for item in (hidden[deviceId] ?? [:]).values.sorted(by: { ($0.date, $0.id) > ($1.date, $1.id) })
+        where shown.insert(Self.fingerprint(of: item)).inserted {
+            hidden[deviceId]?[item.id] = nil
+            strays.append(item)
+        }
+        return strays
+    }
+
     mutating func removeDevice(_ deviceId: String) {
         alerted[deviceId] = nil
         hidden[deviceId] = nil

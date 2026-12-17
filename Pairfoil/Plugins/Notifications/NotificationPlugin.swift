@@ -57,11 +57,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     private static let replyAction = "PAIRFOIL_REPLY_ACTION"
-    private static let dismissAction = "PAIRFOIL_DISMISS_ACTION"
     private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
-    private static let muteAppAction = "PAIRFOIL_MUTE_APP_ACTION"
     private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
@@ -326,24 +324,21 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     // MARK: - Muted apps
 
-    /// Stops banners and sounds for this notification's app from this phone.
+    /// Stops banners and sounds for this notification's app from this phone,
+    /// and clears the banners it already left in Notification Center; its
+    /// notifications stay in the list.
     func muteApp(of notification: PhoneNotification) {
-        muteApp(key: notification.glyphKey, name: notification.appName, deviceId: notification.deviceId)
-    }
-
-    func unmuteApp(of notification: PhoneNotification) {
-        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
-    }
-
-    /// Mutes the app and clears the banners it already left in
-    /// Notification Center; its notifications stay in the list.
-    private func muteApp(key: String, name: String, deviceId: String) {
-        preferences.mute(key: key, name: name, deviceId: deviceId)
+        let key = notification.glyphKey, deviceId = notification.deviceId
+        preferences.mute(key: key, name: notification.appName, deviceId: deviceId)
         let banners = (notifications[deviceId] ?? [])
             .filter { $0.glyphKey == key }
             .map { Self.identifier(deviceId: deviceId, id: $0.id) }
         if !banners.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: banners) }
-        PairfoilLog("[NotificationPlugin] Muted \(name) on this Mac")
+        PairfoilLog("[NotificationPlugin] Muted \(notification.appName) on this Mac")
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
     }
 
     // MARK: - Filters
@@ -442,10 +437,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             onNotificationRemoved?(deviceId, notifId)
             // A copy hidden behind it is still on the phone: listed now, quietly.
             if let standIn = deduper.removed(id: notifId, deviceId: deviceId, listedItem: listed) {
-                var list = notifications[deviceId] ?? []
-                list.append(standIn)
-                list.sort { $0.date > $1.date }
-                notifications[deviceId] = list
+                listQuietly([standIn], deviceId: deviceId)
             }
             return
         }
@@ -478,16 +470,29 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         list.insert(item, at: 0)
         list.sort { $0.date > $1.date }
         notifications[deviceId] = list
+        // A copy hidden behind its old words may be a copy no more. An app
+        // that posts everything twice updates the copy a moment later, so
+        // that gets its chance first.
+        if let previous, deduper.hasCopies(of: previous),
+           NotificationDeduper.fingerprint(of: previous) != NotificationDeduper.fingerprint(of: item) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + NotificationDeduper.window) { [weak self] in
+                guard let self, let listed = self.notifications[deviceId] else { return }
+                self.listQuietly(self.deduper.takeStrays(deviceId: deviceId, listed: listed), deviceId: deviceId)
+            }
+        }
 
         let key = NotificationImageTracker.Key(deviceId: deviceId, notificationId: notifId)
         let suppressNativeDuplicate = NativeNotificationFilter.shouldSuppress(item)
         let waitForImage = !silent && !suppressNativeDuplicate && item.imageData == nil && Self.expectsImage(packet)
-        let token = imageTracker.begin(key, packetId: packet.id, hash: packet.string(for: "payloadHash"), waiting: waitForImage)
+        let hash = packet.string(for: "payloadHash")
 
         // An update that doesn't alert still refreshes its banner, quietly.
         // One whose new words a filter catches loses the banner it had, as
         // adding the filter would have taken it down.
         if silent {
+            let token = imageTracker.refresh(key, packetId: packet.id, hash: hash)
+            // An alert still waiting for the picture needn't, once it's here.
+            if item.imageData != nil { finishWaiting(key, token: token) }
             if isUpdate, preferences.isFiltered(item) {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(
                     withIdentifiers: [Self.identifier(deviceId: deviceId, id: notifId)])
@@ -496,6 +501,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             }
             return
         }
+        let token = imageTracker.begin(key, packetId: packet.id, hash: hash, waiting: waitForImage)
         // Keep mirrored WhatsApp items without duplicating native alerts.
         if suppressNativeDuplicate { return }
 
@@ -513,6 +519,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         } else {
             post(item)
         }
+    }
+
+    /// Lists notifications that were hidden as copies, with no banner.
+    private func listQuietly(_ items: [PhoneNotification], deviceId: String) {
+        guard !items.isEmpty else { return }
+        notifications[deviceId] = ((notifications[deviceId] ?? []) + items).sorted { $0.date > $1.date }
     }
 
     /// What a notification packet says, as a notification: its chat lines,
@@ -665,8 +677,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             "text": item.text,
             "replyId": item.replyId ?? "",
             "code": item.code ?? "",
-            // What Mute This App mutes, as the Notifications pane names it.
-            "appKey": item.glyphKey,
         ]
         if let code = item.code {
             content.subtitle = UserDefaults.standard.bool(forKey: OneTimeCode.autoCopyKey)
@@ -707,6 +717,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             guard isStillWanted() else { return }
             do {
                 try await UNUserNotificationCenter.current().add(request)
+                // A quiet update while this was being posted found no banner
+                // to change, so it's made now.
+                if !quietly, let current = self.notifications[item.deviceId]?.first(where: { $0.id == item.id }),
+                   current.title != item.title || current.text != item.text || current.replyId != item.replyId {
+                    self.post(current, quietly: true)
+                }
             } catch {
                 PairfoilLog("[NotificationPlugin] Failed to display notification: \(error)")
                 guard prepared != nil, isStillWanted() else { return }
@@ -776,14 +792,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             }
         }
 
-        // Muting is this Mac's own setting, so it needs no connection either.
-        if response.actionIdentifier == Self.muteAppAction {
-            if let deviceId = userInfo["deviceId"] as? String, let key = userInfo["appKey"] as? String {
-                muteApp(key: key, name: userInfo["appName"] as? String ?? key, deviceId: deviceId)
-            }
-            return
-        }
-
         // Copying needs no connection: the code is in the notification.
         if response.actionIdentifier == Self.copyCodeAction {
             if let code = userInfo["code"] as? String, !code.isEmpty {
@@ -844,11 +852,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if let textResponse = response as? UNTextInputNotificationResponse,
            let replyId = userInfo["replyId"] as? String, !replyId.isEmpty {
             sendReply(replyId: replyId, text: textResponse.userText, deviceId: deviceId, over: connection)
-        } else if response.actionIdentifier == Self.dismissAction
-                    || response.actionIdentifier == UNNotificationDismissActionIdentifier,
+        } else if response.actionIdentifier == UNNotificationDismissActionIdentifier,
                   let notifId = userInfo["notifId"] as? String {
             dismiss(id: notifId, deviceId: deviceId, over: connection)
-            PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
+            // Not the ID: apps put names and chats in it.
+            PairfoilLog("[NotificationPlugin] Sent dismiss request to \(deviceId)")
         }
     }
 
@@ -892,17 +900,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// A chat as text for a banner: each message, with its sender's name
     /// before it when the sender changes. The first sender is the title.
     nonisolated static func plainText(of conversation: [PhoneNotification.ConversationLine], title: String) -> String {
-        var previous = title
-        var lines: [String] = []
-        for line in conversation {
-            if !line.sender.isEmpty, line.sender != previous {
-                lines.append("\(line.sender): \(line.content)")
-                previous = line.sender
-            } else {
-                lines.append(line.content)
-            }
-        }
-        return lines.joined(separator: "\n")
+        PhoneNotification.namingSenders(conversation, title: title)
+            .map { line in line.name.map { "\($0): \(line.content)" } ?? line.content }
+            .joined(separator: "\n")
     }
 
     /// Android 15 hides the content of notifications it thinks are

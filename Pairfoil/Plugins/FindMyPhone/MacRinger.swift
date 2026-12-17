@@ -17,6 +17,8 @@ final class MacRinger {
 
     private var sound: NSSound?
     private var panel: NSPanel?
+    /// The output turned up for the ring, and how it was.
+    private var changedOutput: AudioOutput?
     private var savedVolume: Float32?
     private var savedMute: Bool?
     private var timeout: Task<Void, Never>?
@@ -36,11 +38,12 @@ final class MacRinger {
         guard !isRinging else { return }
         PairfoilLog("[Ring] \(deviceName) is ringing this Mac")
 
-        if let output = SystemAudio.defaultOutputDevice() {
-            savedVolume = SystemAudio.volume(of: output)
-            savedMute = SystemAudio.isMuted(output)
-            SystemAudio.setMuted(false, on: output)
-            SystemAudio.setVolume(1, on: output)
+        if let output = AudioOutput.current() {
+            changedOutput = output
+            savedVolume = SystemAudio.volume(of: output.id)
+            savedMute = SystemAudio.isMuted(output.id)
+            SystemAudio.setMuted(false, on: output.id)
+            SystemAudio.setVolume(1, on: output.id)
         }
 
         let sound = Self.ringtone()
@@ -61,10 +64,12 @@ final class MacRinger {
         timeout = nil
         sound?.stop()
         sound = nil
-        if let output = SystemAudio.defaultOutputDevice() {
+        // The output that was turned up, which may not be the default now.
+        if let output = changedOutput?.find() {
             if let savedVolume { SystemAudio.setVolume(savedVolume, on: output) }
             if let savedMute { SystemAudio.setMuted(savedMute, on: output) }
         }
+        changedOutput = nil
         savedVolume = nil
         savedMute = nil
         panel?.close()
@@ -163,8 +168,6 @@ final class MacRinger {
         preview?.stop()
         preview = nil
     }
-
-    var isPreviewing: Bool { preview != nil }
 }
 
 struct RingingView: View {

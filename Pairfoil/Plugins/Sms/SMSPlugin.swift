@@ -184,7 +184,9 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             fileURL = try Self.storeAttachment(payloadURL, as: identifier, in: attachmentDirectory(for: deviceId),
                                                from: connection.peerDeviceInfo?.deviceName ?? "Device")
         } catch {
-            PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error)")
+            // Not the error itself, which names the file.
+            let error = error as NSError
+            PairfoilLog("[SMSPlugin] Failed to save an attachment: \(error.domain) \(error.code)")
             return
         }
         let threads = conversations[deviceId] ?? [:]
@@ -495,7 +497,8 @@ final class SMSPlugin: ObservableObject, PairfoilPlugin {
             self.conversations[deviceId] = merged
             // Google Messages notifies texts as it does RCS; once the text
             // is in the SMS store, the chat's copy of it goes.
-            self.rcsChats.dropSMSCopies(deviceId: deviceId, threads: merged.values)
+            self.rcsChats.dropSMSCopies(deviceId: deviceId, threads: merged.values,
+                                        contacts: PairfoilService.shared.contactsPlugin.books[deviceId] ?? ContactBook())
             PairfoilLog("[SMSPlugin] Processed \(parsedMessages.count) messages across \(merged.count) threads")
         }
     }

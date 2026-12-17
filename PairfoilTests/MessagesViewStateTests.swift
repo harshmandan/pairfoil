@@ -92,4 +92,21 @@ struct MessagesViewStateTests {
         state.choose(nil)
         #expect(!state.isSelectionChosen)
     }
+
+    @Test func aSentDraftGoesWithItsFilesAndOthersStay() {
+        let deviceId = "drafts-\(UUID().uuidString)"
+        defer { MessageDrafts.forget(deviceId: deviceId) }
+        let sent = MessageDrafts.key(deviceId: deviceId, threadId: 5)
+        let other = MessageDrafts.key(deviceId: deviceId, threadId: 6)
+        for key in [sent, other] {
+            MessageDrafts.set("Hi", for: key)
+            MessageDrafts.setAttachments([OutgoingAttachment(fileName: "a.txt", mimeType: "text/plain", data: Data([1]))],
+                                         for: key)
+        }
+        MessageDrafts.clear(sent)
+        #expect(MessageDrafts.text(for: sent).isEmpty)
+        #expect(MessageDrafts.attachments(for: sent).isEmpty)
+        #expect(MessageDrafts.text(for: other) == "Hi")
+        #expect(MessageDrafts.attachments(for: other).count == 1)
+    }
 }

@@ -117,6 +117,26 @@ struct NotificationImagesTests {
         #expect(tracker.token(for: key, packetId: 4) == nil)
     }
 
+    @Test func aQuietRepostKeepsAnAlertThatIsWaiting() {
+        var tracker = NotificationImageTracker()
+        let key = NotificationImageTracker.Key(deviceId: "p", notificationId: "chat")
+        let alert = tracker.begin(key, packetId: 1, hash: "avatar-a", waiting: true)
+        let repost = tracker.refresh(key, packetId: 2, hash: "avatar-a")
+        #expect(repost == alert)
+        #expect(tracker.token(for: key, packetId: 1, hash: "avatar-a") == alert)
+        let isDelivered = tracker.takeWaiting(key, token: alert)
+        #expect(isDelivered)
+        // Once only, however often it's reposted.
+        let again = tracker.refresh(key, packetId: 3)
+        let isDeliveredAgain = tracker.takeWaiting(key, token: again)
+        #expect(!isDeliveredAgain)
+        // A resync has no alert to keep, and makes none.
+        tracker.removeDevice("p")
+        let resent = tracker.refresh(key, packetId: 4)
+        let isResyncDelivered = tracker.takeWaiting(key, token: resent)
+        #expect(!isResyncDelivered)
+    }
+
     @Test func acceptsAnEarlierPayloadOnlyWhenItsHashMatchesTheCurrentArtwork() {
         var tracker = NotificationImageTracker()
         let key = NotificationImageTracker.Key(deviceId: "p", notificationId: "chat")

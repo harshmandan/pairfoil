@@ -413,59 +413,6 @@ actor SFTPClient {
         return (offset, length, data.count)
     }
 
-    /// Uploads `size` bytes from `fileDescriptor` (read from offset 0) to `path`,
-    /// replacing it, then sets its modification date.
-    func upload(from fileDescriptor: Int32, size: Int64, to path: String, modified: Date?) async throws {
-        let handle = try handle(from: try await request(Packet.open) {
-            $0.string(path)
-            $0.uint32(OpenFlag.write | OpenFlag.create | OpenFlag.truncate)
-            $0.uint32(0)
-        })
-
-        do {
-            try await withThrowingTaskGroup(of: Void.self) { group in
-                var nextOffset: Int64 = 0
-                var inFlight = 0
-
-                func scheduleNext() throws {
-                    guard nextOffset < size else { return }
-                    let length = Int(min(Int64(Self.chunkSize), size - nextOffset))
-                    var buffer = Data(count: length)
-                    let read = buffer.withUnsafeMutableBytes { pread(fileDescriptor, $0.baseAddress, length, off_t(nextOffset)) }
-                    guard read == length else { throw SFTPError.failure("Couldn't read the file to upload.") }
-                    let offset = nextOffset
-                    nextOffset += Int64(length)
-                    inFlight += 1
-                    group.addTask {
-                        let reply = try await self.request(Packet.write) {
-                            $0.string(handle)
-                            $0.uint64(UInt64(offset))
-                            $0.string(buffer)
-                        }
-                        try Self.checkStatus(reply)
-                    }
-                }
-                for _ in 0..<Self.pipelineDepth { try scheduleNext() }
-                while inFlight > 0, try await group.next() != nil {
-                    inFlight -= 1
-                    try scheduleNext()
-                }
-            }
-            await closeHandle(handle)
-        } catch {
-            await closeHandle(handle)
-            throw error
-        }
-
-        if let modified {
-            // Keep the Mac's modification date; a phone that refuses is fine.
-            _ = try? await request(Packet.setStat) {
-                $0.string(path)
-                SFTPAttributes.write(modified: modified, to: &$0)
-            }
-        }
-    }
-
     /// Opens a file for writing at any offset, creating it or emptying it
     /// first; close it with `closeFile`.
     func openForWriting(_ path: String) async throws -> Data {
@@ -613,16 +560,79 @@ actor SFTPClient {
         try Self.checkStatus(try await request(Packet.removeDirectory) { $0.string(path) })
     }
 
-    /// Deletes a folder and everything in it.
-    func removeRecursively(_ path: String) async throws {
-        for entry in try await list(path) {
-            if entry.isDirectory {
-                try await removeRecursively(entry.path)
-            } else {
-                try await removeFile(entry.path)
-            }
+    /// Deletes a folder only if it's empty. Asked of the phone rather than
+    /// left to its RMDIR: some Android storage providers delete a folder with
+    /// everything in it. What cut-off uploads left there doesn't count, since
+    /// the drive never shows it.
+    func removeEmptyDirectory(_ path: String) async throws {
+        let contents = try await list(path)
+        guard contents.allSatisfy({ !$0.isDirectory && PhoneUpload.isTemporaryName($0.name) }) else {
+            throw PhoneFileError.notEmpty
         }
+        for leftover in contents { try await removeFile(leftover.path) }
         try await removeDirectory(path)
+    }
+
+    /// Renames as rename(2) does: `to` is replaced if it's a file, or an
+    /// empty folder when `from` is a folder; anything else is refused. The
+    /// phone always has the old or the new version, if only under the name
+    /// `restoreReplaced` looks for.
+    func move(_ from: String, to: String) async throws {
+        let target: RemoteFile
+        do {
+            target = try await stat(to)
+        } catch SFTPError.noSuchFile {
+            try await rename(from, to: to)
+            // Left by a replacement that was cut off and is now complete.
+            if !canReplaceOnRename { try? await removeFile(PhoneUpload.replacedPath(for: to)) }
+            return
+        }
+        if try await isSameFile(from, to) { return try await rename(from, to: to) }
+
+        if try await stat(from).isDirectory {
+            guard target.isDirectory else { throw PhoneFileError.notDirectory }
+            try await removeEmptyDirectory(to)
+            do {
+                try await rename(from, to: to)
+            } catch {
+                try? await makeDirectory(to)
+                throw error
+            }
+            return
+        }
+        guard !target.isDirectory else { throw PhoneFileError.isDirectory }
+        if canReplaceOnRename { return try await posixRename(from, to: to) }
+
+        // Plain SFTP rename won't replace a file, so the old one steps aside
+        // and is deleted only once the new one is in place.
+        let replaced = PhoneUpload.replacedPath(for: to)
+        do { try await removeFile(replaced) } catch SFTPError.noSuchFile {}
+        try await rename(to, to: replaced)
+        do {
+            try await rename(from, to: to)
+        } catch {
+            await restoreReplaced(to)
+            throw error
+        }
+        try? await removeFile(replaced)
+    }
+
+    /// Puts back the file `move` set aside, if nothing took its place.
+    func restoreReplaced(_ path: String) async {
+        do {
+            _ = try await stat(path)
+        } catch SFTPError.noSuchFile {
+            try? await rename(PhoneUpload.replacedPath(for: path), to: path)
+        } catch {}
+    }
+
+    /// Whether `to`, which exists, is `from` itself. Android's shared storage
+    /// ignores case, so renaming "a.jpg" to "A.jpg" finds a file at the
+    /// target; deleting or moving that aside would hit the source.
+    private func isSameFile(_ from: String, _ to: String) async throws -> Bool {
+        guard from.caseInsensitiveCompare(to) == .orderedSame else { return false }
+        let folder = (to as NSString).deletingLastPathComponent, name = (to as NSString).lastPathComponent
+        return !(try await list(folder).contains { $0.name == name })
     }
 
     func rename(_ from: String, to: String) async throws {

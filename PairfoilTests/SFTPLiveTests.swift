@@ -49,14 +49,10 @@ import Testing
         let size = 3 * 1024 * 1024 + 123
         var original = Data(count: size)
         _ = original.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, size, $0.baseAddress!) }
-        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try original.write(to: local)
         let remote = joinPath(root, "Download/pairfoil-sftp-test.bin")
 
-        let source = try FileHandle(forReadingFrom: local)
         let started = Date()
-        try await client.upload(from: source.fileDescriptor, size: Int64(size), to: remote, modified: nil)
-        try source.close()
+        try await client.upload(original, to: remote)
         let uploadTime = Date().timeIntervalSince(started)
 
         let stat = try await client.stat(remote)

@@ -117,11 +117,10 @@ final class DeviceViewModel: Identifiable, Hashable {
         _ = notifications; _ = smsThreads; _ = contacts
         let key = TextMatchKey(notes: textMatchRevision, threads: summaryInputsRevision, smsEnabled: smsEnabled)
         if let cached = textMatchCache, cached.key == key { return cached.matches }
-        let threads = smsEnabled ? smsThreads : []
+        let index = SMSNotificationMatcher.Index(smsEnabled ? smsThreads : [], contacts: contacts)
         var matches: [String: Int64] = [:]
         for note in notifications where MenuBarFeed.isText(note) {
-            if let threadId = SMSNotificationMatcher.threadId(title: note.title, text: note.text,
-                                                              threads: threads, contacts: contacts) {
+            if let threadId = index.threadId(title: note.title, text: note.text) {
                 matches[note.id] = threadId
             }
         }
@@ -199,7 +198,7 @@ final class DeviceViewModel: Identifiable, Hashable {
         case .files: isPluginEnabled(.share) || isPluginEnabled(.sftp)
         // Photos come over the Filesystem plugin's SFTP server, and only
         // once the user has turned them on.
-        case .photos: isPluginEnabled(.sftp) && RecentPhotos.isEnabled(in: .standard)
+        case .photos: RecentPhotos.isShown(for: self, isOn: RecentPhotos.isEnabled(in: .standard))
         case .commands: isPluginEnabled(.runcommand)
         }
     }
@@ -468,7 +467,7 @@ final class DeviceViewModel: Identifiable, Hashable {
 
     func perform(_ action: String, on notification: PhoneNotification) { actions?.perform(action, on: notification) }
     /// Read from the shared preferences, which views observe, so a mute
-    /// made from a banner shows here at once.
+    /// made elsewhere shows here at once.
     func isMuted(_ notification: PhoneNotification) -> Bool { NotificationPreferences.shared.isMuted(notification) }
     func setMuted(_ muted: Bool, appOf notification: PhoneNotification) {
         if muted { actions?.muteApp(of: notification) } else { actions?.unmuteApp(of: notification) }

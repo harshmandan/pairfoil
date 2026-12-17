@@ -67,7 +67,7 @@ nonisolated enum PhoneIntentError: Error, Equatable, CustomLocalizedStringResour
         case .fileUnreadable(let name):
             "Couldn't read “\(name)”."
         case .refused(let refusal):
-            "\(refusal.title). \(refusal.message)"
+            "\(refusal.explanation)"
         }
     }
 }

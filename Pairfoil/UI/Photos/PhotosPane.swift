@@ -358,8 +358,8 @@ private struct PhotoGalleryView: View {
                     .frame(maxWidth: 220)
                 Button("Cancel") { gallery.cancelBatch() }
                     .controlSize(.small)
-            } else if !gallery.lastSaved.isEmpty {
-                Text("^[\(gallery.lastSaved.count) item](inflect: true) saved to \(DownloadFolder.shared.displayName).")
+            } else if let saved = gallery.lastSaved.first {
+                Text("^[\(gallery.lastSaved.count) item](inflect: true) saved to \(FileManager.default.displayName(atPath: saved.deletingLastPathComponent().path)).")
                 Button("Show in Finder") { gallery.showSavedInFinder() }
                     .controlSize(.small)
                 Button("Dismiss", systemImage: "xmark") { gallery.dismissSaved() }

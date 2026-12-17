@@ -196,7 +196,7 @@ extension PairfoilService {
             // The switch is checked here too, as the dispatcher would.
             let device = connection.peerDeviceInfo.flatMap { self.trustStore.pairedDevice(for: $0.deviceId) }
             guard PluginCatalog.accepts(incoming: packet.type, from: device) else { return }
-            InputSynthesizer.shared.enqueue(packet)
+            InputSynthesizer.shared.enqueue(packet, from: connection.peerDeviceInfo?.deviceId)
             return
         }
         Task { @MainActor in
@@ -222,6 +222,10 @@ extension PairfoilService {
            size <= 0 || size > NotificationImages.maximumPayloadSize { return }
         guard let port = packet.payloadPort else {
             PairfoilLog("[PairfoilService] \(packet.type) announced \(size) bytes but no usable payload port: \(String(describing: packet.payloadTransferInfo))")
+            // Its row would otherwise say "receiving" for good.
+            for plugin in handlers {
+                plugin.handlePayloadFailure(connection: connection, packet: packet, error: PayloadError.noUsablePort)
+            }
             return
         }
         // The phone sends a notification's picture again with each new

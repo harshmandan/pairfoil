@@ -51,17 +51,20 @@ struct ConversationView: View {
         switch device.replyMode(for: thread) {
         case .sms:
             MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { message in
-                guard !thread.addresses.isEmpty, !thread.isRCSOnly else { return false }
+                guard !thread.addresses.isEmpty, !thread.isRCSOnly else {
+                    return String(localized: "This conversation has no number to text.")
+                }
                 // Every address in the thread, so a group reply reaches everyone.
-                device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
-                               subId: message.sim, attachments: message.attachments)
-                return true
+                return device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
+                                      subId: message.sim, attachments: message.attachments)?.explanation
             }
         case .notification(let notification):
             MessageComposer(device: device, thread: thread, isRCSReply: true, isFocused: $isComposerFocused) { message in
-                guard device.replyInRCSChat(message.text, thread: thread, through: notification) else { return false }
+                guard device.replyInRCSChat(message.text, thread: thread, through: notification) else {
+                    return String(localized: "This reply couldn’t be sent. The phone isn’t connected, or no longer shows this chat’s notification.")
+                }
                 device.markThreadRead(thread.threadId)
-                return true
+                return nil
             }
         case .unavailable(let smsPossible):
             RCSReadOnlyNote(smsPossible: smsPossible) {

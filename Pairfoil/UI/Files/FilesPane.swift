@@ -14,36 +14,11 @@ struct FilesPane: View {
     /// Followed for the phone's "Put Them in a Folder Named…" switch.
     @ObservedObject private var trustStore = TrustStore.shared
 
-    /// Where files from this phone are saved.
-    struct SavePlace: Equatable {
-        /// The folder chosen: the phone's own, or the one for all phones.
-        let base: URL
-        /// Where files go: `base`, or the folder named after the phone in it.
-        let folder: URL
-        /// The phone's own folder, when it can't be found.
-        let missing: URL?
-    }
-
-    /// Worked out as `DownloadFolder.folderForReceivedFile` does for a file
-    /// that arrives, but making no folder and posting no notification.
-    static func savePlace(shared: URL, own: URL?, phoneFolder: String?) -> SavePlace {
-        let resolved = DownloadFolder.resolve(chosen: own, downloads: shared)
-        return SavePlace(base: resolved.folder,
-                         folder: DownloadFolder.receivedFolder(base: resolved.folder, deviceName: phoneFolder),
-                         missing: resolved.unavailable)
-    }
-
-    private var savePlace: SavePlace {
-        // Read through `changes`, so a new choice redraws the page.
-        let own = folder.changes >= 0 ? folder.chosen(for: device.id) : nil
-        let usesPhoneFolder = trustStore.pairedDevice(for: device.id)?.savesInDeviceFolder ?? false
-        return Self.savePlace(shared: folder.folder, own: own, phoneFolder: usesPhoneFolder ? device.name : nil)
-    }
-
     /// The folder to open: one named after the phone is only made when the
     /// first file arrives.
-    private static func openable(_ place: SavePlace) -> URL {
-        FileManager.default.fileExists(atPath: place.folder.path) ? place.folder : place.base
+    private static func openable(_ place: DownloadFolder.Resolution) -> URL {
+        let exists = FileManager.default.fileExists(atPath: place.folder.path)
+        return exists ? place.folder : place.folder.deletingLastPathComponent()
     }
 
     private static func name(of folder: URL) -> String {
@@ -51,33 +26,35 @@ struct FilesPane: View {
     }
 
     var body: some View {
-        let place = savePlace
+        let place = folder.destination(for: device.id, deviceName: device.name)
+        let isNamed = trustStore.pairedDevice(for: device.id)?.savesInDeviceFolder ?? false
+        let base = isNamed ? place.folder.deletingLastPathComponent() : place.folder
         GlassPage {
             PhoneDriveSection(device: device)
 
             VStack(alignment: .leading, spacing: 10) {
                 PanelHeader("Transfers") {
                     Button("Open \(Self.name(of: Self.openable(place)))") {
-                        // The folder may have gone since the page was drawn.
-                        folder.refresh()
-                        NSWorkspace.shared.open(Self.openable(savePlace))
+                        folder.showInFinder(for: device.id, deviceName: device.name)
                     }
                     .buttonStyle(.link)
                 }
                 TransfersCard(device: device)
                 Group {
-                    if let missing = place.missing {
-                        Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to \(Self.name(of: place.base)). You can choose another folder in Settings › Devices.",
-                              systemImage: "exclamationmark.triangle")
-                    } else if let missing = folder.unavailable, place.base == folder.folder {
-                        Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
-                              systemImage: "exclamationmark.triangle")
-                    } else if place.folder != place.base {
-                        Text("Files from \(device.name) are saved to “\(place.folder.lastPathComponent)” in \(Self.name(of: place.base)).")
-                    } else if place.base == folder.downloads {
+                    if let missing = place.unavailable {
+                        if folder.chosen(for: device.id) != nil {
+                            Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to \(Self.name(of: base)). You can choose another folder in Settings › Devices.",
+                                  systemImage: "exclamationmark.triangle")
+                        } else {
+                            Label("\(missing.lastPathComponent) can't be found, so files from \(device.name) are saved to Downloads. You can choose another folder in Settings › Files.",
+                                  systemImage: "exclamationmark.triangle")
+                        }
+                    } else if isNamed {
+                        Text("Files from \(device.name) are saved to “\(place.folder.lastPathComponent)” in \(Self.name(of: base)).")
+                    } else if base == folder.downloads {
                         Text("Files from \(device.name) are saved to your Downloads folder.")
                     } else {
-                        Text("Files from \(device.name) are saved to \(Self.name(of: place.base)).")
+                        Text("Files from \(device.name) are saved to \(Self.name(of: base)).")
                     }
                 }
                 .font(.callout)

@@ -49,6 +49,8 @@ enum PayloadError: Error, LocalizedError {
     case fileUnwritable(URL)
     case certificateMismatch
     case cancelled
+    /// The phone announced a file without saying where to fetch it.
+    case noUsablePort
 
     var errorDescription: String? {
         switch self {
@@ -70,6 +72,8 @@ enum PayloadError: Error, LocalizedError {
             return String(localized: "The payload peer presented a different certificate than the paired device.")
         case .cancelled:
             return String(localized: "Payload transfer cancelled.")
+        case .noUsablePort:
+            return String(localized: "The phone didn't say where to fetch the file.")
         }
     }
 }

@@ -283,7 +283,7 @@ final class RecentPhotos {
 
     func save(_ photo: PhonePhoto, on deviceId: String) {
         withFile(photo, on: deviceId) { url in
-            _ = try await RecentPhotos.shared.saveCopies([(photo, url)])
+            _ = try await RecentPhotos.shared.saveCopies([(photo, url)], from: deviceId)
         }
     }
 
@@ -330,10 +330,11 @@ final class RecentPhotos {
         return [(type, data), (.tiff, tiff)]
     }
 
-    /// Saves copies where received files go (Settings › Files), dated as
-    /// on the phone. Returns where they went.
-    func saveCopies(_ photos: [(photo: PhonePhoto, url: URL)]) async throws -> [URL] {
-        let folder = DownloadFolder.shared.folderForReceivedFile()
+    /// Saves copies where files from this phone go, dated as on the phone.
+    /// Returns where they went.
+    func saveCopies(_ photos: [(photo: PhonePhoto, url: URL)], from deviceId: String) async throws -> [URL] {
+        let name = TrustStore.shared.pairedDevice(for: deviceId)?.deviceName ?? "Phone"
+        let folder = DownloadFolder.shared.folderForReceivedFile(deviceId: deviceId, deviceName: name)
         var destinations: [URL] = []
         for (photo, url) in photos {
             let destination = try await Task.detached {

@@ -122,9 +122,9 @@ if [[ "${1:-}" == "--publish" ]]; then
   # The in-app updater reads this through raw.githubusercontent.com, which,
   # unlike GitHub's API, isn't limited to 60 requests an hour per network.
   mkdir -p "$ROOT/updates"
-  /usr/bin/python3 -I - "$VERSION" "$notes" "$DIST" "$ROOT/updates/latest.json" <<'PY'
+  /usr/bin/python3 -I - "$VERSION" "$notes" "$DIST" "$ROOT/updates/latest.json" "$MIN_MACOS" <<'PY'
 import hashlib, json, os, sys
-version, notes, dist, out = sys.argv[1:]
+version, notes, dist, out, min_macos = sys.argv[1:]
 archives = {}
 for label in ("AppleSilicon", "Intel"):
     name = f"Pairfoil-{version}-{label}.zip"
@@ -132,7 +132,7 @@ for label in ("AppleSilicon", "Intel"):
     with open(path, "rb") as f:
         digest = hashlib.sha256(f.read()).hexdigest()
     archives[label] = {"name": name, "size": os.path.getsize(path), "sha256": digest}
-manifest = {"version": version, "tag": f"v{version}", "notes": open(notes).read().strip(), "archives": archives}
+manifest = {"version": version, "tag": f"v{version}", "notes": open(notes).read().strip(), "minimumMacOS": min_macos, "archives": archives}
 with open(out, "w") as f:
     json.dump(manifest, f, indent=2, ensure_ascii=False)
     f.write("\n")

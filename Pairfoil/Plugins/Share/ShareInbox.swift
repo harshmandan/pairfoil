@@ -103,11 +103,14 @@ final class ShareInbox {
         guard let device = targetDevice(chosen: shared.deviceId) else { return }
 
         PairfoilLog("[ShareInbox] Sending \(shared.files.count) file(s), \(shared.links.count) link(s), \(shared.texts.count) text(s) to \(device.name)")
-        if !shared.files.isEmpty { device.sendFiles(shared.files) }
-        for link in shared.links { PairfoilService.shared.sendURL(link, to: device.id) }
-        for text in shared.texts { PairfoilService.shared.sendText(text, to: device.id) }
+        let service = PairfoilService.shared
+        var refusals: [ShareRefusal?] = []
+        if !shared.files.isEmpty { refusals.append(service.sendFiles(shared.files, to: device.id)) }
+        refusals += shared.links.map { service.sendURL($0, to: device.id) }
+        refusals += shared.texts.map { service.share(text: $0, to: device.id) }
+        if let refusal = refusals.compactMap({ $0 }).first { return RefusalNotice.post(refusal) }
 
-        notify(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count))
+        RefusalNotice.post(title: String(localized: "Sending to \(device.name)"), body: summary(files: shared.files, links: shared.links.count, texts: shared.texts.count))
     }
 
     /// What the share extension handed over, still fresh enough to send.
@@ -173,7 +176,7 @@ final class ShareInbox {
         }
         if let refusal = ShareRefusal.reason(for: target) {
             PairfoilLog("[ShareInbox] Not sending: \(refusal)")
-            notify(title: refusal.title, body: refusal.message)
+            RefusalNotice.post(refusal)
             return nil
         }
         return device
@@ -201,12 +204,5 @@ final class ShareInbox {
             PairfoilLog("[ShareInbox] Could not stage shared data: \(error)")
             return nil
         }
-    }
-
-    private func notify(title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 }

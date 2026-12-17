@@ -2,9 +2,9 @@
 //  OutgoingStaging.swift
 //  Pairfoil
 //
-//  Copies made only to be sent: what the Share menu hands over as data, and
-//  zips of packages. Each send deletes its own where it can; what a crash or
-//  a Share-menu send leaves is cleared here once it's a day old.
+//  Copies made only to be sent: what the Share menu hands over as data, files
+//  from a shortcut, and zips of packages. Each send deletes its own where it
+//  can; what else is left is cleared here once it's a day old.
 //
 
 import Foundation
@@ -12,6 +12,11 @@ import Foundation
 nonisolated enum OutgoingStaging {
     static var root: URL {
         URL.cachesDirectory.appendingPathComponent("PairfoilOutgoing", isDirectory: true)
+    }
+
+    /// Files a shortcut gave to Send File to Phone.
+    static var shortcutSends: URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("Shortcut Sends", isDirectory: true)
     }
 
     /// Long enough for any send to have finished with its copy.

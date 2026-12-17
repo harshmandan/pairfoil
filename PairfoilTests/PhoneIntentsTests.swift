@@ -139,20 +139,6 @@ struct SMSIntentValidationTests {
     }
 }
 
-struct StagedFilesTests {
-    @Test func onlyOldSendsAreRemoved() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-staged-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let folder = root.appendingPathComponent("send/0", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("x".utf8).write(to: folder.appendingPathComponent("a.txt"))
-        StagedFiles.removeOld(in: root)
-        #expect(FileManager.default.fileExists(atPath: folder.path))
-        StagedFiles.removeOld(in: root, now: .now.addingTimeInterval(StagedFiles.lifetime + 60))
-        #expect(!FileManager.default.fileExists(atPath: folder.path))
-    }
-}
-
 struct SharedTextTests {
     @Test(arguments: [
         "https://kde.org/",

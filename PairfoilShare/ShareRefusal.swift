@@ -65,4 +65,7 @@ nonisolated enum ShareRefusal: Error, Equatable, Sendable {
             String(localized: "There's no text to send.")
         }
     }
+
+    /// Both as one line, where there's no title.
+    var explanation: String { "\(title). \(message)" }
 }

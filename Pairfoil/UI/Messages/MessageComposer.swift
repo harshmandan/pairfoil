@@ -84,8 +84,9 @@ struct MessageComposer: View {
     /// carries words only: no files, and no SIM to pick.
     var isRCSReply = false
     var isFocused: FocusState<Bool>.Binding
-    /// Returns whether it went; what was written stays if it didn't.
-    let send: (ComposedMessage) -> Bool
+    /// Returns why it wasn't sent, to show here, or nil when it was. What
+    /// was written stays if it wasn't.
+    let send: (ComposedMessage) -> String?
 
     @State private var draft = ""
     @State private var sim: Int64?
@@ -181,7 +182,7 @@ struct MessageComposer: View {
         .onChange(of: draft) {
             MessageDrafts.set(draft, for: draftKey)
             // Why the last try failed. A problem with files stays until they change.
-            if isRCSReply { problem = nil }
+            if attachments.isEmpty { problem = nil }
         }
         // An `sms:` link put text in this draft while it was showing.
         .onChange(of: device.messages.prefillRevision) {
@@ -207,12 +208,8 @@ struct MessageComposer: View {
         let chosenSIM = device.sims.count > 1 ? sim : nil
         // Files attached before the thread turned to RCS can't go along.
         guard !attachments.isEmpty, !isRCSReply else {
-            guard send(ComposedMessage(text: text, sim: chosenSIM, attachments: [])) else {
-                if isRCSReply {
-                    problem = String(localized: "This reply couldn’t be sent. The phone isn’t connected, or no longer shows this chat’s notification.")
-                }
-                return
-            }
+            problem = send(ComposedMessage(text: text, sim: chosenSIM, attachments: []))
+            if problem != nil { return }
             finishSending()
             return
         }
@@ -227,7 +224,8 @@ struct MessageComposer: View {
             isPreparing = false
             switch result {
             case .success(let fitted):
-                guard send(ComposedMessage(text: text, sim: chosenSIM, attachments: fitted)) else { return }
+                problem = send(ComposedMessage(text: text, sim: chosenSIM, attachments: fitted))
+                if problem != nil { return }
                 attachments = []
                 finishSending()
             case .failure(.tooLarge):

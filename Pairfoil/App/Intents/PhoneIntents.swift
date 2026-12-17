@@ -189,7 +189,7 @@ struct SendFileToPhoneIntent: AppIntent {
     @MainActor func perform() async throws -> some IntentResult {
         guard !files.isEmpty else { throw PhoneIntentError.noFiles }
         let device = try await PhoneDevices.connected(phone)
-        let folder = StagedFiles.shortcutSends.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = OutgoingStaging.newFolder(in: OutgoingStaging.shortcutSends)
         do {
             let urls = try Self.stage(files, in: folder)
             try PhoneIntentError.check(PairfoilService.shared.sendFiles(urls, to: device.id))
@@ -198,7 +198,7 @@ struct SendFileToPhoneIntent: AppIntent {
             throw error
         }
         // Pairfoil can run for weeks, so not only at launch.
-        DispatchQueue.global(qos: .utility).async { StagedFiles.removeOld(in: StagedFiles.shortcutSends) }
+        DispatchQueue.global(qos: .utility).async { OutgoingStaging.removeOld(in: OutgoingStaging.shortcutSends) }
         return .result()
     }
 

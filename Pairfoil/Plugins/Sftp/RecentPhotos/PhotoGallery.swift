@@ -320,7 +320,7 @@ final class PhotoGallery {
                 let pairs = Array(zip(targets, urls)).map { (photo: $0.0, url: $0.1) }
                 switch purpose {
                 case .copy: await RecentPhotos.writeToPasteboard(pairs)
-                case .save: lastSaved = try await RecentPhotos.shared.saveCopies(pairs)
+                case .save: lastSaved = try await RecentPhotos.shared.saveCopies(pairs, from: deviceId)
                 case .open: RecentPhotos.open(urls)
                 case .quickLook:
                     quickLookURLs = urls

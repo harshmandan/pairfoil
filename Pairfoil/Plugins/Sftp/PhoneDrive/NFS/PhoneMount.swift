@@ -73,10 +73,24 @@ final class PhoneMount {
 
         let host = LocalHostName.register(for: name)
         hostName = host
-        let serverName = host?.name ?? "localhost"
+        var serverName = host?.name ?? "localhost"
+        // The name is registered with mDNSResponder, which takes a moment
+        // to answer for it; mount_nfs started at once could fail with
+        // "can't resolve host" (seen on another Mac).
+        if let host, !(await LocalHostName.waitUntilResolvable(host.name)) {
+            PairfoilLog("[Files] \(host.name) didn't resolve in time; mounting from localhost")
+            serverName = "localhost"
+        }
 
         try? FileManager.default.createDirectory(at: mountPoint, withIntermediateDirectories: true)
-        let result = await Self.run("/sbin/mount_nfs", ["-o", Self.mountOptions(port: port),"\(serverName):\(server.exportPath)", mountPoint.path])
+        var result = await Self.run("/sbin/mount_nfs", ["-o", Self.mountOptions(port: port),"\(serverName):\(server.exportPath)", mountPoint.path])
+        // Still unresolved by mount_nfs: once more from localhost, which
+        // always resolves. Finder then names the server "localhost".
+        if result.status != 0, serverName != "localhost", Self.isUnresolvedHost(result.output) {
+            PairfoilLog("[Files] mount_nfs couldn't resolve \(serverName); trying localhost")
+            serverName = "localhost"
+            result = await Self.run("/sbin/mount_nfs", ["-o", Self.mountOptions(port: port), "localhost:\(server.exportPath)", mountPoint.path])
+        }
         guard result.status == 0 else {
             await server.stop()
             hostName?.remove()
@@ -91,6 +105,11 @@ final class PhoneMount {
     /// which couldn't be copied.
     func observeUploads(_ observer: @escaping @Sendable (PhoneNFSServer.UploadEvent) -> Void) async {
         await server.setObserver(observer)
+    }
+
+    /// Whether mount_nfs failed because it couldn't look the server's name up.
+    nonisolated static func isUnresolvedHost(_ output: String) -> Bool {
+        output.contains("can't resolve host") || output.contains("no usable addresses")
     }
 
     /// Finishes the uploads under way without waiting for Finder to go quiet.
@@ -327,6 +346,24 @@ final class LocalHostName {
         host.record = record
         taken.insert(candidate)
         return host
+    }
+
+    /// Waits, off the main thread, until `name` resolves, for at most
+    /// `timeout` seconds. True once it does.
+    nonisolated static func waitUntilResolvable(_ name: String, timeout: TimeInterval = 3) async -> Bool {
+        await Task.detached(priority: .utility) {
+            let deadline = Date.now.addingTimeInterval(timeout)
+            repeat {
+                var hints = addrinfo()
+                hints.ai_family = AF_INET
+                var result: UnsafeMutablePointer<addrinfo>?
+                let status = getaddrinfo(name, nil, &hints, &result)
+                if let result { freeaddrinfo(result) }
+                if status == 0 { return true }
+                try? await Task.sleep(for: .milliseconds(100))
+            } while Date.now < deadline
+            return false
+        }.value
     }
 
     func remove() {

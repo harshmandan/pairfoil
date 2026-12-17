@@ -147,6 +147,12 @@ nonisolated struct PhotoSelection: Equatable, Sendable {
         setAnchor(photo)
     }
 
+    /// The keyboard's place moves to `photo` without selecting it, as
+    /// stepping through the viewer does.
+    mutating func focus(on photo: PhonePhoto) {
+        setAnchor(photo)
+    }
+
     mutating func toggle(_ photo: PhonePhoto) {
         if selected.contains(photo) { selected.remove(photo) } else { selected.insert(photo) }
         setAnchor(photo)

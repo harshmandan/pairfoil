@@ -3,9 +3,11 @@
 //  Pairfoil
 //
 //  A phone's photos and videos in the main window: a grid, newest first,
-//  under date headings, that scrolls back through time. Select as in
-//  Finder, then copy, save, open, Quick Look or drag out. Space or a
-//  double-click shows one large. Nothing is fetched while the page is
+//  under date headings, that scrolls back through time. A click shows one
+//  large; the ring a hovered photo shows selects it, and while anything is
+//  selected a click adds or removes, as Google Photos does. ⌘- and
+//  shift-click select as in Finder. Then copy, save, open, Quick Look or
+//  drag out. Nothing is fetched while the page is
 //  closed, and a thumbnail is fetched only when its cell comes into view.
 //
 
@@ -67,7 +69,7 @@ private struct PhotoGalleryView: View {
                 content
                 if let photo = viewing {
                     PhotoViewer(photos: gallery.photos, photo: photo, deviceId: device.id,
-                                select: { viewing = $0; gallery.selection.click($0); gallery.reveal($0) },
+                                select: { viewing = $0; gallery.selection.focus(on: $0); gallery.reveal($0) },
                                 close: { viewing = nil; isGridFocused = true })
                         .transition(.opacity)
                 }
@@ -164,26 +166,29 @@ private struct PhotoGalleryView: View {
 
     private func cell(_ photo: PhonePhoto) -> some View {
         GalleryCell(photo: photo, gallery: gallery, isSelected: gallery.selection.contains(photo),
-                    isFocused: isGridFocused && gallery.selection.focus == photo)
+                    isSelecting: !gallery.selection.isEmpty,
+                    isFocused: isGridFocused && gallery.selection.focus == photo,
+                    toggle: { gallery.selection.toggle(photo); isGridFocused = true })
             .id(photo)
             .onAppear { gallery.cellAppeared(photo) }
             .onTapGesture { click(photo) }
-            .simultaneousGesture(TapGesture(count: 2).onEnded { viewing = photo })
             .modifier(PhotoDragSource(photo: photo, deviceId: device.id, space: dragSpace))
             .contextMenu { menu(for: photo) }
             .accessibilityAction { viewing = photo }
             .accessibilityAction(named: "Select") { gallery.selection.toggle(photo) }
     }
 
-    /// A click as Finder takes it: ⌘ adds or removes, shift selects the run.
+    /// A plain click shows the photo large, or while selecting adds or
+    /// removes it. ⌘ adds or removes and shift selects the run, as in Finder.
     private func click(_ photo: PhonePhoto) {
         let flags = NSEvent.modifierFlags
-        if flags.contains(.command) {
+        if flags.contains(.command) || (!gallery.selection.isEmpty && !flags.contains(.shift)) {
             gallery.selection.toggle(photo)
         } else if flags.contains(.shift) {
             gallery.selection.extend(to: photo, in: gallery.photos)
         } else {
-            gallery.selection.click(photo)
+            gallery.selection.focus(on: photo)
+            viewing = photo
         }
         isGridFocused = true
     }
@@ -403,8 +408,12 @@ private struct GalleryCell: View {
     let photo: PhonePhoto
     let gallery: PhotoGallery
     let isSelected: Bool
+    /// Something is selected: every photo shows its ring.
+    let isSelecting: Bool
     let isFocused: Bool
+    let toggle: () -> Void
     @State private var thumbnail: URL?
+    @State private var isHovering = false
 
     var body: some View {
         Color.clear
@@ -424,16 +433,13 @@ private struct GalleryCell: View {
                         .strokeBorder(Color.accentColor.opacity(0.6), lineWidth: 2)
                 }
             }
-            .overlay(alignment: .topTrailing) {
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color.accentColor)
-                        .padding(5)
-                        .accessibilityHidden(true)
+            .overlay(alignment: .topLeading) {
+                if isSelected || isSelecting || isHovering {
+                    SelectRing(isSelected: isSelected, toggle: toggle)
                 }
             }
             .contentShape(.rect)
+            .onHover { isHovering = $0 }
             .task(id: photo) {
                 thumbnail = await gallery.thumbnail(for: photo)
             }
@@ -441,6 +447,28 @@ private struct GalleryCell: View {
             .accessibilityElement()
             .accessibilityLabel(PhotoLabels.accessibility(photo, thumbnail: thumbnail))
             .accessibilityAddTraits(isSelected ? [.isImage, .isSelected] : .isImage)
+    }
+}
+
+/// The ring on a photo's top-left corner: empty to select it, a check
+/// once it is. Its own click, so the photo's click still shows it large.
+private struct SelectRing: View {
+    let isSelected: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 18))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, isSelected ? Color.accentColor : .clear)
+                .shadow(color: .black.opacity(0.4), radius: 2)
+                .padding(6)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(isSelected ? "Deselect" : "Select")
+        .accessibilityHidden(true)
     }
 }
 

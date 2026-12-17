@@ -16,7 +16,11 @@ enum QuitOnTerminateSignal {
         guard source == nil else { return }
         signal(SIGTERM, SIG_IGN)
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        source.setEventHandler { NSApp.terminate(nil) }
+        source.setEventHandler {
+            // A quit with no crash report: the log says it was asked to stop.
+            PairfoilLog("[App] Quitting: sent SIGTERM (kill, killall or a logout)")
+            NSApp.terminate(nil)
+        }
         source.resume()
         self.source = source
     }

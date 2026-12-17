@@ -214,6 +214,13 @@ final class RecentPhotos {
         return library
     }
 
+    /// How many photos the phone's Photos page has listed, once it has; nil
+    /// before, so the sidebar doesn't start a listing of its own.
+    func photoCount(for deviceId: String) -> Int? {
+        guard let gallery = galleries[deviceId], !gallery.photos.isEmpty else { return nil }
+        return gallery.photos.count
+    }
+
     /// The phone's Photos page: kept while Pairfoil runs, so going back to
     /// it shows what was there at once while it looks for new photos.
     func gallery(for deviceId: String) -> PhotoGallery {

@@ -97,7 +97,8 @@ struct NotificationsPane: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        .noTopScrollEdge()
+        // The top edge effect stays: it's what blurs the phone's bar as the
+        // notifications scroll under it.
         // The list keeps its rows in a little from its edges: as wide as the
         // overview's column once it has.
         .readableCardList(maxWidth: OverviewMetrics.columnWidth + 32)

@@ -114,7 +114,7 @@ private extension MessagesState {
     /// Selects the conversation a new message started, once the phone reports it.
     func selectPendingThread(in device: DeviceViewModel) {
         guard let pendingRecipients,
-              let thread = device.smsThreads.first(where: { $0.isWith(pendingRecipients) })
+              let thread = SMSConversation.thread(with: pendingRecipients, in: device.smsThreads)
         else { return }
         choose(thread.id)
         self.pendingRecipients = nil

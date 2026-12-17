@@ -40,17 +40,57 @@ nonisolated struct SMSConversation: Identifiable, Sendable, Equatable {
     }
 
     /// Whether this is the conversation with exactly these people, however
-    /// each number is written. A group may also list this phone's own
-    /// number, which Pairfoil doesn't know, so a group may have one address
-    /// more; a one-to-one conversation must match exactly, or a group with
-    /// the person in it would pass for it.
-    func isWith(_ numbers: [String]) -> Bool {
+    /// each number is written. `ownNumber` is this phone's own, which a
+    /// group may list besides them.
+    func isWith(_ numbers: [String], ownNumber: String? = nil) -> Bool {
         let people = Self.unique(numbers)
-        let mine = Self.unique(addresses)
-        guard !people.isEmpty, !mine.isEmpty else { return false }
-        let extra = people.count > 1 ? 1 : 0
-        guard mine.count >= people.count, mine.count <= people.count + extra else { return false }
+        var mine = Self.unique(addresses)
+        if let ownNumber, mine.count == people.count + 1 {
+            mine.removeAll { ContactBook.isSameNumber($0, ownNumber) }
+        }
+        guard !people.isEmpty, mine.count == people.count else { return false }
         return people.allSatisfy { person in mine.contains { ContactBook.isSameNumber($0, person) } }
+            && mine.allSatisfy { address in people.contains { ContactBook.isSameNumber($0, address) } }
+    }
+
+    /// The conversation a text to exactly these numbers belongs in, among
+    /// one phone's threads, or nil to start a new one. Everything that looks
+    /// for a conversation by its people goes through here: the thread found
+    /// is also where later replies go, so a wrong one texts a stranger.
+    ///
+    /// A thread with just these people wins. Failing that, a group that
+    /// also lists this phone's own number is the same group. An RCS-only
+    /// chat never counts: a text can't go into it.
+    static func thread(with numbers: [String], in threads: [SMSConversation]) -> SMSConversation? {
+        let people = unique(numbers)
+        // Cheap checks first: a phone can have thousands of threads.
+        if let exact = threads.first(where: { !$0.isRCSOnly && $0.addresses.count >= people.count && $0.isWith(people) }) {
+            return exact
+        }
+        // A one-to-one text is never a group with that person in it.
+        guard people.count > 1, let own = ownNumber(in: threads) else { return nil }
+        return threads.first { !$0.isRCSOnly && $0.addresses.count > people.count && $0.isWith(people, ownNumber: own) }
+    }
+
+    /// This phone's own number, as far as its groups give it away: the one
+    /// address in every group, when there are at least two groups to judge
+    /// by. Nil when several fit (a friend may be in every group too), or
+    /// when that number has a conversation of its own or has written a
+    /// message, which make it someone else's.
+    static func ownNumber(in threads: [SMSConversation]) -> String? {
+        let texts = threads.filter { !$0.isRCSOnly }
+        let groups = texts.map { (thread: $0, people: unique($0.addresses)) }.filter { $0.people.count > 1 }
+        guard groups.count > 1 else { return nil }
+        let everywhere = groups.dropFirst().reduce(groups[0].people) { common, group in
+            common.filter { number in group.people.contains { ContactBook.isSameNumber($0, number) } }
+        }
+        guard everywhere.count == 1, let own = everywhere.first else { return nil }
+        let isSomeoneElse = texts.contains { thread in
+            unique(thread.addresses).count == 1 && ContactBook.isSameNumber(thread.addresses[0], own)
+        } || groups.contains { group in
+            group.thread.messages.contains { $0.sender.map { ContactBook.isSameNumber($0, own) } ?? false }
+        }
+        return isSomeoneElse ? nil : own
     }
 
     /// Numbers with each person once, however their number was written.

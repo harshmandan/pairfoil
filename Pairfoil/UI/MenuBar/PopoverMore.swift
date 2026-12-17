@@ -10,24 +10,11 @@
 import AppKit
 import SwiftUI
 
-/// What the More menu does, handed in by the popover, which knows how to
-/// open its windows and close itself.
-struct PopoverMoreActions {
-    let pairPhone: () -> Void
-    let openPairfoil: () -> Void
-    let openSettings: () -> Void
-}
-
 struct PopoverMoreMenu: View {
-    /// False with no phone paired: there's nothing to pause. A pause
-    /// already running can still be ended.
-    let canPause: Bool
-    let actions: PopoverMoreActions
+    let menu: MenuModel
     var pause = PairfoilPause.shared
     var keepAwake = KeepAwake.shared
     var updates = UpdateController.shared
-    /// The glass menu's look: a round glass button.
-    var isGlass = false
 
     var body: some View {
         Menu {
@@ -43,28 +30,22 @@ struct PopoverMoreMenu: View {
             }
             pauseItems
             Divider()
-            Button("Pair a Phone…", action: actions.pairPhone)
-            Button("Open Pairfoil", action: actions.openPairfoil)
-            Button("Pairfoil Settings…", action: actions.openSettings)
+            Button("Pair a Phone…", action: menu.pairPhone)
+            Button("Open Pairfoil", action: menu.actions.openMainWindow)
+            Button("Pairfoil Settings…", action: menu.actions.openSettings)
                 .keyboardShortcut(",", modifiers: .command)
             Divider()
             Button("Quit Pairfoil") { NSApp.terminate(nil) }
                 .keyboardShortcut("q", modifiers: .command)
         } label: {
-            if isGlass {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .glassBarItem(circle: true)
-            } else {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(.primary.opacity(0.06), in: .circle)
-                    .contentShape(.circle)
-            }
+            // The label draws its own glass (glassBarItem): a menu in the
+            // glass button style drew unlike the bar's other buttons.
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .glassBarItem(circle: true)
         }
         .menuStyle(.button)
-        .modifier(MoreButtonStyle(isGlass: isGlass))
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("More")
@@ -74,7 +55,9 @@ struct PopoverMoreMenu: View {
     @ViewBuilder private var pauseItems: some View {
         if pause.isPaused {
             Button("Resume Notifications") { pause.resume() }
-        } else if canPause {
+        } else if menu.appModel.canPause {
+            // With no phone paired there's nothing to pause; a pause already
+            // running can still be ended.
             // The same choices as Settings › General, from one list.
             Menu("Pause Notifications") {
                 ForEach(PauseChoice.available(at: .now)) { choice in
@@ -88,25 +71,11 @@ struct PopoverMoreMenu: View {
     }
 }
 
-/// A plain button in the popover; a round glass one in the glass menu.
-private struct MoreButtonStyle: ViewModifier {
-    let isGlass: Bool
-
-    func body(content: Content) -> some View {
-        if isGlass {
-            // The label draws its own glass (glassBarItem): a menu in the
-            // glass button style drew unlike the bar's other buttons.
-            content.buttonStyle(.plain)
-        } else {
-            content.buttonStyle(.plain)
-        }
-    }
-}
-
 /// Under the header while notifications are paused: until when, how long
 /// is left, and Resume.
 struct PopoverPauseBanner: View {
     var pause = PairfoilPause.shared
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
         if let until = pause.until {
@@ -123,7 +92,7 @@ struct PopoverPauseBanner: View {
                     // The minutes left count down while the popover is open.
                     // The timeline's first date is the start of the minute,
                     // which would count one minute too many.
-                    TimelineView(.everyMinute) { context in
+                    TimelineView(EveryMinuteTimelineSchedule().paused(isOffScreen)) { context in
                         Text(MenuBarFeed.pauseDetail(until: until, now: max(context.date, .now)))
                             .font(PopoverMetrics.statusFont)
                             .foregroundStyle(.secondary)

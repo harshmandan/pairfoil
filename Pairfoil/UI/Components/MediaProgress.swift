@@ -21,10 +21,12 @@ struct MediaProgress: View {
     /// drag ends, so the phone's next report doesn't pull it back.
     @State private var draft: Double?
     @State private var isDragging = false
+    @Environment(\.isOffScreen) private var isOffScreen
 
     var body: some View {
-        // Redraws only while playing; a paused track's position doesn't move.
-        TimelineView(.animation(minimumInterval: 0.5, paused: !track.isPlaying)) { context in
+        // Redraws only while playing, and on screen; a paused track's
+        // position doesn't move.
+        TimelineView(.animation(minimumInterval: 0.5, paused: !track.isPlaying || isOffScreen)) { context in
             let position = draft ?? Double(track.position(at: context.date))
             let length = Double(track.length)
             HStack(spacing: 8) {

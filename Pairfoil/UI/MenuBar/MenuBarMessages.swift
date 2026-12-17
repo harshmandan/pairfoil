@@ -15,8 +15,6 @@ enum MenuBarMessages {
     static let settingKey = "pairfoil_menubar_unread_messages"
     /// Shows "New Message" in place of who texted and what they said.
     static let hidePreviewsKey = "pairfoil_menubar_hide_message_previews"
-    /// How many conversations the popover lists.
-    static let limit = 3
 
     struct Preview: Equatable {
         let title: String

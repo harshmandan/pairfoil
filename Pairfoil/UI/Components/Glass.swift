@@ -73,21 +73,6 @@ extension View {
             self.buttonStyle(.bordered)
         }
     }
-
-    /// A small text button for the one action a row is for (Pair): the
-    /// prominent glass on macOS 26, bordered-prominent before. System
-    /// styles, so it hovers, presses, dims and takes keyboard focus as any
-    /// other control. Left to the automatic style, a button in the menu
-    /// bar's panel drew as a flat capsule with no hover or pressed look.
-    @ViewBuilder
-    func glassProminentButton() -> some View {
-        if #available(macOS 26.0, *) {
-            self.buttonStyle(.glassProminent)
-        } else {
-            self.buttonStyle(.borderedProminent)
-        }
-    }
-
 }
 
 /// A round glass button with a symbol, and optionally a caption under it.
@@ -239,21 +224,6 @@ extension View {
     /// which would sit mid-window, is hidden.
     func readableCardList(maxWidth: CGFloat = 760) -> some View {
         modifier(ReadableCardList(maxWidth: maxWidth))
-    }
-}
-
-/// Glass controls that sit together share one container, so they render as
-/// a set and can blend into each other.
-struct GlassGroup<Content: View>: View {
-    var spacing: CGFloat = 10
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { content }
-        } else {
-            content
-        }
     }
 }
 

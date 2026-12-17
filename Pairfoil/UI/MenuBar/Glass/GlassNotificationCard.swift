@@ -35,6 +35,20 @@ struct GlassCardAction: Identifiable {
     }
 
     var isReply: Bool { if case .reply = kind { true } else { false } }
+
+    /// Does it: `reply` opens the reply field, and `copied` is called once a
+    /// code is on the pasteboard.
+    @MainActor func run(reply: () -> Void, copied: () -> Void = {}) {
+        switch kind {
+        case .perform(let perform):
+            perform()
+        case .reply:
+            reply()
+        case .copyCode(let code):
+            NotificationPlugin.copyToPasteboard(code)
+            copied()
+        }
+    }
 }
 
 /// A card's reply field: what it says, what's typed, and how it's sent.
@@ -89,8 +103,6 @@ struct GlassNotificationCard: View {
     @Environment(\.forcedExpansion) private var forcedExpansion
     @Environment(\.reducesMotion) private var reducesMotion
 
-    static let animation = Animation.smooth(duration: 0.25)
-
     private var showsHover: Bool { isHovering || forcedHighlight == id }
     /// Lines a closed card shows: two, or three when the second line is
     /// blank, as in "Offers on NOW!", a blank line, then "Shop again…".
@@ -143,7 +155,9 @@ struct GlassNotificationCard: View {
                 if showsActions {
                     // Partly in the card's bottom padding, so the pills cover
                     // only the end of the last line, never the title or time.
-                    hoverActions
+                    HoverPills(actions: actions, copied: copied, run: run)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
                         .offset(y: 4)
                         .transition(.opacity)
@@ -224,70 +238,6 @@ struct GlassNotificationCard: View {
         .foregroundStyle(.secondary)
     }
 
-    // MARK: - Hover
-
-    /// In a row of matching glass pills: up to two actions, or the first
-    /// and More with the rest.
-    private var hoverActions: some View {
-        HStack(spacing: 6) {
-            if actions.count <= 2 {
-                ForEach(actions) { action in
-                    actionButton(action)
-                }
-            } else {
-                actionButton(actions[0])
-                Menu {
-                    ForEach(actions.dropFirst()) { action in
-                        Button(action.title) { run(action) }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Text("More")
-                        Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                    }
-                    .glassPill()
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("More actions")
-            }
-        }
-        .buttonBorderShape(.capsule)
-        .controlSize(.small)
-        // No focus rectangle round them when the panel opens or a card
-        // is hovered: Notification Center draws none.
-        .focusEffectDisabled()
-    }
-
-    private func actionButton(_ action: GlassCardAction) -> some View {
-        Button { run(action) } label: {
-            label(for: action)
-                .lineLimit(1)
-                .glassPill()
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .help(action.title)
-    }
-
-    @ViewBuilder private func label(for action: GlassCardAction) -> some View {
-        if case .copyCode = action.kind {
-            // The code, with a copy symbol, as any other pill; it says
-            // Copied once it is.
-            Group {
-                if copied {
-                    Label("Copied", systemImage: "checkmark")
-                } else {
-                    Label(action.title, systemImage: "doc.on.doc").monospacedDigit()
-                }
-            }
-        } else {
-            Text(action.title)
-        }
-    }
-
     // MARK: - Expanded
 
     private var expandedPart: some View {
@@ -297,7 +247,7 @@ struct GlassNotificationCard: View {
             let wide = actions.filter { !$0.isReply }
             ForEach(wide) { action in
                 Button { run(action) } label: {
-                    label(for: action).frame(maxWidth: .infinity)
+                    CardActionLabel(action: action, copied: copied).frame(maxWidth: .infinity)
                 }
                 .glassMenuButton()
                 .controlSize(.large)
@@ -335,13 +285,7 @@ struct GlassNotificationCard: View {
     }
 
     private func run(_ action: GlassCardAction) {
-        switch action.kind {
-        case .perform(let perform):
-            perform()
-        case .reply:
-            expand()
-        case .copyCode(let code):
-            NotificationPlugin.copyToPasteboard(code)
+        action.run(reply: expand) {
             copied = true
             Task {
                 try? await Task.sleep(for: .seconds(1.5))
@@ -355,11 +299,11 @@ struct GlassNotificationCard: View {
     }
 
     private func expand() {
-        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = true }
+        withAnimation(reducesMotion ? nil : MenuAnimation.rows) { isExpanded = true }
     }
 
     private func collapse() {
-        withAnimation(reducesMotion ? nil : Self.animation) { isExpanded = false }
+        withAnimation(reducesMotion ? nil : MenuAnimation.rows) { isExpanded = false }
     }
 }
 
@@ -429,7 +373,7 @@ struct GlassAvatarView: View {
 /// solid tile, so it reads over any photo.
 struct GlassAppBadge: View {
     let badge: GlassCardBadge
-    var size = GlassMetrics.badgeSize
+    let size: CGFloat
 
     var body: some View {
         switch badge {
@@ -512,25 +456,34 @@ struct ActionsCutout: ViewModifier {
     }
 }
 
-/// One action shown on hover as a pill, in either menu.
-struct HoverPillAction: Identifiable {
-    let id: String
-    let title: String
-    var systemImage: String?
-    let run: () -> Void
+/// An action's words, with a copy symbol for a code.
+struct CardActionLabel: View {
+    let action: GlassCardAction
+    /// The code was just copied, which the glass menu says for a moment.
+    /// Nil in the classic menu, which doesn't.
+    var copied: Bool?
 
-    init(_ title: String, systemImage: String? = nil, run: @escaping () -> Void) {
-        id = title
-        self.title = title
-        self.systemImage = systemImage
-        self.run = run
+    var body: some View {
+        if case .copyCode = action.kind {
+            if copied == true {
+                Label("Copied", systemImage: "checkmark")
+            } else if copied == false {
+                Label(action.title, systemImage: "doc.on.doc").monospacedDigit()
+            } else {
+                Label(action.title, systemImage: "doc.on.doc")
+            }
+        } else {
+            Text(action.title)
+        }
     }
 }
 
-/// The hover actions as the glass cards show them: up to two pills, or
-/// the first and More with the rest.
+/// The hover actions, in either menu, as a row of matching pills: up to two,
+/// or the first and More with the rest.
 struct HoverPills: View {
-    let actions: [HoverPillAction]
+    let actions: [GlassCardAction]
+    var copied: Bool?
+    let run: (GlassCardAction) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -540,7 +493,7 @@ struct HoverPills: View {
                 pill(actions[0])
                 Menu {
                     ForEach(actions.dropFirst()) { action in
-                        Button(action.title, action: action.run)
+                        Button(action.title) { run(action) }
                     }
                 } label: {
                     HStack(spacing: 3) {
@@ -556,20 +509,16 @@ struct HoverPills: View {
                 .accessibilityLabel("More actions")
             }
         }
+        // No focus rectangle round them when the panel opens or a card is
+        // hovered: Notification Center draws none.
         .focusEffectDisabled()
     }
 
-    private func pill(_ action: HoverPillAction) -> some View {
-        Button(action: action.run) {
-            Group {
-                if let symbol = action.systemImage {
-                    Label(action.title, systemImage: symbol)
-                } else {
-                    Text(action.title)
-                }
-            }
-            .lineLimit(1)
-            .glassPill()
+    private func pill(_ action: GlassCardAction) -> some View {
+        Button { run(action) } label: {
+            CardActionLabel(action: action, copied: copied)
+                .lineLimit(1)
+                .glassPill()
         }
         .buttonStyle(.plain)
         .fixedSize()

@@ -11,50 +11,7 @@
 import AppKit
 import SwiftUI
 
-struct HaloBackdrop: View {
-    /// The mask's peak. A soft mask fades the blur itself, not only its
-    /// tint, but only on the window's own content view: on a subview, the
-    /// fading edge drew the tint over a sharp desktop.
-    static let strength: CGFloat = 1
-
-    /// How far the blur fades out at the sides and the bottom.
-    var feather: CGFloat
-    /// The fade under the menu bar: short, so the top of the stack isn't
-    /// over a sharp desktop.
-    var topFeather: CGFloat
-    /// `.behindWindow` blurs the desktop. Captures use `.withinWindow`,
-    /// over a picture drawn in the same window, since a capture of one
-    /// window has no desktop behind it.
-    var blending: NSVisualEffectView.BlendingMode = .behindWindow
-
-    var body: some View {
-        // The blur alone, as Notification Center: no tint over it, which
-        // read as a grey pane.
-        HaloBlur(feather: feather, topFeather: topFeather, blending: blending)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct HaloBlur: NSViewRepresentable {
-    let feather: CGFloat
-    let topFeather: CGFloat
-    let blending: NSVisualEffectView.BlendingMode
-
-    func makeNSView(context: Context) -> FeatheredEffectView {
-        let view = HaloBackdrop.makeEffectView(feather: feather, topFeather: topFeather)
-        view.blendingMode = blending
-        return view
-    }
-
-    func updateNSView(_ view: FeatheredEffectView, context: Context) {
-        view.blendingMode = blending
-        view.feather = feather
-        view.topFeather = topFeather
-    }
-}
-
-extension HaloBackdrop {
+enum HaloBackdrop {
     /// The blur view itself, for the panel's root.
     @MainActor static func makeEffectView(feather: CGFloat, topFeather: CGFloat) -> FeatheredEffectView {
         let view = FeatheredEffectView()
@@ -208,39 +165,4 @@ enum SoftMask {
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }()
-}
-
-/// The blur's soft-edged shape: opaque in the middle, clear at
-/// the edges, drawn once per size.
-enum HaloMaskImage {
-    static func cgImage(size: CGSize, feather: CGFloat, topFeather: CGFloat) -> CGImage? {
-        let width = Int(size.width.rounded(.up)), height = Int(size.height.rounded(.up))
-        guard width > 0, height > 0 else { return nil }
-        // Coverage in the alpha channel, which is what both a mask image
-        // and a SwiftUI mask read. Each edge fades on its own, so the top
-        // can fade faster than the sides.
-        let columns = (0..<width).map { x in ramp(min(CGFloat(x) + 0.5, CGFloat(width - x) - 0.5), feather) }
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        for row in 0..<height {
-            // Rows run from the top of the image down.
-            let fromTop = CGFloat(row) + 0.5
-            let fromBottom = CGFloat(height - row) - 0.5
-            let vertical = min(ramp(fromBottom, feather), ramp(fromTop, topFeather))
-            for x in 0..<width {
-                pixels[(row * width + x) * 4 + 3] = UInt8((vertical * columns[x] * HaloBackdrop.strength * 255).rounded())
-            }
-        }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-    }
-
-    /// 0 at the edge, 1 at `length` in, eased so the fade has no hard line.
-    private static func ramp(_ distance: CGFloat, _ length: CGFloat) -> CGFloat {
-        guard length > 0 else { return 1 }
-        let t = min(max(distance / length, 0), 1)
-        return t * t * (3 - 2 * t)
-    }
 }

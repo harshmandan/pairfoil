@@ -7,7 +7,8 @@
 //
 
 import AppKit
-import Observation
+import SwiftUI
+import UniformTypeIdentifiers
 
 /// What the menu bar label shows while files are dragged over the icon.
 @MainActor @Observable
@@ -17,20 +18,57 @@ final class MenuBarDropState {
     var targetName: String?
 }
 
-/// Pure so tests can reach it: which file URLs a drop sends.
+/// What a drop on the icon or on either menu sends, and to which phone.
 enum MenuBarDrop {
-    static func files(in urls: [URL]) -> [URL] { urls.filter(\.isFileURL) }
+    /// The phone, unless it can't take files: away, or with Share off. The
+    /// drop is then refused, where it used to be taken and go nowhere.
+    static func target(_ device: DeviceViewModel?) -> DeviceViewModel? {
+        device.flatMap { DeviceAction.sendFiles.isAvailable(on: $0) ? $0 : nil }
+    }
+
+    /// The files on a drag's pasteboard; links and text aren't sent.
+    static func files(on pasteboard: NSPasteboard) -> [URL] {
+        pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
 }
 
-/// A clear view laid over the status item's button. `MenuBarExtra` keeps its
-/// `NSStatusItem` to itself, so the view finds the button among the app's
-/// windows and covers it. Clicks pass straight to the button underneath.
+extension View {
+    /// Takes files dropped on an open menu, and sends them to `target`.
+    func takesFileDrops(to target: DeviceViewModel?, isTargeted: Binding<Bool>) -> some View {
+        onDrop(of: [.fileURL], delegate: MenuFileDrop(target: target, isTargeted: isTargeted))
+    }
+}
+
+/// Files dropped on an open menu. A delegate, not `dropDestination`, which
+/// can't refuse a drag before it's dropped.
+private struct MenuFileDrop: DropDelegate {
+    let target: DeviceViewModel?
+    @Binding var isTargeted: Bool
+
+    private var files: [URL] { MenuBarDrop.files(on: NSPasteboard(name: .drag)) }
+
+    func validateDrop(info: DropInfo) -> Bool { target != nil && !files.isEmpty }
+    func dropEntered(info: DropInfo) { isTargeted = true }
+    func dropExited(info: DropInfo) { isTargeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: target == nil ? .forbidden : .copy) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        let files = files
+        guard let target, !files.isEmpty else { return false }
+        target.sendFiles(files)
+        return true
+    }
+}
+
+/// A clear view laid over the status item's button, which takes the drops.
+/// Clicks pass straight to the button underneath.
 @MainActor
 final class MenuBarDropView: NSView {
     private weak var button: NSStatusBarButton?
     private let appModel: PairfoilAppModel
 
-    private init(button: NSStatusBarButton, appModel: PairfoilAppModel) {
+    init(button: NSStatusBarButton, appModel: PairfoilAppModel) {
         self.button = button
         self.appModel = appModel
         super.init(frame: button.bounds)
@@ -41,37 +79,13 @@ final class MenuBarDropView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Covers the status item's button once it exists. Safe to call again:
-    /// a button that already has the view is left alone.
-    static func install(appModel: PairfoilAppModel) -> Bool {
-        guard let button = NSApp.windows.lazy.compactMap({ statusButton(in: $0.contentView) }).first else {
-            return false
-        }
-        if !button.subviews.contains(where: { $0 is MenuBarDropView }) {
-            button.addSubview(MenuBarDropView(button: button, appModel: appModel))
-        }
-        return true
-    }
-
-    private static func statusButton(in view: NSView?) -> NSStatusBarButton? {
-        guard let view else { return nil }
-        if let button = view as? NSStatusBarButton { return button }
-        for subview in view.subviews {
-            if let button = statusButton(in: subview) { return button }
-        }
-        return nil
-    }
-
     // The button runs its own tracking loop from mouseDown, so forwarding
     // the down event is enough for the popover to open as before.
     override func mouseDown(with event: NSEvent) { button?.mouseDown(with: event) }
     override func rightMouseDown(with event: NSEvent) { button?.rightMouseDown(with: event) }
     override func otherMouseDown(with event: NSEvent) { button?.otherMouseDown(with: event) }
 
-    private var target: DeviceViewModel? {
-        guard let device = appModel.primaryDevice, device.isConnected else { return nil }
-        return device
-    }
+    private var target: DeviceViewModel? { MenuBarDrop.target(appModel.primaryDevice) }
 
     private func operation(for sender: NSDraggingInfo) -> NSDragOperation {
         guard let target, !files(from: sender).isEmpty else {
@@ -82,12 +96,7 @@ final class MenuBarDropView: NSView {
         return .copy
     }
 
-    private func files(from sender: NSDraggingInfo) -> [URL] {
-        let urls = sender.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
-        ) as? [URL] ?? []
-        return MenuBarDrop.files(in: urls)
-    }
+    private func files(from sender: NSDraggingInfo) -> [URL] { MenuBarDrop.files(on: sender.draggingPasteboard) }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { operation(for: sender) }

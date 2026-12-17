@@ -476,7 +476,8 @@ nonisolated final class DeviceConnection: @unchecked Sendable {
 
         if SocketTLS.fingerprintsMatch(peerCertificateFingerprint, paired.certificateFingerprint) {
             self.pairState = .paired
-            trustStore.updateLastSeen(deviceId: info.deviceId)
+            // Verified, so what it calls itself now is kept for when it's away.
+            trustStore.noteConnected(deviceId: info.deviceId, name: info.deviceName, type: info.deviceType)
             PairfoilLog("[DeviceConnection] Device \(info.deviceName) is paired (certificate verified)")
             delegate?.deviceConnection(self, didUpdatePairState: .paired)
         } else {

@@ -51,15 +51,17 @@ struct ConversationView: View {
         switch device.replyMode(for: thread) {
         case .sms:
             MessageComposer(device: device, thread: thread, isFocused: $isComposerFocused) { message in
-                guard !thread.addresses.isEmpty, !thread.isRCSOnly else { return }
+                guard !thread.addresses.isEmpty, !thread.isRCSOnly else { return false }
                 // Every address in the thread, so a group reply reaches everyone.
                 device.sendSMS(to: thread.addresses, message: message.text, threadId: thread.threadId,
                                subId: message.sim, attachments: message.attachments)
+                return true
             }
         case .notification(let notification):
             MessageComposer(device: device, thread: thread, isRCSReply: true, isFocused: $isComposerFocused) { message in
-                device.replyInRCSChat(message.text, thread: thread, through: notification)
+                guard device.replyInRCSChat(message.text, thread: thread, through: notification) else { return false }
                 device.markThreadRead(thread.threadId)
+                return true
             }
         case .unavailable(let smsPossible):
             RCSReadOnlyNote(smsPossible: smsPossible) {

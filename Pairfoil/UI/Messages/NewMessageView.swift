@@ -87,13 +87,14 @@ struct NewConversationView: View {
             MessageComposer(device: device, thread: existingThread, isEnabled: !recipients.isEmpty,
                             isFocused: $isMessageFocused) { message in
                 let numbers = recipients.map(\.number)
-                guard !numbers.isEmpty else { return }
+                guard !numbers.isEmpty else { return false }
                 device.sendSMS(to: numbers, message: message.text, threadId: existingThread?.threadId,
                                subId: message.sim, attachments: message.attachments)
                 if existingThread == nil {
                     sent.append(.sending(message.text, to: numbers, threadId: 0, attachments: message.attachments))
                 }
                 onSent(numbers)
+                return true
             }
         }
         .onAppear {

@@ -2,8 +2,9 @@
 //  GlassNotificationCard.swift
 //  Pairfoil
 //
-//  A text or a notification as a Notification Center card. At rest: the
-//  contact's photo with the app's badge, the title, a subject line, two
+//  A text or a notification as a Notification Center card. At rest: a
+//  text's contact photo with the messages badge, or a notification's app
+//  icon with its picture on the right; the title, a subject line, two
 //  lines of text and the time. On hover: an × on the card's top-left
 //  corner and the actions stacked on the right where the time was. Click
 //  it and it expands: the whole text, a line, the other actions as wide
@@ -48,8 +49,6 @@ struct GlassCardReply {
 enum GlassCardAvatar {
     /// A person or a business: their photo or initials, round.
     case contact(name: String, photo: Data?, isSenderID: Bool)
-    /// A picture the notification came with, such as a group's photo.
-    case picture(Data)
     /// No one in particular: the app's own icon, large, with no badge.
     case app(name: String, glyph: Data?, picture: Data?)
 }
@@ -71,6 +70,9 @@ struct GlassNotificationCard: View {
     var chip: PhoneChip.Info?
     let avatar: GlassCardAvatar
     var badge: GlassCardBadge?
+    /// A sender's or group's photo the notification came with, on the
+    /// right as Android's shade shows it.
+    var picture: Data?
     var actions: [GlassCardAction] = []
     var reply: GlassCardReply?
     /// Shows the × on hover; nil when there's nothing to dismiss.
@@ -108,6 +110,14 @@ struct GlassNotificationCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                if let picture, !expanded, let image = ImageCache.image(picture, maxPixels: Int(GlassMetrics.avatarSize * 2)) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: GlassMetrics.avatarSize, height: GlassMetrics.avatarSize)
+                        .clipShape(.circle)
+                        .accessibilityHidden(true)
+                }
             }
             // Over the card's bottom right on hover, as Notification
             // Center's Reply: the text keeps its width, so nothing rewraps.
@@ -360,6 +370,9 @@ struct GlassDismissButton: View {
 struct GlassAvatarView: View {
     let avatar: GlassCardAvatar
     var badge: GlassCardBadge?
+    /// A sender's or group's photo the notification came with, on the
+    /// right as Android's shade shows it.
+    var picture: Data?
 
     private let size = GlassMetrics.avatarSize
 
@@ -368,14 +381,6 @@ struct GlassAvatarView: View {
             switch avatar {
             case .contact(let name, let photo, let isSenderID):
                 InitialsAvatar(name: name, size: size, photo: photo, isSenderID: isSenderID)
-            case .picture(let data):
-                if let image = ImageCache.image(data, maxPixels: Int(size * 2)) {
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: size, height: size)
-                        .clipShape(.circle)
-                }
             case .app(let name, let glyph, let picture):
                 AppGlyphIcon(appName: name, glyph: glyph, picture: picture, size: size, cornerRadius: 11)
             }

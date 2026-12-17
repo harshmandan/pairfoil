@@ -584,7 +584,7 @@ struct GlassNotificationsSection: View {
             date: item.date,
             chip: scope.chip(for: device.id),
             avatar: GlassMenuFeed.avatar(for: item, glyph: icon.glyph, picture: icon.picture),
-            badge: .app(name: item.appName, glyph: icon.glyph),
+            picture: GlassMenuFeed.sidePicture(for: item),
             actions: GlassMenuFeed.actions(for: item) { device.perform($0, on: item) },
             reply: item.replyId == nil ? nil : GlassCardReply(
                 placeholder: "Reply to \(item.displayTitle)",
@@ -615,16 +615,21 @@ enum GlassMenuFeed {
         return actions
     }
 
-    /// A contact's or group's photo, round with the app's badge; initials
-    /// for a chat without one; otherwise the app's own icon.
+    /// Always the app's own icon, as Android's shade shows it: a sender's
+    /// photo or initials read as a text, and only texts are cards of their
+    /// own. The sender's picture goes on the right, as `sidePicture`.
     static func avatar(for item: PhoneNotification, glyph: Data?, picture: Data?) -> GlassCardAvatar {
-        if let picture, !NotificationImages.isIconOnClearBackground(picture) {
-            return .picture(picture)
-        }
-        if item.replyId != nil || item.groupName != nil || !item.conversation.isEmpty {
-            return .contact(name: item.displayTitle, photo: nil, isSenderID: false)
-        }
-        return .app(name: item.appName, glyph: glyph, picture: picture)
+        let icon = picture.flatMap { NotificationImages.isIconOnClearBackground($0) ? $0 : nil }
+        return .app(name: item.appName, glyph: glyph, picture: icon)
+    }
+
+    /// The picture a notification came with, such as a sender's or a
+    /// group's photo, shown on the card's right as Android does; nil when
+    /// it's only the app's icon.
+    static func sidePicture(for item: PhoneNotification) -> Data? {
+        guard !item.imageIsGlyph, let data = item.imageData,
+              !NotificationImages.isIconOnClearBackground(data) else { return nil }
+        return data
     }
 
     /// The phone's notifications for a text: the item's own, or for a

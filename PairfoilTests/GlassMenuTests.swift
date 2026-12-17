@@ -74,9 +74,9 @@ struct GlassMenuTests {
 
     // MARK: - Avatars
 
-    @Test func aChatWithoutAPhotoGetsInitials() {
-        guard case .contact = GlassMenuFeed.avatar(for: Self.note(replyId: "r"), glyph: nil, picture: nil) else {
-            Issue.record("expected a contact avatar")
+    @Test func aChatNotificationStillGetsTheAppsIcon() {
+        guard case .app = GlassMenuFeed.avatar(for: Self.note(replyId: "r"), glyph: nil, picture: nil) else {
+            Issue.record("expected the app's icon")
             return
         }
     }
@@ -86,6 +86,10 @@ struct GlassMenuTests {
             Issue.record("expected the app's icon")
             return
         }
+    }
+
+    @Test func aNotificationWithoutAPictureHasNoSidePicture() {
+        #expect(GlassMenuFeed.sidePicture(for: Self.note()) == nil)
     }
 
     // MARK: - Dismiss

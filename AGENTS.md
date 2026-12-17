@@ -22,13 +22,16 @@ Read `docs/ARCHITECTURE.md` first. The source mirrors KDE Connect's tree:
   discovery, payloads), `Daemon` (`PairfoilService` and its extensions),
   `Security` (identity, trust store), `Plugins/` (plugin protocol, `PluginCatalog`).
 - `Pairfoil/Plugins/<Name>/`: one folder per KDE plugin, named like KDE's.
-- `Pairfoil/UI/`: SwiftUI (main window, menu bar, Settings, Messages, components,
+- `Pairfoil/UI/`: SwiftUI (main window, menu bar in two styles under
+  `MenuBar/` and `MenuBar/Glass/`, Photos, Settings, Messages, components,
   view models).
 - `Pairfoil/App/`: app shell, updater, App Intents, widgets bridge.
 - `PairfoilShare/`, `PairfoilWidgets/`, `Shared/`: extensions and code they share.
 - `Vendor/kdeconnect-kde`: KDE Connect desktop source (submodule, reference only).
   Update with `git submodule update --remote Vendor/kdeconnect-kde`.
 - `docs/review/2026-12-08/`: the last full review and roadmap.
+- The GitHub remote is `pairfoil` (harshmandan/pairfoil). Tether is credited
+  in the README but isn't a remote.
 
 ## Build and test
 
@@ -40,8 +43,10 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 - Always pass `-only-testing:PairfoilTests`. Use your own `-derivedDataPath`
   when several builds run at once, and delete it afterwards.
-- `CallMediaPauserTests/pressesTheKeyOnlyForAPlayerThatIgnoredTheCommand` can
-  fail under heavy load; rerun it alone before treating it as a real failure.
+- Timing tests can fail under heavy load in a full run; rerun them alone
+  before treating them as real failures: `CallMediaPauserTests`,
+  `ReceivedFilePreviewTests`, `UIStateTests`, `EmptyStateTests`,
+  `PhoneMountHostNameTests`.
 - Opt-in suites, skipped unless their variable is set (prefix with
   `TEST_RUNNER_` for xcodebuild): `PAIRFOIL_SNAPSHOT_DIR` (UI snapshots),
   `PAIRFOIL_MARKETING_DIR`, `PAIRFOIL_README_DIR`, `PAIRFOIL_MOUNT_TEST`
@@ -49,6 +54,14 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 - New Swift files need no project edits (folder-synchronised groups).
 - Command-line builds don't fill `Localizable.xcstrings`; building once in
   Xcode does.
+- To look at the menu or the Photos viewer in a running debug build without
+  taking focus, use the `PairfoilDebugGlassMenu` distributed notification
+  (see docs/ARCHITECTURE.md) and capture the window with
+  `screencapture -x -o -l <window id>`. Capturing Pairfoil's own windows with
+  ScreenCaptureKit from tests needs no permission; running `screencapture`
+  from a test does, and prompts the person.
+- When restarting the app, stop it by its path, not `pkill -x Pairfoil`: that
+  also stops a test run's copy of the app.
 
 ## Hard rules
 
@@ -81,7 +94,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 - User-facing text: `String(localized:)` / `LocalizedStringKey`; don't localise
   data from the phone or log messages.
 - Match the existing UI components (`UI/Components`: `Glass`, `Metrics`,
-  `MenuRow`, `RelativeTimeText`, `DeviceStatusLine`) instead of new one-offs.
+  `MenuRow`, `RelativeTimeText`, `DeviceStatusLine`, `PageHeader`) instead of
+  new one-offs.
+- The glass menu, the classic menu and the main window show the same
+  states. Change one, check the other two; put a decision they share in one
+  function (e.g. `NotificationListState`).
 - Add tests for logic you change; prefer pure functions that tests can reach.
 
 ## Git

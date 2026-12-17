@@ -676,8 +676,17 @@ extension View {
 
 private struct GlassBarEffect: ViewModifier {
     let circle: Bool
+    @State private var isHovering = false
 
     func body(content: Content) -> some View {
+        // Brighter under the pointer, as the glass buttons in the headers.
+        let shape = circle ? AnyShape(.circle) : AnyShape(.capsule)
+        glass(content.background(.primary.opacity(isHovering ? 0.1 : 0), in: shape))
+            .onHover { isHovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+    }
+
+    @ViewBuilder private func glass(_ content: some View) -> some View {
         if #available(macOS 26.0, *) {
             if circle {
                 content.glassEffect(.regular.interactive(), in: .circle)

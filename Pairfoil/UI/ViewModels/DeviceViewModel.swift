@@ -30,6 +30,8 @@ final class DeviceViewModel: Identifiable, Hashable {
     var batteryPercent: Int?
     var isCharging = false
     var networkType: String?
+    /// The carrier's bars, 0...4, as the phone reports them.
+    var signalStrength: Int?
     /// The phone's SIMs, when it has reported them.
     var sims: [PhoneSIM] = []
     /// The phone's Do Not Disturb; nil until a phone with KDE Connect's
@@ -467,6 +469,7 @@ extension DeviceViewModel {
         phone.batteryPercent = 82
         phone.isCharging = true
         phone.networkType = "5G"
+        phone.signalStrength = 3
         phone.volume = 0.6
         phone.nowPlayingTitle = "Midnight City"
         phone.nowPlayingArtist = "M83"

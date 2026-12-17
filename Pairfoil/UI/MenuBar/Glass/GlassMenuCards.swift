@@ -322,6 +322,8 @@ struct GlassStatusCard: View {
         .glassMenuCard(radius: GlassMetrics.panelRadius)
     }
 
+    @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
+
     @ViewBuilder private var statusTitle: some View {
         if device.isConnected {
             Text("Connected")
@@ -335,6 +337,15 @@ struct GlassStatusCard: View {
     /// Wi-Fi, the mobile network and the battery, each a symbol with its
     /// word or percentage, small, as the menu bar shows them.
     @ViewBuilder private var indicators: some View {
+        if statusStyle == .ring, device.isConnected {
+            GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
+                            signal: device.signalStrength)
+        } else {
+            details
+        }
+    }
+
+    @ViewBuilder private var details: some View {
         let items = device.statusItems.filter {
             switch $0 {
             case .connection, .network, .battery, .doNotDisturb: true

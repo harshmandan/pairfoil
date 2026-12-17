@@ -430,8 +430,10 @@ final class PairfoilAppModel {
             }
             if !on(.connectivityReport) {
                 update(dev, \.networkType, nil)
+                update(dev, \.signalStrength, nil)
             } else if let signal = service.connectivityReportPlugin.signalStrength[id] {
                 update(dev, \.networkType, signal.networkType)
+                update(dev, \.signalStrength, signal.strength)
             }
             let sims = (on(.connectivityReport) ? service.connectivityReportPlugin.subscriptions[id] ?? [:] : [:])
                 .sorted { $0.key < $1.key }

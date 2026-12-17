@@ -14,6 +14,7 @@ struct GeneralSettings: View {
     @Bindable var viewModel: SettingsViewModel
     @AppStorage(MotionPreference.key) private var reduceMotion = false
     @AppStorage(MenuBarIcon.batterySettingKey) private var showsBatteryInMenuBar = false
+    @AppStorage(GlassStatusStyle.settingKey) private var statusStyle = GlassStatusStyle.details
     @AppStorage(MenuBarMessages.settingKey) private var showsUnreadMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesMessagePreviews = false
     @AppStorage(RecentPhotos.settingKey) private var showsRecentPhotos = false
@@ -67,6 +68,16 @@ struct GeneralSettings: View {
             SettingSwitchRow("Show Phone Battery", icon: "battery.75percent", color: .green,
                              description: "Next to Pairfoil's icon while connected",
                              isOn: $showsBatteryInMenuBar, disabledReason: viewModel.offEverywhereReason(.battery))
+            SettingControlRow(icon: "circle.dashed", color: .blue,
+                              text: SettingRowText(title: Text("Phone Status"),
+                                                   description: Text("Battery, Wi-Fi and signal in the menu"))) {
+                Picker("Phone Status", selection: $statusStyle) {
+                    Text("Details").tag(GlassStatusStyle.details)
+                    Text("Ring").tag(GlassStatusStyle.ring)
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
             SettingSwitchRow("Show Unread Texts", icon: "message.fill", color: .green,
                              description: "Answer them without opening the window",
                              info: "Lists the newest unread conversations in the menu bar, where you can answer them without opening the window.",

@@ -159,8 +159,9 @@ struct PopoverMessageRow: View {
                 // On the row's highlight, in white as its text is.
                 .environment(\.colorScheme, .dark)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
-                .padding(.trailing, PopoverMetrics.contentInset + 6)
-                .padding(.bottom, 4)
+                // On the last line of text, near the highlight's end.
+                .padding(.trailing, PopoverMetrics.contentInset - 4)
+                .padding(.bottom, 7)
                 .transition(.opacity)
         }
     }
@@ -289,8 +290,9 @@ struct PopoverNotificationRow: View {
             HoverPills(actions: actions)
                 .environment(\.colorScheme, .dark)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
-                .padding(.trailing, PopoverMetrics.contentInset + 6)
-                .padding(.bottom, 4)
+                // On the last line of text, near the highlight's end.
+                .padding(.trailing, PopoverMetrics.contentInset - 4)
+                .padding(.bottom, 7)
                 .transition(.opacity)
         }
     }

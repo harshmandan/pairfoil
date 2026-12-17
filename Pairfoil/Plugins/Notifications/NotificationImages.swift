@@ -333,6 +333,15 @@ struct NotificationImageTracker {
         return token
     }
 
+    /// A repost that doesn't alert. An alert of the same notification that's
+    /// still on its way, waiting for its picture or just being posted, stays
+    /// due: the repost only changes what it will say.
+    mutating func refresh(_ key: Key, packetId: Int64, hash: String? = nil) -> UUID {
+        guard let current = revisions[key] else { return begin(key, packetId: packetId, hash: hash, waiting: false) }
+        revisions[key] = Revision(packetId: packetId, token: current.token, hash: hash, waiting: current.waiting)
+        return current.token
+    }
+
     func token(for key: Key, packetId: Int64, hash: String? = nil) -> UUID? {
         guard let revision = revisions[key] else { return nil }
         // Android may send a hash-only update while the identical artwork is

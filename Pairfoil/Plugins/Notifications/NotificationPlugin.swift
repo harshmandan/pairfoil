@@ -437,10 +437,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             onNotificationRemoved?(deviceId, notifId)
             // A copy hidden behind it is still on the phone: listed now, quietly.
             if let standIn = deduper.removed(id: notifId, deviceId: deviceId, listedItem: listed) {
-                var list = notifications[deviceId] ?? []
-                list.append(standIn)
-                list.sort { $0.date > $1.date }
-                notifications[deviceId] = list
+                listQuietly([standIn], deviceId: deviceId)
             }
             return
         }
@@ -473,16 +470,29 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         list.insert(item, at: 0)
         list.sort { $0.date > $1.date }
         notifications[deviceId] = list
+        // A copy hidden behind its old words may be a copy no more. An app
+        // that posts everything twice updates the copy a moment later, so
+        // that gets its chance first.
+        if let previous, deduper.hasCopies(of: previous),
+           NotificationDeduper.fingerprint(of: previous) != NotificationDeduper.fingerprint(of: item) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + NotificationDeduper.window) { [weak self] in
+                guard let self, let listed = self.notifications[deviceId] else { return }
+                self.listQuietly(self.deduper.takeStrays(deviceId: deviceId, listed: listed), deviceId: deviceId)
+            }
+        }
 
         let key = NotificationImageTracker.Key(deviceId: deviceId, notificationId: notifId)
         let suppressNativeDuplicate = NativeNotificationFilter.shouldSuppress(item)
         let waitForImage = !silent && !suppressNativeDuplicate && item.imageData == nil && Self.expectsImage(packet)
-        let token = imageTracker.begin(key, packetId: packet.id, hash: packet.string(for: "payloadHash"), waiting: waitForImage)
+        let hash = packet.string(for: "payloadHash")
 
         // An update that doesn't alert still refreshes its banner, quietly.
         // One whose new words a filter catches loses the banner it had, as
         // adding the filter would have taken it down.
         if silent {
+            let token = imageTracker.refresh(key, packetId: packet.id, hash: hash)
+            // An alert still waiting for the picture needn't, once it's here.
+            if item.imageData != nil { finishWaiting(key, token: token) }
             if isUpdate, preferences.isFiltered(item) {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(
                     withIdentifiers: [Self.identifier(deviceId: deviceId, id: notifId)])
@@ -491,6 +501,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             }
             return
         }
+        let token = imageTracker.begin(key, packetId: packet.id, hash: hash, waiting: waitForImage)
         // Keep mirrored WhatsApp items without duplicating native alerts.
         if suppressNativeDuplicate { return }
 
@@ -508,6 +519,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         } else {
             post(item)
         }
+    }
+
+    /// Lists notifications that were hidden as copies, with no banner.
+    private func listQuietly(_ items: [PhoneNotification], deviceId: String) {
+        guard !items.isEmpty else { return }
+        notifications[deviceId] = ((notifications[deviceId] ?? []) + items).sorted { $0.date > $1.date }
     }
 
     /// What a notification packet says, as a notification: its chat lines,
@@ -700,6 +717,12 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             guard isStillWanted() else { return }
             do {
                 try await UNUserNotificationCenter.current().add(request)
+                // A quiet update while this was being posted found no banner
+                // to change, so it's made now.
+                if !quietly, let current = self.notifications[item.deviceId]?.first(where: { $0.id == item.id }),
+                   current.title != item.title || current.text != item.text || current.replyId != item.replyId {
+                    self.post(current, quietly: true)
+                }
             } catch {
                 PairfoilLog("[NotificationPlugin] Failed to display notification: \(error)")
                 guard prepared != nil, isStillWanted() else { return }

@@ -22,12 +22,27 @@ protocol PhoneFileTransport: Actor {
     /// Starts writing a file into `folder` under a temporary name; see PhoneFileWriter.
     func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile
+    /// Deletes a file, or a folder only if it's empty (`PhoneFileError.notEmpty`).
     func delete(_ path: String, isDirectory: Bool) async throws
+    /// Renames as rename(2) does: replaces a file, or an empty folder when
+    /// moving a folder, and refuses anything else.
     func move(_ path: String, toFolder folder: String, name: String) async throws -> RemoteFile
     /// The size and free space of the storage holding `path`, in bytes; nil
     /// if the phone doesn't say.
     func space(_ path: String) async throws -> PhoneSpace?
+    /// `path`, and whatever is in it, changed on the phone: handles and
+    /// copies kept for reading it are dropped.
+    func invalidate(_ path: String) async
     func close() async
+}
+
+extension PhoneFileTransport {
+    func invalidate(_ path: String) async {}
+}
+
+/// Whether `path` is `folder` or somewhere inside it.
+nonisolated func isPath(_ path: String, in folder: String) -> Bool {
+    path == folder || path.hasPrefix(folder + "/")
 }
 
 nonisolated struct PhoneSpace: Sendable, Equatable {
@@ -35,10 +50,13 @@ nonisolated struct PhoneSpace: Sendable, Equatable {
     var free: UInt64
 }
 
-nonisolated enum PhoneFileError: LocalizedError {
+nonisolated enum PhoneFileError: LocalizedError, Equatable {
     case notConnected(String)
     case rootIsVirtual
     case uploadIncomplete(expected: Int64, actual: Int64)
+    case notEmpty
+    case isDirectory
+    case notDirectory
 
     var errorDescription: String? {
         switch self {
@@ -46,6 +64,9 @@ nonisolated enum PhoneFileError: LocalizedError {
         case .rootIsVirtual: String(localized: "Choose a storage location on the phone first.")
         case .uploadIncomplete(let expected, let actual):
             String(localized: "The phone saved \(actual) of \(expected) bytes, so its copy of the file is incomplete.")
+        case .notEmpty: String(localized: "The folder on the phone isn't empty.")
+        case .isDirectory: String(localized: "The phone has a folder with that name.")
+        case .notDirectory: String(localized: "The phone has a file with that name.")
         }
     }
 }
@@ -68,11 +89,28 @@ protocol PhoneFileWriter: Actor {
     /// its size, and renames it over `name` in `folder`.
     func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
                 modified: Date?) async throws -> RemoteFile
+    /// The same, but asks `target` for the folder and name only once the
+    /// temporary file is complete, which over ADB can take minutes: the file
+    /// may have been renamed or deleted on the Mac meanwhile. If `target`
+    /// throws, nothing is put in place.
+    func finish(from fileDescriptor: Int32, size: Int64, modified: Date?,
+                target: @escaping PhoneUpload.Target) async throws -> RemoteFile
     /// Gives up: removes the temporary file.
     func abort() async
 }
 
+extension PhoneFileWriter {
+    func finish(from fileDescriptor: Int32, size: Int64, modified: Date?,
+                target: @escaping PhoneUpload.Target) async throws -> RemoteFile {
+        let (folder, name) = try await target()
+        return try await finish(from: fileDescriptor, size: size, folder: folder, name: name, modified: modified)
+    }
+}
+
 nonisolated enum PhoneUpload {
+    /// Says where a finished upload goes.
+    typealias Target = @Sendable () async throws -> (folder: String, name: String)
+
     /// The hidden name a file is written under until it's complete. Fixed
     /// for each target, so a retry, or the next copy after a crash, writes
     /// over a leftover instead of adding another.
@@ -82,6 +120,14 @@ nonisolated enum PhoneUpload {
 
     static func isTemporaryName(_ name: String) -> Bool {
         name.hasPrefix(".pairfoil-") && name.hasSuffix(".part")
+    }
+
+    /// Where the file at `path` waits while a new version takes its place,
+    /// on a phone that can't do that in one step. Not a temporary name: if it
+    /// is ever left behind, it's the only copy of the old version.
+    static func replacedPath(for path: String) -> String {
+        joinPath((path as NSString).deletingLastPathComponent,
+                 String(format: ".pairfoil-%016llx.old", PhoneNFSServer.stableHash((path as NSString).lastPathComponent)))
     }
 }
 
@@ -95,15 +141,19 @@ nonisolated func joinPath(_ folder: String, _ name: String) -> String {
 /// paired, encrypted KDE Connect connection, and are fetched again whenever
 /// the session drops. The server's host key is pinned on first use.
 actor SFTPTransport: PhoneFileTransport {
-    private let deviceId: String
-    private let plugin: SftpPlugin
+    typealias Volumes = [(path: String, name: String)]
+    private let openSession: @Sendable () async throws -> (SFTPClient, Volumes)
     private var client: SFTPClient?
     private var connecting: Task<SFTPClient, Error>?
-    private var volumes: [(path: String, name: String)] = []
+    private var volumes: Volumes = []
 
     init(deviceId: String, plugin: SftpPlugin) {
-        self.deviceId = deviceId
-        self.plugin = plugin
+        self.init { try await Self.logIn(deviceId: deviceId, plugin: plugin) }
+    }
+
+    /// `openSession` logs in to the phone's server; tests pass an in-memory one.
+    init(openSession: @escaping @Sendable () async throws -> (SFTPClient, Volumes)) {
+        self.openSession = openSession
     }
 
     static func hostKeyDefaultsKey(_ deviceId: String) -> String { "pairfoil_files_hostkey_\(deviceId)" }
@@ -122,33 +172,34 @@ actor SFTPTransport: PhoneFileTransport {
         return true
     }
 
+    private nonisolated static func logIn(deviceId: String, plugin: SftpPlugin) async throws -> (SFTPClient, Volumes) {
+        let credentials = try await plugin.requestCredentials(deviceId: deviceId)
+        let pinKey = hostKeyDefaultsKey(deviceId)
+        func connect(_ credentials: SftpPlugin.Credentials) async throws -> SFTPClient {
+            try await SFTPClient.connect(
+                host: credentials.address, port: credentials.port,
+                user: credentials.user, password: credentials.password,
+                checkHostKey: { checkPinnedHostKey($0, pinKey: pinKey) }
+            )
+        }
+        do {
+            return (try await connect(credentials), credentials.volumes)
+        } catch SSHError.authenticationFailed {
+            // A newer answer replaced this password (the phone makes one
+            // each time it starts its server): once more with the newest.
+            try await Task.sleep(for: .seconds(1.5))
+            guard let newest = plugin.latestCredentials(deviceId: deviceId),
+                  newest.password != credentials.password else { throw SSHError.authenticationFailed }
+            return (try await connect(newest), newest.volumes)
+        }
+    }
+
     private func session() async throws -> SFTPClient {
         if let client, !(await client.isClosed) { return client }
         if let connecting { return try await connecting.value }
 
-        let plugin = plugin, deviceId = deviceId
-        let task = Task { () throws -> (SFTPClient, [(path: String, name: String)]) in
-            var credentials = try await plugin.requestCredentials(deviceId: deviceId)
-            let pinKey = Self.hostKeyDefaultsKey(deviceId)
-            func connect(_ credentials: SftpPlugin.Credentials) async throws -> SFTPClient {
-                try await SFTPClient.connect(
-                    host: credentials.address, port: credentials.port,
-                    user: credentials.user, password: credentials.password,
-                    checkHostKey: { Self.checkPinnedHostKey($0, pinKey: pinKey) }
-                )
-            }
-            do {
-                return (try await connect(credentials), credentials.volumes)
-            } catch SSHError.authenticationFailed {
-                // A newer answer replaced this password (the phone makes one
-                // each time it starts its server): once more with the newest.
-                try await Task.sleep(for: .seconds(1.5))
-                guard let newest = plugin.latestCredentials(deviceId: deviceId),
-                      newest.password != credentials.password else { throw SSHError.authenticationFailed }
-                credentials = newest
-                return (try await connect(credentials), credentials.volumes)
-            }
-        }
+        let openSession = openSession
+        let task = Task { try await openSession() }
         let waiting = Task { try await task.value.0 }
         connecting = waiting
         defer { connecting = nil }
@@ -308,12 +359,15 @@ actor SFTPTransport: PhoneFileTransport {
         await file.client.closeFile(handle)
     }
 
-    /// Forgets the open handle for a path that changed, so reads see the new
-    /// contents. A read still using it finishes first.
+    /// Forgets the open handles for a path that changed, and for what's in
+    /// it, so reads see the new contents. A read still using one finishes
+    /// first. Nobody waits for the closing: the next read opens its own.
     func invalidate(_ path: String) async {
-        guard let file = openFiles.removeValue(forKey: path) else { return }
-        file.retired = true
-        await closeIfIdle(file)
+        for key in openFiles.keys where isPath(key, in: path) {
+            guard let file = openFiles.removeValue(forKey: key) else { continue }
+            file.retired = true
+            Task { await closeIfIdle(file) }
+        }
     }
 
     func beginUpload(folder: String, name: String) async throws -> any PhoneFileWriter {
@@ -328,16 +382,20 @@ actor SFTPTransport: PhoneFileTransport {
     /// Moves a finished upload's temporary file over `destination`.
     fileprivate func replace(_ destination: String, with temporary: String, on client: SFTPClient) async throws {
         await invalidate(destination)
-        if await client.canReplaceOnRename {
-            try await client.posixRename(temporary, to: destination)
-            return
-        }
-        // Plain SFTP rename won't replace a file, so remove it first. For a
-        // moment the phone has neither, but never a partial file.
         do {
-            try await client.removeFile(destination)
-        } catch SFTPError.noSuchFile {}
-        try await client.rename(temporary, to: destination)
+            try await client.move(temporary, to: destination)
+        } catch {
+            await recover(destination, after: error, on: client)
+            throw error
+        }
+    }
+
+    /// A move that broke with its session may have left the file it was
+    /// replacing set aside: puts it back over a new session.
+    private func recover(_ destination: String, after error: Error, on client: SFTPClient) async {
+        guard SFTPRetryPolicy.isSessionFailure(error), await !client.canReplaceOnRename else { return }
+        await drop(client)
+        if let fresh = try? await session() { await fresh.restoreReplaced(destination) }
     }
 
     func makeDirectory(folder: String, name: String) async throws -> RemoteFile {
@@ -349,7 +407,7 @@ actor SFTPTransport: PhoneFileTransport {
     func delete(_ path: String, isDirectory: Bool) async throws {
         await invalidate(path)
         if isDirectory {
-            try await perform(repeatable: false) { try await $0.removeRecursively(path) }
+            try await perform(repeatable: false) { try await $0.removeEmptyDirectory(path) }
         } else {
             try await perform(repeatable: false) { try await $0.removeFile(path) }
         }
@@ -359,7 +417,14 @@ actor SFTPTransport: PhoneFileTransport {
         let destination = joinPath(try await resolve(folder), name)
         await invalidate(path)
         await invalidate(destination)
-        try await perform(repeatable: false) { try await $0.rename(path, to: destination) }
+        try await perform(repeatable: false) { client in
+            do {
+                try await client.move(path, to: destination)
+            } catch {
+                await recover(destination, after: error, on: client)
+                throw error
+            }
+        }
         return try await info(destination)
     }
 
@@ -382,10 +447,12 @@ actor SFTPTransport: PhoneFileTransport {
 nonisolated enum SFTPRetryPolicy {
     /// Whether `error` means the session broke, as opposed to the phone
     /// refusing the operation, the caller giving up, or a changed host key,
-    /// which reconnecting can't fix.
+    /// which reconnecting can't fix. Nor can it fix a phone that didn't give
+    /// a login, or refused one: logging in already tried its newest password,
+    /// and asking again only makes the wait twice as long.
     static func isSessionFailure(_ error: Error) -> Bool {
-        if error is SFTPError || error is CancellationError { return false }
-        return (error as? SSHError) != .hostKeyMismatch
+        if error is SFTPError || error is PhoneFileError || error is SftpPlugin.RequestError || error is CancellationError { return false }
+        return ![.hostKeyMismatch, .authenticationFailed].contains(error as? SSHError)
     }
 
     /// Whether to reconnect and run the operation once more. An operation that
@@ -429,6 +496,11 @@ actor SFTPFileWriter: PhoneFileWriter {
 
     func finish(from fileDescriptor: Int32, size: Int64, folder: String, name: String,
                 modified: Date?) async throws -> RemoteFile {
+        try await finish(from: fileDescriptor, size: size, modified: modified) { (folder, name) }
+    }
+
+    func finish(from fileDescriptor: Int32, size: Int64, modified: Date?,
+                target: @escaping PhoneUpload.Target) async throws -> RemoteFile {
         while !inFlight.isEmpty { try await inFlight.removeFirst().value }
         isClosed = true
         await client.closeFile(handle)
@@ -440,10 +512,11 @@ actor SFTPFileWriter: PhoneFileWriter {
         // flight. A wrong size at least catches a lost or misplaced chunk.
         let written = try await client.stat(path)
         guard written.size == size else {
-            PairfoilLog("[Files] SFTP upload of \(name) left \(written.size) of \(size) bytes on the phone")
+            PairfoilLog("[Files] An SFTP upload left \(written.size) of \(size) bytes on the phone")
             try? await client.removeFile(path)
             throw PhoneFileError.uploadIncomplete(expected: size, actual: written.size)
         }
+        let (folder, name) = try await target()
         let destination = joinPath(folder, name)
         try await transport.replace(destination, with: path, on: client)
         var file = written

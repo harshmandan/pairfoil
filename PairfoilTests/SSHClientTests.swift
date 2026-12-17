@@ -375,11 +375,13 @@ struct SFTPRetryPolicyTests {
     }
 
     @Test func answersFromThePhoneAndHostKeyChangesNeverRetry() {
-        for error in [SFTPError.noSuchFile, SFTPError.failure("x"), SSHError.hostKeyMismatch] as [Error] {
+        // A refused login too: logging in has already tried the newest password.
+        for error in [SFTPError.noSuchFile, SFTPError.failure("x"), PhoneFileError.notEmpty, SSHError.hostKeyMismatch,
+                      SSHError.authenticationFailed, SftpPlugin.RequestError.refused("no"), SftpPlugin.RequestError.timedOut] as [Error] {
             #expect(!SFTPRetryPolicy.isSessionFailure(error))
             #expect(!SFTPRetryPolicy.shouldRetry(after: error, started: false, repeatable: true, cancelled: false))
         }
-        #expect(SFTPRetryPolicy.isSessionFailure(SSHError.authenticationFailed))
+        #expect(SFTPRetryPolicy.isSessionFailure(SSHError.disconnected("x")))
     }
 }
 
@@ -407,6 +409,9 @@ private actor FakeSFTPServer: SFTPChannel {
     let slowWrites: Bool
     /// Swallow requests without answering.
     var silent = false
+    /// Answer the next RENAME to this path with a failure, or drop the
+    /// connection instead.
+    private var refusedRename: (to: String, hangUp: Bool)?
 
     var openHandles: Int { handles.count }
 
@@ -422,6 +427,8 @@ private actor FakeSFTPServer: SFTPChannel {
     }
 
     func setSilent(_ value: Bool) { silent = value }
+    func refuseRename(to path: String, hangUp: Bool = false) { refusedRename = (path, hangUp) }
+    func remove(_ path: String) { files[path] = nil }
     func add(file path: String, _ data: Data) { files[path] = data }
     func add(directory path: String) { directories.insert(path) }
     func hangUp() { output.finish(throwing: SSHError.disconnected("hung up")) }
@@ -526,9 +533,21 @@ private actor FakeSFTPServer: SFTPChannel {
             return reply.data
         case 18: // RENAME
             let from = try reader.utf8(), to = try reader.utf8()
-            guard files[to] == nil, !directories.contains(to), let contents = files.removeValue(forKey: from) else {
-                return status(id, 4)
+            if let refused = refusedRename, refused.to == to {
+                refusedRename = nil
+                if refused.hangUp { throw SSHError.disconnected("hung up") }
+                return status(id, 4, "refused")
             }
+            guard files[to] == nil, !directories.contains(to) else { return status(id, 4) }
+            if directories.remove(from) != nil {
+                directories.insert(to)
+                for (path, contents) in files where path.hasPrefix(from + "/") {
+                    files[path] = nil
+                    files[to + path.dropFirst(from.count)] = contents
+                }
+                return status(id, 0)
+            }
+            guard let contents = files.removeValue(forKey: from) else { return status(id, 2) }
             files[to] = contents
             return status(id, 0)
         case 200: // EXTENDED
@@ -607,6 +626,24 @@ private actor FakeSFTPServer: SFTPChannel {
             writer.string("x@pairfoil")
             writer.string("y")
         }
+    }
+}
+
+extension SFTPClient {
+    /// A whole file, as PhoneFileWriter sends one: many writes in flight.
+    func upload(_ contents: Data, to path: String, modified: Date? = nil) async throws {
+        let handle = try await openForWriting(path)
+        let piece = SFTPClient.writeChunkSize
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for start in stride(from: 0, to: contents.count, by: piece) {
+                let bytes = contents.subdata(in: start..<min(start + piece, contents.count))
+                if start >= 64 * piece { try await group.next() }
+                group.addTask { try await self.writeChunk(handle, bytes, at: Int64(start)) }
+            }
+            try await group.waitForAll()
+        }
+        await closeFile(handle)
+        if let modified { try await setModified(path, modified) }
     }
 }
 
@@ -690,17 +727,10 @@ struct SFTPClientTests {
     @Test(arguments: [0, 1, 32 * 1024 + 1, 3_000_001])
     func uploadsWholeFilesAndKeepsTheDate(size: Int) async throws {
         let contents = pattern(size, seed: 7)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pairfoil-sftp-\(UUID().uuidString)")
-        try contents.write(to: url)
-        defer { try? FileManager.default.removeItem(at: url) }
-
         let server = FakeSFTPServer(chunk: 512)
         await server.add(file: "/up.bin", Data("old contents that are longer".utf8))
         let client = try await connect(server)
-        let source = try FileHandle(forReadingFrom: url)
-        try await client.upload(from: source.fileDescriptor, size: Int64(size), to: "/up.bin",
-                                modified: Date(timeIntervalSince1970: 1_650_000_000))
-        try source.close()
+        try await client.upload(contents, to: "/up.bin", modified: Date(timeIntervalSince1970: 1_650_000_000))
 
         #expect(await server.files["/up.bin"] == contents)
         #expect(await server.modified["/up.bin"] == 1_650_000_000)
@@ -775,12 +805,103 @@ struct SFTPClientTests {
         #expect(await server.files["/new/b"] == Data([2]))
         await #expect(throws: SFTPError.noSuchFile) { try await client.removeFile("/d/b") }
 
+        // Only an empty folder is ever deleted; what a cut-off upload left doesn't count.
         await #expect(throws: SFTPError.failure("not empty")) { try await client.removeDirectory("/d") }
-        try await client.removeRecursively("/d")
-        #expect(await server.directories == ["/", "/new"])
+        await #expect(throws: PhoneFileError.notEmpty) { try await client.removeEmptyDirectory("/d") }
+        await #expect(throws: PhoneFileError.notEmpty) { try await client.removeEmptyDirectory("/d/sub") }
+        #expect(await server.files["/d/sub/a"] == Data([1]))
+        try await client.removeFile("/d/sub/a")
+        await server.add(file: "/d/sub/" + PhoneUpload.temporaryName(for: "x"), Data([3]))
+        try await client.removeEmptyDirectory("/d/sub")
+        #expect(await server.directories == ["/", "/new", "/d"])
         #expect(await server.files.keys.sorted() == ["/new/b"])
         #expect(await server.openHandles == 0)
         await client.close()
+    }
+
+    /// Renames follow rename(2), with and without the extension that
+    /// replaces a file in one step.
+    @Test(arguments: [[], ["posix-rename@openssh.com"]])
+    func movesReplaceOnlyWhatRenameMay(extensions: [String]) async throws {
+        let server = FakeSFTPServer(extensions: extensions)
+        for folder in ["/a", "/full", "/empty"] { await server.add(directory: folder) }
+        await server.add(file: "/a/in", Data([1]))
+        await server.add(file: "/full/keep", Data([2]))
+        await server.add(file: "/new", Data("new".utf8))
+        await server.add(file: "/old", Data("old".utf8))
+        let client = try await connect(server)
+
+        await #expect(throws: PhoneFileError.notEmpty) { try await client.move("/a", to: "/full") }
+        await #expect(throws: PhoneFileError.notDirectory) { try await client.move("/a", to: "/old") }
+        await #expect(throws: PhoneFileError.isDirectory) { try await client.move("/new", to: "/empty") }
+        #expect(await server.files["/full/keep"] == Data([2]))
+        #expect(await server.files["/old"] == Data("old".utf8))
+
+        try await client.move("/a", to: "/empty")
+        #expect(await server.files["/empty/in"] == Data([1]))
+        try await client.move("/new", to: "/old")
+        #expect(await server.files.keys.sorted() == ["/empty/in", "/full/keep", "/old"])
+        #expect(await server.files["/old"] == Data("new".utf8))
+        await client.close()
+    }
+
+    /// Without posix-rename the old file steps aside, and comes back if the
+    /// new one can't take its place.
+    @Test func aRefusedReplacementKeepsBothFiles() async throws {
+        let server = FakeSFTPServer()
+        await server.add(file: "/new", Data("new".utf8))
+        await server.add(file: "/old", Data("old".utf8))
+        let client = try await connect(server)
+        await server.refuseRename(to: "/old")
+        await #expect(throws: SFTPError.failure("refused")) { try await client.move("/new", to: "/old") }
+        #expect(await server.files == ["/new": Data("new".utf8), "/old": Data("old".utf8)])
+        await client.close()
+    }
+
+    /// The connection drops at the worst moment, with the old file set aside:
+    /// the next session puts it back.
+    @Test(.timeLimit(.minutes(1)))
+    func aReplacementCutOffByTheConnectionIsUndone() async throws {
+        let first = FakeSFTPServer(), second = FakeSFTPServer()
+        await first.add(file: "/d/new", Data("new".utf8))
+        await first.add(file: "/d/old", Data("old".utf8))
+        await first.refuseRename(to: "/d/old", hangUp: true)
+        let sessions = SessionCounter()
+        let transport = SFTPTransport {
+            if await sessions.next() == 1 { return (try await SFTPClient.start(over: first, receiving: first.stream), [("/d", "Phone")]) }
+            for (path, data) in await first.files { await second.add(file: path, data) }
+            return (try await SFTPClient.start(over: second, receiving: second.stream), [("/d", "Phone")])
+        }
+        await #expect(throws: SSHError.self) { _ = try await transport.move("/d/new", toFolder: "/d", name: "old") }
+        #expect(await second.files == ["/d/new": Data("new".utf8), "/d/old": Data("old".utf8)])
+        await transport.close()
+    }
+
+    /// A phone that refuses the login is asked once, not twice.
+    @Test func aRefusedLoginIsntAskedForAgain() async throws {
+        let sessions = SessionCounter()
+        let transport = SFTPTransport {
+            _ = await sessions.next()
+            throw SSHError.authenticationFailed
+        }
+        await #expect(throws: SSHError.authenticationFailed) { _ = try await transport.info("/d/x") }
+        #expect(await sessions.count == 1)
+    }
+
+    /// A file replaced on the phone is read from a new handle, also when the
+    /// folder it's in was what changed.
+    @Test func readsAgainThroughANewHandleAfterAChange() async throws {
+        let server = FakeSFTPServer()
+        await server.add(directory: "/d")
+        await server.add(file: "/d/f", Data("one".utf8))
+        let transport = SFTPTransport { (try await SFTPClient.start(over: server, receiving: server.stream), [("/d", "Phone")]) }
+        _ = try await transport.read("/d/f", offset: 0, length: 10)
+        _ = try await transport.read("/d/f", offset: 0, length: 10)
+        #expect(await server.requestTypes.filter { $0 == 3 }.count == 1)
+        await transport.invalidate("/d")
+        _ = try await transport.read("/d/f", offset: 0, length: 10)
+        #expect(await server.requestTypes.filter { $0 == 3 }.count == 2)
+        await transport.close()
     }
 
     @Test func pendingRequestsFailWhenTheSessionEnds() async throws {
@@ -816,4 +937,9 @@ struct SFTPClientTests {
         #expect(reads == 8 * 16)
         await client.close()
     }
+}
+
+private actor SessionCounter {
+    private(set) var count = 0
+    func next() -> Int { count += 1; return count }
 }

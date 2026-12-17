@@ -103,3 +103,20 @@ private final class FakeOutputs: AudioOutputs, @unchecked Sendable {
         #expect(MacVolumePlugin.updates(from: old, to: []).first?.has("sinkList") == true)
     }
 }
+
+struct VolumeWithoutAPhoneTests {
+    private final class CountingOutputs: AudioOutputs, @unchecked Sendable {
+        // Only touched from the test's own thread.
+        var reads = 0
+        func sinks() -> [AudioSink] { reads += 1; return [] }
+        func setVolume(_ percent: Int, sink: String) {}
+        func setMuted(_ muted: Bool, sink: String) {}
+        func makeDefault(sink: String) {}
+    }
+
+    @Test func outputsAreNotReadWithNoPhoneConnected() {
+        let outputs = CountingOutputs()
+        MacVolumePlugin(outputs: outputs).reportChanges()
+        #expect(outputs.reads == 0)
+    }
+}

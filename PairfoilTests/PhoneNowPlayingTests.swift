@@ -3,6 +3,7 @@
 //  PairfoilTests
 //
 
+import AppKit
 import Foundation
 import MediaPlayer
 import Testing
@@ -70,5 +71,21 @@ struct PhoneNowPlayingTests {
         #expect(NowPlayingReader.parse(own) == nil)
         let other: [String: Any] = ["title": "Song on the Mac", "bundleIdentifier": "com.example.Other", "playing": true]
         #expect(NowPlayingReader.parse(other)?.title == "Song on the Mac")
+    }
+}
+
+struct PhoneArtworkTests {
+    /// MediaPlayer asks on a thread of its own, which crashed the app.
+    @Test func canBeAskedForOffTheMainThread() async throws {
+        let context = try #require(CGContext(data: nil, width: 8, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(context.makeImage())
+        let size = await withCheckedContinuation { (continuation: CheckedContinuation<CGSize?, Never>) in
+            Thread.detachNewThread {
+                let artwork = PhoneNowPlaying.artwork(image)
+                continuation.resume(returning: artwork.image(at: CGSize(width: 8, height: 4))?.size)
+            }
+        }
+        #expect(size == CGSize(width: 8, height: 4))
     }
 }

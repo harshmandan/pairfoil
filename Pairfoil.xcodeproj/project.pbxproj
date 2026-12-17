@@ -95,6 +95,7 @@
 		38E1A7C3309F00A100D15C0D /* Exceptions for "PairfoilShare" folder in "Pairfoil" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				ShareHandoffNames.swift,
 				ShareRefusal.swift,
 			);
 			target = 380DA5A5306B8D3000598FE4 /* Pairfoil */;

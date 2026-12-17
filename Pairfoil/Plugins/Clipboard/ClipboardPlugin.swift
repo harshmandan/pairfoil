@@ -24,21 +24,17 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         PacketType.clipboardConnect
     ]
 
-    private var lastChangeCount: Int = 0
-    private var lastReceivedContent: String = ""
-    private var lastSentContent: String = ""
+    private var memory = ClipboardMemory(changeCount: NSPasteboard.general.changeCount, changedAt: ClipboardPlugin.now)
+    private static var now: Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     /// Digests of what this Mac recently sent its phones, never the text.
     /// The phone sends its clipboard back on every connect, and that's often
     /// this Mac's own copy: it isn't something the phone sent.
     private var sentDigests: [String] = UserDefaults.standard.stringArray(forKey: ClipboardPlugin.sentDigestsKey) ?? []
     nonisolated static let sentDigestsKey = "pairfoil_clipboard_sent_digests"
     nonisolated static let sentDigestsLimit = 30
-    /// When this Mac's clipboard last changed, to tell whether the phone's
-    /// clip on connect is newer. It starts at launch: a clip from before
-    /// Pairfoil started mustn't replace what's on this Mac.
-    private var lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
     private var timer: Timer?
     private var settingsChange: AnyCancellable?
+    private var pauseChange: DefaultsKeyObserver?
 
     nonisolated static let privateTypes: Set<NSPasteboard.PasteboardType> = [
         .init("org.nspasteboard.ConcealedType"),
@@ -58,10 +54,23 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         self.defaults = defaults
         self.trustStore = trustStore
         self.received = defaults.dictionary(forKey: Self.receivedKey) as? [String: [String]] ?? [:]
-        self.lastChangeCount = NSPasteboard.general.changeCount
-        if let initial = NSPasteboard.general.string(forType: .string), !initial.isEmpty {
-            self.lastSentContent = initial
+        // Turning sending on or off in Settings starts or stops the checks
+        // without reconnecting. Sent before the change lands, hence the hop.
+        settingsChange = trustStore.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.updateMonitoring()
+                self?.dropHistoryTurnedOff()
+            }
         }
+        // Looks as soon as a pause ends, so that a copy made in it can't be
+        // taken for one made after.
+        pauseChange = DefaultsKeyObserver(key: PauseState.untilKey) { [weak self] in
+            guard let self, self.timer != nil else { return }
+            self.look(sending: true)
+        }
+        // Not now: PairfoilService is still being made, and it's asked for
+        // its connections.
+        DispatchQueue.main.async { [weak self] in self?.updateMonitoring() }
     }
 
     /// Whether the screens are asleep or another user has the Mac: nobody
@@ -70,21 +79,30 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     private var awayObservers: [NSObjectProtocol] = []
 
     /// macOS has no clipboard-changed notification, so the change count is
-    /// polled. Only while a device is there to send to and someone is here
-    /// to copy. Once a second, with slack so the system can group it with
-    /// other wakeups: a copy reaches the phone well before it can be pasted.
+    /// polled, while someone is here to copy. With a device to send to, once
+    /// a second, with slack so the system can group it with other wakeups: a
+    /// copy reaches the phone well before it can be pasted. With none, only
+    /// now and then, to know when a copy was made: the phone gets it on
+    /// connect with that time, and keeps whichever is newer. With the time of
+    /// an earlier copy it would ignore this one, or replace it.
     private func updateMonitoring() {
         observeAwayIfNeeded()
-        let wanted = !isAway && PairfoilService.shared.pluginConnections.contains { sendsCopies(to: $0) }
-        if wanted, timer == nil {
-            // Catch up silently: a copy made while nobody was connected
-            // isn't sent the moment a phone appears.
-            lastChangeCount = NSPasteboard.general.changeCount
-            startTimer(every: Self.activeInterval)
-        } else if !wanted, let timer {
+        let wanted = !isAway && trustStore.pairedDevices.values.contains(where: \.isClipboardSyncEnabled)
+        if wanted {
+            if timer == nil {
+                // Notes a change made meanwhile without sending it.
+                look(sending: false)
+            }
+            let interval = checkInterval
+            if timer?.timeInterval != interval { startTimer(every: interval) }
+        } else if let timer {
             timer.invalidate()
             self.timer = nil
         }
+    }
+
+    private var hasDeviceToSendTo: Bool {
+        PairfoilService.shared.pluginConnections.contains { sendsCopies(to: $0) }
     }
 
     /// Once a second while someone is using the Mac; every few seconds
@@ -92,13 +110,24 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// copied then and each check wakes the processor.
     private static let activeInterval: TimeInterval = 1
     private static let idleInterval: TimeInterval = 5
+    /// With no device connected.
+    private static let aloneInterval: TimeInterval = 10
     private static let idleAfter: TimeInterval = 60
+
+    private var checkInterval: TimeInterval {
+        guard hasDeviceToSendTo else { return Self.aloneInterval }
+        // Seconds since any keyboard or mouse input.
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                           eventType: CGEventType(rawValue: ~0)!)
+        return idle > Self.idleAfter ? Self.idleInterval : Self.activeInterval
+    }
 
     private func startTimer(every interval: TimeInterval) {
         timer?.invalidate()
         // On the main run loop, so it fires on the main actor.
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
+            guard let self else { return timer.invalidate() }
+            MainActor.assumeIsolated { self.tick() }
         }
         timer.tolerance = interval / 2
         RunLoop.main.add(timer, forMode: .common)
@@ -106,11 +135,8 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     }
 
     private func tick() {
-        checkPasteboard()
-        // Seconds since any keyboard or mouse input.
-        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-                                                           eventType: CGEventType(rawValue: ~0)!)
-        let interval = idle > Self.idleAfter ? Self.idleInterval : Self.activeInterval
+        look(sending: true)
+        let interval = checkInterval
         if let timer, timer.timeInterval != interval { startTimer(every: interval) }
     }
 
@@ -146,30 +172,21 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         }
     }
 
-    private func checkPasteboard() {
-        let currentCount = NSPasteboard.general.changeCount
-        guard currentCount != lastChangeCount else { return }
-        lastChangeCount = currentCount
-
-        // Paused: this copy stays on the Mac, and isn't sent later either,
-        // since the change count has moved past it.
-        guard !PauseState.isPaused() else { return }
-
+    /// Looks at the clipboard and sends a new copy to the devices that get
+    /// them, all but `newcomer`, which is about to be sent it with its time.
+    private func look(sending: Bool, except newcomer: DeviceConnection? = nil) {
+        let pasteboard = NSPasteboard.general
+        let sending = sending && hasDeviceToSendTo
+        // While paused a copy stays on the Mac, and isn't sent later either.
+        let copied = memory.looked(changeCount: pasteboard.changeCount, isPaused: PauseState.isPaused(), now: Self.now) {
+            sending ? pasteboard.string(forType: .string) : nil
+        }
+        guard let copied else { return }
         // Password managers mark what they copy (nspasteboard.org); it goes
         // only to devices set to include it.
-        let isPrivate = Self.isPrivate(NSPasteboard.general.types ?? [])
-
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
-
-        // Suppress echo if this content originated from remote device or was already sent
-        if Self.isEcho(text, lastReceived: lastReceivedContent, lastSent: lastSentContent) {
-            return
-        }
-
-        lastSentContent = text
-        lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
-        PairfoilLog("[ClipboardPlugin] Local clipboard changed (\(text.count) characters); sending to paired devices")
-        broadcastClipboard(content: text, isPrivate: isPrivate)
+        let isPrivate = Self.isPrivate(pasteboard.types ?? [])
+        PairfoilLog("[ClipboardPlugin] Local clipboard changed (\(copied.count) characters); sending to paired devices")
+        broadcastClipboard(content: copied, isPrivate: isPrivate, except: newcomer)
     }
 
     /// This Mac's copies go to this device as they're made.
@@ -190,24 +207,15 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     }
 
     func onConnected(connection: DeviceConnection) {
-        // Turning sending on or off in Settings starts or stops the checks
-        // without reconnecting.
-        if settingsChange == nil {
-            // Sent before the change lands, hence the hop.
-            settingsChange = trustStore.objectWillChange.sink { [weak self] _ in
-                DispatchQueue.main.async {
-                    self?.updateMonitoring()
-                    self?.dropHistoryTurnedOff()
-                }
-            }
-        }
         // Like KDE's connected(): the phone gets this Mac's clipboard with
         // when it last changed, and keeps whichever is newer.
-        if sendsCopies(to: connection), !PauseState.isPaused(),
+        // A copy made since the last check is noted first, with its time.
+        look(sending: true, except: connection)
+        if sendsCopies(to: connection), !PauseState.isPaused(), memory.maySendOnConnect,
            let packet = Self.connectPacket(
                content: NSPasteboard.general.string(forType: .string),
                types: NSPasteboard.general.types ?? [],
-               timestamp: lastLocalClipboardTimestamp,
+               timestamp: memory.changedAt,
                includesPrivate: device(of: connection)?.sendsPasswordManagerCopies ?? false) {
             connection.send(packet: packet)
             if let content = packet.string(for: "content") { noteSent(content) }
@@ -256,24 +264,19 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         // Paused stops automatic sync only. Send Clipboard on the phone is
         // asked for, so it still lands, as a file sent from the phone does.
         if packet.type == PacketType.clipboardConnect, PauseState.isPaused() { return }
+        // A copy made here since the last check counts too.
+        if packet.type == PacketType.clipboardConnect { look(sending: true) }
         if packet.type == PacketType.clipboardConnect,
-           Self.isStale(connectTimestamp: packet.int64(for: "timestamp", default: 0), localChange: lastLocalClipboardTimestamp) {
+           Self.isStale(connectTimestamp: packet.int64(for: "timestamp", default: 0), localChange: memory.changedAt) {
             PairfoilLog("[ClipboardPlugin] Ignoring the phone's clip from before this Mac's last change, or with no time")
             return
         }
 
-        guard !Self.isEcho(content, lastReceived: lastReceivedContent, lastSent: lastSentContent) else { return }
+        // Already there: writing it again would only strip its formatting.
+        guard content != NSPasteboard.general.string(forType: .string) else { return }
 
-        lastReceivedContent = content
-        lastSentContent = content
-        if packet.type == PacketType.clipboardConnect {
-            // Only a clip with a time gets here (see isStale).
-            lastLocalClipboardTimestamp = packet.int64(for: "timestamp", default: 0)
-        } else {
-            lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
-        }
-
-        write(content)
+        // Only a connect clip with a time gets here (see isStale).
+        write(content, at: packet.type == PacketType.clipboardConnect ? packet.int64(for: "timestamp", default: 0) : Self.now)
         PairfoilLog("[ClipboardPlugin] Synced clipboard (\(content.count) characters) from \(connection.peerDeviceInfo?.deviceName ?? "Device")")
     }
 
@@ -287,17 +290,14 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// what the phone copied, and not sent back to it.
     func acceptShared(_ text: String, from deviceId: String) {
         remember(text, from: deviceId)
-        lastReceivedContent = text
-        lastSentContent = text
-        lastLocalClipboardTimestamp = Int64(Date().timeIntervalSince1970 * 1000)
         write(text)
     }
 
     /// Puts text on this Mac's clipboard without it counting as a new copy.
-    private func write(_ text: String) {
+    private func write(_ text: String, at time: Int64 = ClipboardPlugin.now) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        lastChangeCount = NSPasteboard.general.changeCount
+        memory.wrote(text, changeCount: NSPasteboard.general.changeCount, at: time)
     }
 
     /// Keeps what the device sent, unless its history is turned off.
@@ -328,11 +328,6 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
         return Array(history.prefix(receivedLimit))
     }
 
-    /// Text that came from a device, or was just sent to one, isn't a new copy.
-    nonisolated static func isEcho(_ text: String, lastReceived: String, lastSent: String) -> Bool {
-        text == lastReceived || text == lastSent
-    }
-
     /// The phone's clip on connect is older than this Mac's last change, or
     /// has no time (0), which KDE and Android also ignore: it can't be
     /// shown to be newer than what's here.
@@ -361,21 +356,19 @@ final class ClipboardPlugin: ObservableObject, PairfoilPlugin {
     /// Puts something a device sent earlier back on this Mac's clipboard,
     /// without sending it to the devices again.
     func copyReceived(_ content: String) {
-        lastSentContent = content
         write(content)
     }
 
     /// Sends text to one device, as Send Clipboard does.
     func send(_ content: String, to connection: DeviceConnection) {
-        lastSentContent = content
         noteSent(content)
         connection.send(packet: NetworkPacket(type: PacketType.clipboard, body: ["content": content]))
     }
 
-    func broadcastClipboard(content: String, isPrivate: Bool = false) {
+    private func broadcastClipboard(content: String, isPrivate: Bool, except newcomer: DeviceConnection?) {
         let packet = NetworkPacket(type: PacketType.clipboard, body: ["content": content])
         for connection in PairfoilService.shared.pluginConnections
-        where Self.sendsAutomatically(isPrivate: isPrivate, to: device(of: connection)) {
+        where connection !== newcomer && Self.sendsAutomatically(isPrivate: isPrivate, to: device(of: connection)) {
             connection.send(packet: packet)
             noteSent(content)
         }

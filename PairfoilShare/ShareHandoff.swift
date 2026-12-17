@@ -2,30 +2,18 @@
 //  ShareHandoff.swift
 //  PairfoilShare
 //
-//  Writing side of the Share-menu hand-off. The reading side is
-//  Pairfoil/Services/ShareInbox.swift; the names below must match it.
+//  Writing side of the Share-menu hand-off. The reading side is the app's
+//  Plugins/Share/ShareInbox.swift.
 //
 
 import AppKit
 
 enum ShareHandoff {
-    static let pasteboardName = NSPasteboard.Name("com.harshmandan.Pairfoil.share")
-    static let devicesPasteboardName = NSPasteboard.Name("com.harshmandan.Pairfoil.devices")
-    static let notificationName = Notification.Name("com.harshmandan.Pairfoil.shareRequest")
+    private typealias Names = ShareHandoffNames
+    private typealias Kind = ShareHandoffNames.Kind
+    private typealias Key = ShareHandoffNames.Key
+
     static let appBundleIdentifier = "com.harshmandan.Pairfoil"
-
-    enum Kind: String { case file, data, url, text }
-
-    enum Key {
-        static let kind = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.kind")
-        static let created = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.created")
-        static let path = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.path")
-        static let data = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.data")
-        static let name = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.name")
-        static let value = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.value")
-        static let device = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.device")
-        static let devices = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.devices")
-    }
 
     struct Device: Identifiable, Hashable {
         let id: String
@@ -48,12 +36,13 @@ enum ShareHandoff {
     /// Empty when Pairfoil isn't running, since the list could be stale.
     static func connectedDevices() -> [Device] {
         guard isAppRunning,
-              let data = NSPasteboard(name: devicesPasteboardName).data(forType: Key.devices),
+              let data = NSPasteboard(name: Names.devicesPasteboard).data(forType: Key.devices),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else { return [] }
         return list.compactMap { entry in
-            guard let id = entry["id"], let name = entry["name"] else { return nil }
+            guard let id = entry[Names.DeviceField.id], let name = entry[Names.DeviceField.name] else { return nil }
             // Missing means on, as in a Pairfoil from before it was published.
-            return Device(id: id, name: name, symbol: entry["symbol"] ?? "iphone", canShare: entry["share"] != "off")
+            return Device(id: id, name: name, symbol: entry[Names.DeviceField.symbol] ?? "iphone",
+                          canShare: entry[Names.DeviceField.share] != "off")
         }
     }
 
@@ -90,7 +79,7 @@ enum ShareHandoff {
             return item
         }
 
-        let pasteboard = NSPasteboard(name: pasteboardName)
+        let pasteboard = NSPasteboard(name: Names.itemsPasteboard)
         pasteboard.clearContents()
         pasteboard.writeObjects(items)
     }
@@ -104,7 +93,7 @@ enum ShareHandoff {
             NSWorkspace.shared.openApplication(at: appURL, configuration: configuration)
         } else {
             DistributedNotificationCenter.default().postNotificationName(
-                notificationName, object: nil, userInfo: nil, deliverImmediately: true
+                Names.notification, object: nil, userInfo: nil, deliverImmediately: true
             )
         }
     }

@@ -77,6 +77,15 @@ final class PhoneNowPlaying {
         return info
     }
 
+    /// MediaPlayer asks for the picture on a thread of its own, hence
+    /// `@Sendable`: a closure made here would otherwise belong to the main
+    /// actor, and being called off it crashes the app. A CGImage never
+    /// changes, so it can be handed across; each asker gets its own NSImage.
+    nonisolated static func artwork(_ image: CGImage) -> MPMediaItemArtwork {
+        let size = CGSize(width: image.width, height: image.height)
+        return MPMediaItemArtwork(boundsSize: size) { @Sendable _ in NSImage(cgImage: image, size: size) }
+    }
+
     private func update() {
         let plugin = PairfoilService.shared.mediaControlPlugin
         guard Self.isEnabled,
@@ -93,8 +102,9 @@ final class PhoneNowPlaying {
         shownArt = art
 
         var info = Self.info(for: track)
-        if let art, let image = ImageCache.image(art, key: "now-playing-\(id)", maxPixels: 600) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        if let art, let image = ImageCache.image(art, key: "now-playing-\(id)", maxPixels: 600)?
+            .cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            info[MPMediaItemPropertyArtwork] = Self.artwork(image)
         }
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = info

@@ -124,6 +124,20 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         /// The art the current track points to, as the phone names it.
         var albumArtURL: String?
 
+        /// The phone's list of players: one that isn't on it has been closed,
+        /// and nothing of it stays on show.
+        mutating func keepOnly(_ list: [String]) {
+            players = list
+            playerStates = playerStates.filter { list.contains($0.key) }
+            artURLByPlayer = artURLByPlayer.filter { list.contains($0.key) }
+            if let chosen = chosenPlayer, !list.contains(chosen) { chosenPlayer = nil }
+            if let shown = nowPlaying?.player, !list.contains(shown) {
+                nowPlaying = nil
+                albumArt = nil
+                albumArtURL = nil
+            }
+        }
+
         /// Whether anything a reader sees differs; the rest is bookkeeping.
         func looksSame(as other: PhoneMedia) -> Bool {
             nowPlaying == other.nowPlaying && players == other.players
@@ -187,18 +201,13 @@ final class MediaControlPlugin: ObservableObject, PairfoilPlugin {
         if packet.body["playerList"] != nil {
             let playerList = packet.stringArray(for: "playerList")
             let known = Set(phone.playerStates.keys)
-            phone.players = playerList
-            phone.playerStates = phone.playerStates.filter { playerList.contains($0.key) }
-            if let chosen = phone.chosenPlayer, !playerList.contains(chosen) { phone.chosenPlayer = nil }
+            phone.keepOnly(playerList)
             // Each player answers for itself, so a new one is asked directly.
             for player in playerList where !known.contains(player) {
                 requestNowPlaying(of: player, connection: connection)
             }
-            if playerList.isEmpty {
-                phone.nowPlaying = nil
-                phone.albumArt = nil
-                phone.albumArtURL = nil
-            }
+            // The one shown may have been closed: another takes its place.
+            showCurrentPlayer(&phone, connection: connection)
         }
 
         guard let player = packet.string(for: "player"), !player.isEmpty else { return }

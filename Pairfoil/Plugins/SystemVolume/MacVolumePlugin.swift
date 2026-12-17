@@ -177,8 +177,11 @@ nonisolated final class MacVolumePlugin: PairfoilPlugin, @unchecked Sendable {
         return Self.sinkListPacket(sinks)
     }
 
-    /// Tells every connected phone what changed, if anything did.
-    private func reportChanges() {
+    /// Tells every connected phone what changed, if anything did. With none
+    /// connected the Mac's outputs aren't even read: the listeners stay, and
+    /// a phone gets the whole list when it connects.
+    func reportChanges() {
+        guard !connections.isEmpty else { return }
         let sinks = outputs.sinks()
         let packets = Self.updates(from: lastSent, to: sinks)
         lastSent = Dictionary(sinks.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })

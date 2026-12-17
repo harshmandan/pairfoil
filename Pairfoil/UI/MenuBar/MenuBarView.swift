@@ -13,61 +13,17 @@
 import SwiftUI
 import AppKit
 
-/// Which phones the popover shows: all of them, or one.
-enum PopoverTab: Hashable {
-    case all
-    case phone(String)
-}
-
 struct MenuBarView: View {
-    @Bindable var appModel: PairfoilAppModel
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettingsAction
-    @Environment(\.dismiss) private var dismiss
-    @State private var isDropTargeted = false
-    /// What Send Clipboard would send, read when the popover opens.
-    @State private var clipboardPreview: String?
+    let menu: MenuModel
     /// The popover's own window, to tell its showing from another window's.
     @State private var popoverWindow = WindowReference()
-    /// The pasteboard's change count when it was last read. Not observed:
-    /// it only decides whether to read again.
-    @State private var clipboardRead = ClipboardRead()
     /// Keyboard focus: on the popover itself when it opens, so no row is
     /// highlighted until an arrow key is pressed, as in a menu.
     @FocusState private var focus: PopoverFocus?
     /// The rows on show, top to bottom.
     @State private var rowOrder: [String] = []
-    /// The chosen tab, while several phones are connected. Kept between
-    /// openings, as the popover is.
-    @State private var tab: PopoverTab = .all
 
-    /// `initialTab` is for screenshots; the popover itself starts on All.
-    init(appModel: PairfoilAppModel, initialTab: PopoverTab = .all) {
-        self.appModel = appModel
-        _tab = State(initialValue: initialTab)
-    }
-
-    /// Tabs only make sense with a choice to make.
-    private var showsTabs: Bool { appModel.connectedDevices.count > 1 }
-
-    /// The phone the popover acts on: the chosen tab's, or with no tabs the
-    /// one connected phone. Nil on the All tab.
-    private var shownDevice: DeviceViewModel? {
-        guard showsTabs else { return appModel.primaryDevice }
-        if case .phone(let id) = tab { return appModel.connectedDevices.first { $0.id == id } }
-        return nil
-    }
-
-    /// The phone the popover acts on when none is chosen: on the All tab,
-    /// the one the window is on.
-    private var actingDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
-
-    /// Where a file dropped on the popover goes.
-    private var dropDevice: DeviceViewModel? { MenuBarDrop.target(actingDevice) }
-
-    private var tints: [String: Int] {
-        MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
-    }
+    private var appModel: PairfoilAppModel { menu.appModel }
 
     var body: some View {
         VStack(alignment: .leading, spacing: PopoverMetrics.sectionSpacing) {
@@ -76,7 +32,7 @@ struct MenuBarView: View {
             // that section and not the whole popover, which is kept, and so
             // kept redrawing, while it's closed. A pairing request opens its
             // own window (PairRequestWindow), never a row here.
-            if showsTabs {
+            if menu.showsTabs {
                 tabbed
             } else if let device = appModel.primaryDevice {
                 onePhone(device)
@@ -89,7 +45,7 @@ struct MenuBarView: View {
                 .staggeredEntrance(1)
             } else if let away = appModel.offlineDevices.first {
                 Group {
-                    PopoverPhoneHeader(device: away, tint: tint(for: away)) { open(.overview, on: away) }
+                    PopoverPhoneHeader(device: away, tint: menu.tint(for: away)) { menu.open(.overview, on: away) }
                     PopoverPauseBanner()
                 }
                 .staggeredEntrance(1)
@@ -97,10 +53,10 @@ struct MenuBarView: View {
                 Group {
                     PopoverNoPhoneHeader()
                     VStack(alignment: .leading, spacing: 0) {
-                        MenuRow(title: String(localized: "Pair a Phone…"), systemImage: "plus", action: pairPhone)
+                        MenuRow(title: String(localized: "Pair a Phone…"), systemImage: "plus", action: menu.pairPhone)
                         PopoverSeparator().padding(.vertical, 5)
-                        MenuRow(title: String(localized: "Open Pairfoil"), action: openMainWindow)
-                        MenuRow(title: String(localized: "Pairfoil Settings…"), detail: "⌘,", action: openSettings)
+                        MenuRow(title: String(localized: "Open Pairfoil"), action: menu.actions.openMainWindow)
+                        MenuRow(title: String(localized: "Pairfoil Settings…"), detail: "⌘,", action: menu.actions.openSettings)
                         PopoverSeparator().padding(.vertical, 5)
                         MenuRow(title: String(localized: "Quit Pairfoil"), detail: "⌘Q") { NSApp.terminate(nil) }
                     }
@@ -133,28 +89,19 @@ struct MenuBarView: View {
                 .focused($focus, equals: .popover)
                 .accessibilityHidden(true)
         }
-        // The More menu's key equivalents only work while it's open; these
-        // keep ⌘, and ⌘Q working whenever the popover has focus, as they
-        // did when they were rows.
-        .background {
-            Group {
-                Button("Pairfoil Settings…", action: openSettings).keyboardShortcut(",", modifiers: .command)
-                Button("Quit Pairfoil") { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
-            }
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
+        .background { MenuKeyEquivalents(menu: menu) }
         .environment(\.popoverFocus, $focus)
         .environment(\.menuIsClassic, true)
+        .environment(\.isOffScreen, !menu.isOpen)
+        .environment(\.glassMenuOpenings, menu.openings)
         .onPreferenceChange(MenuRowOrder.self) { order in
             MainActor.assumeIsolated { rowOrder = order }
         }
         .onKeyPress(.downArrow) { moveFocus(by: 1) }
         .onKeyPress(.upArrow) { moveFocus(by: -1) }
-        .takesFileDrops(to: dropDevice, isTargeted: $isDropTargeted)
+        .takesFileDrops(to: menu.dropDevice, isTargeted: Bindable(menu).isDropTargeted)
         .overlay {
-            if isDropTargeted, let device = dropDevice {
+            if menu.isDropTargeted, let device = menu.dropDevice {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
                     .overlay {
@@ -171,21 +118,9 @@ struct MenuBarView: View {
         // No announcement from here: the service makes one whenever one of
         // Pairfoil's windows becomes key, the popover's included, so each
         // opening counts as the user looking.
-        .onAppear {
-            readClipboard()
-            searchIfNoneConnected()
-        }
         .readingWindow(into: popoverWindow)
-        // The popover is kept between openings, so onAppear runs only once;
-        // the clipboard is read again each time it's shown. Only when the
-        // popover is: it was read whenever any window became key, the main
-        // window, Settings and open panels included.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard popoverWindow.isSender(of: note) else { return }
-            readClipboard()
-            // Each opening is a look at the phone; it throttles itself.
-            if let device = actingDevice { RecentPhotos.shared.refreshIfStale(device) }
-            searchIfNoneConnected()
             // The popover is kept between openings, and would open with
             // the row last chosen still highlighted.
             focus = .popover
@@ -199,14 +134,14 @@ struct MenuBarView: View {
     @ViewBuilder
     private func onePhone(_ device: DeviceViewModel) -> some View {
         Group {
-            PopoverPhoneHeader(device: device, tint: tint(for: device)) { open(.overview, on: device) }
+            PopoverPhoneHeader(device: device, tint: menu.tint(for: device)) { menu.open(.overview, on: device) }
             PopoverPauseBanner()
-            PopoverActions(device: device, clipboardPreview: clipboardPreview, closePopover: closePopover)
+            PopoverActions(device: device, clipboardPreview: menu.clipboardPreview, closePopover: menu.actions.close)
         }
         .staggeredEntrance(1)
         Group {
             PopoverSeparator()
-            sections(PopoverScope(devices: [device], tints: tints, showsChips: false), photosOf: device)
+            sections(menu.scope(for: device), photosOf: device)
         }
         .staggeredEntrance(2)
     }
@@ -215,81 +150,50 @@ struct MenuBarView: View {
     /// merged sections, or one phone's panel.
     @ViewBuilder
     private var tabbed: some View {
-        tabPicker
+        MenuTabPicker(menu: menu)
+            // Fills the popover's width rather than growing past it: long
+            // names shorten instead.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .staggeredEntrance(1)
-        if let device = shownDevice {
+        if let device = menu.shownDevice {
             onePhone(device)
         } else {
             Group {
                 PopoverPauseBanner()
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(appModel.pairedDevices) { device in
-                        PopoverPhoneListRow(device: device, tint: tint(for: device)) {
-                            if device.isConnected { tab = .phone(device.id) } else { open(.overview, on: device) }
-                        }
+                        PopoverPhoneListRow(device: device, tint: menu.tint(for: device)) { menu.choose(device) }
                     }
                 }
             }
             .staggeredEntrance(1)
             Group {
                 PopoverSeparator()
-                sections(PopoverScope(devices: appModel.connectedDevices, tints: tints, showsChips: true),
-                         photosOf: appModel.primaryDevice)
+                sections(menu.allPhones, photosOf: appModel.primaryDevice)
             }
             .staggeredEntrance(2)
-        }
-    }
-
-    /// All, then a tab per connected phone. From four phones on, the tabs
-    /// not chosen show only the phone's symbol, so they fit.
-    private var tabPicker: some View {
-        let phones = appModel.connectedDevices
-        let compact = phones.count >= 4
-        return Picker("Phone", selection: $tab) {
-            Text("All").tag(PopoverTab.all)
-            ForEach(phones) { device in
-                Group {
-                    if compact && tab != .phone(device.id) {
-                        Image(systemName: device.deviceType.systemImageName)
-                    } else {
-                        Label(device.name, systemImage: device.deviceType.systemImageName)
-                    }
-                }
-                .help(device.name)
-                .accessibilityLabel(device.name)
-                .tag(PopoverTab.phone(device.id))
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        // Fills the row beside More rather than growing past the popover:
-        // long names shorten instead.
-        .frame(maxWidth: .infinity, alignment: .leading)
-        // A chosen phone that has gone leaves All showing, not a blank.
-        .onChange(of: phones.map(\.id)) { _, ids in
-            if case .phone(let id) = tab, !ids.contains(id) { tab = .all }
         }
     }
 
     /// The sections under the separator, each only when it has something.
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
-        PopoverMessagesSection(scope: scope, appModel: appModel, open: { open($1, on: $0) }, closePopover: closePopover)
-        PopoverNotificationsSection(scope: scope) { open($1, on: $0) }
+        PopoverMessagesSection(scope: scope, menu: menu)
+        PopoverNotificationsSection(scope: scope) { menu.open($1, on: $0) }
         ForEach(scope.devices) { device in
-            PopoverTransferSection(device: device) { open($0, on: device) }
+            PopoverTransferSection(device: device) { menu.open($0, on: device) }
         }
         if let playing = scope.devices.first(where: \.hasNowPlaying) {
-            PopoverNowPlaying(device: playing, chip: scope.chip(for: playing.id)) { open(.overview, on: playing) }
+            PopoverNowPlaying(device: playing, chip: scope.chip(for: playing.id)) { menu.open(.overview, on: playing) }
         }
         if let photosDevice {
-            PopoverRecentPhotos(device: photosDevice) { open(.photos, on: photosDevice) }
+            PopoverRecentPhotos(device: photosDevice, menu: menu)
         }
     }
 
     /// Everything but the no-phone screen, which has its own list.
     private var hasPhoneOrProblem: Bool {
-        showsTabs || appModel.primaryDevice != nil || appModel.identityProblem != nil
+        menu.showsTabs || appModel.primaryDevice != nil || appModel.identityProblem != nil
             || !appModel.offlineDevices.isEmpty
     }
 
@@ -306,24 +210,14 @@ struct MenuBarView: View {
             if KeepAwake.shared.isOn {
                 MenuRow(title: String(localized: "Let This Mac Sleep")) { KeepAwake.shared.turnOff() }
             }
-            MenuRow(title: String(localized: "Open Pairfoil"), shortcut: "o", action: openMainWindow)
+            MenuRow(title: String(localized: "Open Pairfoil"), shortcut: "o", action: menu.actions.openMainWindow)
             // ⌘, and ⌘Q are the popover's own keys (below); drawn here only.
-            MenuRow(title: String(localized: "Settings…"), detail: "⌘,", action: openSettings)
+            MenuRow(title: String(localized: "Settings…"), detail: "⌘,", action: menu.actions.openSettings)
             MenuRow(title: String(localized: "Quit Pairfoil"), detail: "⌘Q") { NSApp.terminate(nil) }
         }
     }
 
-    private func tint(for device: DeviceViewModel) -> Color {
-        MenuBarFeed.palette[tints[device.id] ?? 0]
-    }
-
     // MARK: - Actions
-
-    /// With no phone connected, opening the popover announces this Mac, so
-    /// a paired phone that's nearby comes back.
-    private func searchIfNoneConnected() {
-        if appModel.primaryDevice == nil, appModel.identityProblem == nil { appModel.lookForPhones() }
-    }
 
     /// Moves the highlight. Arrow keys meant for a reply field, or anything
     /// else that has focus, are left alone.
@@ -332,65 +226,14 @@ struct MenuBarView: View {
         focus = next
         return .handled
     }
-
-    /// Reads what's copied, unless nothing was copied since the last read:
-    /// the change count says so without reading the pasteboard's contents.
-    private func readClipboard() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != clipboardRead.changeCount else { return }
-        clipboardRead.changeCount = pasteboard.changeCount
-        let preview = pasteboard.string(forType: .string).map { $0.firstLine(limit: 120) }
-        if preview != clipboardPreview { clipboardPreview = preview }
-    }
-
-    private func open(_ section: DeviceSection, on device: DeviceViewModel) {
-        appModel.show(section, of: device.id)
-        openMainWindow()
-    }
-
-    /// Pairing starts in the window's Add Phone.
-    private func pairPhone() {
-        appModel.isShowingAddPhone = true
-        openMainWindow()
-    }
-
-    // The app's own openers first: shown from the status item's panel,
-    // outside a SwiftUI scene, the environment's actions open nothing.
-    private func openSettings() {
-        closePopover()
-        if let open = appModel.openSettingsAction { open() } else { openSettingsAction() }
-        NSApp.activate()
-    }
-
-    private func openMainWindow() {
-        closePopover()
-        if let open = appModel.openMainWindowAction { open() } else { openWindow(id: "main") }
-        NSApp.activate()
-    }
-
-    /// A menu closes when you choose from it. The dismiss action doesn't
-    /// always close a MenuBarExtra, so the popover's own window is closed if
-    /// it's still up. Not the key window: by then that can be another one,
-    /// such as the main window the click just opened.
-    func closePopover() {
-        let popover = popoverWindow.window
-        dismiss()
-        DispatchQueue.main.async {
-            if popover?.isVisible == true { popover?.close() }
-        }
-    }
-}
-
-private final class ClipboardRead {
-    var changeCount: Int?
 }
 
 #if DEBUG
 #Preview("Several phones") {
-    MenuBarView(appModel: .mock())
+    MenuBarView(menu: .shown(.mock()))
 }
 
 #Preview("Empty") {
-    MenuBarView(appModel: .mockEmpty())
+    MenuBarView(menu: .shown(.mockEmpty()))
 }
 #endif

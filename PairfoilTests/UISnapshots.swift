@@ -58,7 +58,7 @@ import ScreenCaptureKit
                 try await render(MessagesPane(device: phone, startsComposing: true), size: CGSize(width: 820, height: 560),
                                  dark: dark, to: dir.appendingPathComponent("messages-compose-\(suffix).png"))
             }
-            try await render(MenuBarView(appModel: .mock()), size: CGSize(width: 340, height: 700), dark: dark,
+            try await render(MenuBarView(menu: .shown(.mock())), size: CGSize(width: 340, height: 700), dark: dark,
                              titled: false, to: dir.appendingPathComponent("menubar-\(suffix).png"))
         }
 
@@ -89,7 +89,7 @@ import ScreenCaptureKit
                          dark: false, titled: false, to: dir.appendingPathComponent("pair-request-light.png"))
         try await render(ConnectByIPSheet { _ in true }, size: CGSize(width: 400, height: 200),
                          dark: false, titled: false, to: dir.appendingPathComponent("connect-ip-light.png"))
-        try await render(MenuBarView(appModel: .mockPairRequest()), size: CGSize(width: 320, height: 560), dark: false,
+        try await render(MenuBarView(menu: .shown(.mockPairRequest())), size: CGSize(width: 320, height: 560), dark: false,
                          titled: false, to: dir.appendingPathComponent("menubar-pair-light.png"))
         try await render(SettingsView(viewModel: .mock()), size: CGSize(width: 600, height: 540), dark: false,
                          to: dir.appendingPathComponent("settings-light.png"))
@@ -207,7 +207,7 @@ import ScreenCaptureKit
         ]
         for dark in [false, true] {
             for (name, appModel, height) in popovers {
-                try await render(MenuBarView(appModel: appModel), size: CGSize(width: 340, height: height), dark: dark,
+                try await render(MenuBarView(menu: .shown(appModel)), size: CGSize(width: 340, height: height), dark: dark,
                                  titled: false, to: dir.appendingPathComponent("empty-menubar-\(name)-\(dark ? "dark" : "light").png"))
             }
         }
@@ -281,7 +281,7 @@ import ScreenCaptureKit
             let look = dark ? "dark" : "light"
             for (name, make, tab, hovered) in popovers {
                 // The test's own settings, never the person's.
-                let menu = MenuBarView(appModel: make(), initialTab: tab).environment(\.forcedHighlight, hovered)
+                let menu = MenuBarView(menu: .shown(make(), tab: tab)).environment(\.forcedHighlight, hovered)
                     .defaultAppStorage(GlassMenuCapture<EmptyView>.store)
                 let size = MenuCapture.size(of: menu, dark: dark)
                 try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
@@ -372,8 +372,7 @@ import ScreenCaptureKit
         do {
             let state = GlassMenuState()
             state.maxHeight = 600
-            let menu = GlassMenuRoot(appModel: onePhone(), state: state, initialTab: .all,
-                                     scrolls: true)
+            let menu = GlassMenuRoot(menu: .shown(onePhone()), state: state, scrolls: true)
             let size = CGSize(width: GlassMenuRoot.width + GlassMenuCapture<GlassMenuRoot>.margin * 2,
                               height: 600 + GlassMenuCapture<GlassMenuRoot>.menuBar)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
@@ -405,13 +404,12 @@ import ScreenCaptureKit
         for (name, on, feed) in photoStates {
             defaults.set(on, forKey: RecentPhotos.settingKey)
             RecentPhotos.shared.showFeed(feed, for: "mock_phone")
-            let menu = GlassMenuRoot(appModel: quietPhone(), state: GlassMenuState(), initialTab: .all,
-                                     scrolls: false)
+            let menu = GlassMenuRoot(menu: .shown(quietPhone()), state: GlassMenuState(), scrolls: false)
             let size = GlassMenuCapture.size(of: menu, dark: dark)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
             // The classic menu shows the same states, without glass.
-            let classic = MenuBarView(appModel: quietPhone(), initialTab: .all).defaultAppStorage(defaults)
+            let classic = MenuBarView(menu: .shown(quietPhone())).defaultAppStorage(defaults)
             let classicSize = MenuCapture.size(of: classic, dark: dark)
             try await render(MenuCapture(menu: classic, dark: dark), size: classicSize, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
@@ -419,8 +417,7 @@ import ScreenCaptureKit
         for (name, make, tab, hovered, expanded, photos) in states {
             defaults.set(photos, forKey: RecentPhotos.settingKey)
             if photos { RecentPhotos.shared.showDemo(for: "mock_phone") }
-            let menu = GlassMenuRoot(appModel: make(), state: GlassMenuState(), initialTab: tab,
-                                     scrolls: false)
+            let menu = GlassMenuRoot(menu: .shown(make(), tab: tab), state: GlassMenuState(), scrolls: false)
                 .environment(\.forcedHighlight, hovered)
                 .environment(\.forcedExpansion, expanded)
             let size = GlassMenuCapture.size(of: menu, dark: dark)
@@ -466,7 +463,7 @@ import ScreenCaptureKit
             let photosModel = PairfoilAppModel.mockEmpty()
             photosModel.connectedDevices = [.mockConnectedPhone()]
             photosModel.devicesChanged()
-            let withPhotos = MenuBarView(appModel: photosModel)
+            let withPhotos = MenuBarView(menu: .shown(photosModel))
             try await render(MenuCapture(menu: withPhotos, dark: dark), size: MenuCapture.size(of: withPhotos, dark: dark),
                              dark: dark, titled: false, to: file("menubar-10-recent-photos", look))
 

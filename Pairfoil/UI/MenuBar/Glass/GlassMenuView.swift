@@ -20,9 +20,6 @@ final class GlassMenuState {
     /// its resizes, so its scroll view can go back to the top.
     var classicFits = true
     var classicResizes = 0
-    /// Goes up each time the menu opens, so the stack reads the clipboard
-    /// and looks for new photos then, as the popover did.
-    var openings = 0
     /// The tallest the stack may be: the screen under the menu bar.
     var maxHeight: CGFloat = 800
     /// How tall the stack wants to be, halo included.
@@ -41,13 +38,6 @@ final class GlassMenuState {
     var scrollToEndRequests = 0
 }
 
-/// What only the menu's window can do.
-struct GlassMenuActions {
-    var close: () -> Void = {}
-    var openMainWindow: () -> Void = {}
-    var openSettings: () -> Void = {}
-}
-
 /// The window's content: the halo, and the stack over it, scrolling when
 /// it's taller than the screen.
 struct GlassMenuRoot: View {
@@ -58,10 +48,8 @@ struct GlassMenuRoot: View {
     @State private var scrolledDown = false
     /// The blur's bottom edge, held while the stack scrolls.
     @State private var pendingBottom: CGFloat?
-    let appModel: PairfoilAppModel
+    let menu: MenuModel
     let state: GlassMenuState
-    var actions = GlassMenuActions()
-    var initialTab: PopoverTab = .all
     /// Off for captures, which show the whole stack at its own height.
     var scrolls = true
 
@@ -115,7 +103,7 @@ struct GlassMenuRoot: View {
                 .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.minY > 1 } action: { _, down in
                     scrolledDown = down
                 }
-                .onChange(of: state.openings) { scrollPosition.scrollTo(edge: .top) }
+                .onChange(of: menu.openings) { scrollPosition.scrollTo(edge: .top) }
                 .onChange(of: state.scrollToEndRequests) { scrollPosition.scrollTo(edge: .bottom) }
                 .scrollIndicators(.never)
                 .scrollBounceBehavior(.basedOnSize)
@@ -127,7 +115,7 @@ struct GlassMenuRoot: View {
                 // Pinned over the fade while the cards scroll under them.
                 .overlay(alignment: .bottom) {
                     if overflows && !reachedEnd {
-                        GlassMenuFooter(appModel: appModel, actions: actions)
+                        GlassMenuFooter(menu: menu)
                             .reportsContentBottom()
                             .padding(.bottom, Self.pinnedFooterInset)
                     }
@@ -152,7 +140,8 @@ struct GlassMenuRoot: View {
         // The menu only shows while its panel is key, but the panel doesn't
         // make Pairfoil the active app, and in an inactive app glass
         // buttons draw grey and the red badge loses its colour.
-        .environment(\.glassMenuOpenings, state.openings)
+        .environment(\.isOffScreen, !menu.isOpen)
+        .environment(\.glassMenuOpenings, menu.openings)
         .environment(\.controlActiveState, .key)
         .environment(\.appearsActive, true)
         // No ring round whichever button takes focus when the menu opens
@@ -165,7 +154,7 @@ struct GlassMenuRoot: View {
             // A click on the halo, outside every card, closes the menu.
             Color.clear
                 .contentShape(.rect)
-                .onTapGesture(perform: actions.close)
+                .onTapGesture(perform: menu.actions.close)
         }
     }
 
@@ -177,7 +166,7 @@ struct GlassMenuRoot: View {
     /// Equatable, so the scroll state changing up here (the fade, the
     /// pinned bar) doesn't run every section's body again.
     private var stack: some View {
-        GlassMenuStack(appModel: appModel, state: state, actions: actions, initialTab: initialTab)
+        GlassMenuStack(menu: menu, state: state)
             .equatable()
             .environment(\.glassIsScrolling, state.isScrolling)
             .frame(width: GlassMetrics.width)
@@ -192,155 +181,86 @@ struct GlassMenuStack: View, Equatable {
     /// Its inputs are the same objects each time; what changes inside them
     /// is observed by the views that read it.
     nonisolated static func == (lhs: GlassMenuStack, rhs: GlassMenuStack) -> Bool {
-        lhs.appModel === rhs.appModel && lhs.state === rhs.state
+        lhs.menu === rhs.menu && lhs.state === rhs.state
     }
 
-    @Bindable var appModel: PairfoilAppModel
+    let menu: MenuModel
     let state: GlassMenuState
-    let actions: GlassMenuActions
-    @State private var tab: PopoverTab
-    @State private var isDropTargeted = false
-    /// What Send Clipboard would send, read when the menu opens.
-    @State private var clipboardPreview: String?
-    @State private var clipboardChangeCount: Int?
 
-    init(appModel: PairfoilAppModel, state: GlassMenuState, actions: GlassMenuActions, initialTab: PopoverTab = .all) {
-        self.appModel = appModel
-        self.state = state
-        self.actions = actions
-        _tab = State(initialValue: initialTab)
-    }
-
-    private var showsTabs: Bool { appModel.connectedDevices.count > 1 }
-
-    private var shownDevice: DeviceViewModel? {
-        guard showsTabs else { return appModel.primaryDevice }
-        if case .phone(let id) = tab { return appModel.connectedDevices.first { $0.id == id } }
-        return nil
-    }
-
-    private var actingDevice: DeviceViewModel? { shownDevice ?? appModel.primaryDevice }
-    private var dropDevice: DeviceViewModel? { MenuBarDrop.target(actingDevice) }
-
-    private var tints: [String: Int] {
-        MenuBarFeed.colorIndices(for: appModel.pairedDevices.map { (id: $0.id, pairedDate: $0.pairedDate) })
-    }
+    private var appModel: PairfoilAppModel { menu.appModel }
 
     var body: some View {
         VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
-            if isDropTargeted, let device = dropDevice {
+            if menu.isDropTargeted, let device = menu.dropDevice {
                 dropBanner(device)
             }
-            if showsTabs {
+            if menu.showsTabs {
                 tabbed
             } else if let device = appModel.primaryDevice {
                 onePhone(device)
             } else if let problem = appModel.identityProblem {
                 identityCard(problem)
             } else if let away = appModel.offlineDevices.first {
-                GlassStatusCard(device: away, tint: tint(for: away), clipboardPreview: nil,
-                                open: { open(.overview, on: away) }, closeMenu: actions.close)
+                GlassStatusCard(device: away, menu: menu)
             } else {
                 noPhoneCard
             }
             // Always laid out, so the stack's height doesn't jump; hidden
             // while a pinned copy stands in at the bottom of the window.
-            StackFooter(appModel: appModel, state: state, actions: actions)
+            StackFooter(menu: menu, state: state)
                 .padding(.top, 6)
         }
-        // The More menu's key equivalents only work while it's open; these
-        // keep ⌘, and ⌘Q working whenever the menu has focus.
-        .background {
-            Group {
-                Button("Pairfoil Settings…", action: actions.openSettings).keyboardShortcut(",", modifiers: .command)
-                Button("Quit Pairfoil") { NSApp.terminate(nil) }.keyboardShortcut("q", modifiers: .command)
-            }
-            .opacity(0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-        .onExitCommand(perform: actions.close)
-        .takesFileDrops(to: dropDevice, isTargeted: $isDropTargeted)
-        .onAppear(perform: opened)
-        .onChange(of: state.openings) { opened() }
+        .background { MenuKeyEquivalents(menu: menu) }
+        .onExitCommand(perform: menu.actions.close)
+        .takesFileDrops(to: menu.dropDevice, isTargeted: Bindable(menu).isDropTargeted)
     }
 
     // MARK: - Layouts
 
     @ViewBuilder
     private func onePhone(_ device: DeviceViewModel) -> some View {
-        GlassStatusCard(device: device, tint: tint(for: device), clipboardPreview: clipboardPreview,
-                        open: { open(.overview, on: device) }, closeMenu: actions.close)
-        sections(PopoverScope(devices: [device], tints: tints, showsChips: false), photosOf: device)
+        GlassStatusCard(device: device, menu: menu)
+        sections(menu.scope(for: device), photosOf: device)
     }
 
     @ViewBuilder
     private var tabbed: some View {
-        tabPicker
-        if let device = shownDevice {
+        // Glass on macOS 26.
+        MenuTabPicker(menu: menu)
+            .controlSize(.large)
+            .frame(maxWidth: .infinity)
+        if let device = menu.shownDevice {
             onePhone(device)
         } else {
-            GlassPhoneListCard(devices: appModel.pairedDevices, tint: tint(for:)) { device in
-                if device.isConnected { tab = .phone(device.id) } else { open(.overview, on: device) }
-            }
-            sections(PopoverScope(devices: appModel.connectedDevices, tints: tints, showsChips: true),
-                     photosOf: appModel.primaryDevice)
-        }
-    }
-
-    /// All, then a tab per connected phone, as the system's segmented
-    /// control, which is glass on macOS 26.
-    private var tabPicker: some View {
-        let phones = appModel.connectedDevices
-        let compact = phones.count >= 4
-        return Picker("Phone", selection: $tab) {
-            Text("All").tag(PopoverTab.all)
-            ForEach(phones) { device in
-                Group {
-                    if compact && tab != .phone(device.id) {
-                        Image(systemName: device.deviceType.systemImageName)
-                    } else {
-                        Label(device.name, systemImage: device.deviceType.systemImageName)
-                    }
-                }
-                .help(device.name)
-                .accessibilityLabel(device.name)
-                .tag(PopoverTab.phone(device.id))
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.large)
-        .frame(maxWidth: .infinity)
-        .onChange(of: phones.map(\.id)) { _, ids in
-            if case .phone(let id) = tab, !ids.contains(id) { tab = .all }
+            GlassPhoneListCard(devices: appModel.pairedDevices, tint: menu.tint(for:), choose: menu.choose)
+            sections(menu.allPhones, photosOf: appModel.primaryDevice)
         }
     }
 
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
-        GlassMessagesSection(scope: scope, appModel: appModel, open: { open($1, on: $0) }, close: actions.close)
-        GlassNotificationsSection(scope: scope) { open($1, on: $0) }
+        GlassMessagesSection(scope: scope, menu: menu)
+        GlassNotificationsSection(scope: scope) { menu.open($1, on: $0) }
         let transferring = scope.devices.filter { $0.activeTransfer != nil }
         if !transferring.isEmpty {
             GlassMenuSection {
             GlassSectionHeader(String(localized: "Transfers"),
                                action: String(localized: "Show All"),
                                actionHelp: String(localized: "Open transfers in the Pairfoil window"),
-                               perform: { if let device = transferring.first { open(.files, on: device) } })
+                               perform: { if let device = transferring.first { menu.open(.files, on: device) } })
             ForEach(transferring) { device in
-                GlassTransferCard(device: device, chip: scope.chip(for: device.id)) { open(.files, on: device) }
+                GlassTransferCard(device: device, chip: scope.chip(for: device.id)) { menu.open(.files, on: device) }
             }
             }
         }
         if let playing = scope.devices.first(where: \.hasNowPlaying) {
             GlassSectionHeader(String(localized: "Now Playing"))
-            GlassNowPlayingCard(device: playing, chip: scope.chip(for: playing.id)) { open(.overview, on: playing) }
+            GlassNowPlayingCard(device: playing, chip: scope.chip(for: playing.id)) { menu.open(.overview, on: playing) }
         }
         if let photosDevice {
             // In a section, so Show All shows on hover, as the others.
             GlassMenuSection {
-                PopoverRecentPhotos(device: photosDevice, showAll: { open(.photos, on: photosDevice) }, isGlass: true)
+                PopoverRecentPhotos(device: photosDevice, menu: menu, isGlass: true)
             }
         }
     }
@@ -366,7 +286,7 @@ struct GlassMenuStack: View, Equatable {
                 }
             }
             .accessibilityElement(children: .combine)
-            Button(action: pairPhone) {
+            Button(action: menu.pairPhone) {
                 Text("Pair a Phone…")
                     .frame(maxWidth: .infinity, minHeight: 32)
                     .contentShape(.capsule)
@@ -438,40 +358,6 @@ struct GlassMenuStack: View, Equatable {
             .glassMenuCard()
             .allowsHitTesting(false)
     }
-
-    private func tint(for device: DeviceViewModel) -> Color {
-        MenuBarFeed.palette[tints[device.id] ?? 0]
-    }
-
-    // MARK: - Actions
-
-    /// Each opening is a look at the phone: what's copied, new photos, and
-    /// with no phone connected, a search for one.
-    private func opened() {
-        readClipboard()
-        if let device = actingDevice { RecentPhotos.shared.refreshIfStale(device) }
-        if appModel.primaryDevice == nil, appModel.identityProblem == nil { appModel.lookForPhones() }
-    }
-
-    /// Reads what's copied, unless nothing was copied since the last read.
-    private func readClipboard() {
-        let pasteboard = NSPasteboard.general
-        guard pasteboard.changeCount != clipboardChangeCount else { return }
-        clipboardChangeCount = pasteboard.changeCount
-        let preview = pasteboard.string(forType: .string).map { $0.firstLine(limit: 120) }
-        if preview != clipboardPreview { clipboardPreview = preview }
-    }
-
-    private func open(_ section: DeviceSection, on device: DeviceViewModel) {
-        appModel.show(section, of: device.id)
-        actions.openMainWindow()
-    }
-
-    /// Pairing starts in the window's Add Phone.
-    private func pairPhone() {
-        appModel.isShowingAddPhone = true
-        actions.openMainWindow()
-    }
 }
 
 // MARK: - Messages and notifications
@@ -485,9 +371,7 @@ extension EnvironmentValues {
 
 struct GlassMessagesSection: View {
     let scope: PopoverScope
-    let appModel: PairfoilAppModel
-    let open: (DeviceViewModel, DeviceSection) -> Void
-    let close: () -> Void
+    let menu: MenuModel
     @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
     @Environment(\.glassMenuOpenings) private var openings
@@ -501,6 +385,8 @@ struct GlassMessagesSection: View {
         content.onChange(of: openings) { expanded = nil }
     }
 
+    private var appModel: PairfoilAppModel { menu.appModel }
+
     @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
         let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
@@ -511,10 +397,7 @@ struct GlassMessagesSection: View {
             GlassSectionHeader(String(localized: "Messages"), count: unread,
                                countLabel: String(localized: "\(unread) unread"),
                                countDot: true,
-                               openTitle: {
-                                   close()
-                                   appModel.openMessages(deviceId: devices.first?.id)
-                               },
+                               openTitle: { menu.openMessages(deviceId: devices.first?.id) },
                                openHelp: String(localized: "Open Messages in the Pairfoil window"))
             ForEach(items) { item in
                 card(item)
@@ -568,10 +451,7 @@ struct GlassMessagesSection: View {
                 if item.isUnread, let threadId { device?.markThreadRead(threadId) }
                 withAnimation(GlassNotificationCard.animation) { hidden.insert(Self.hiddenKey(item)) }
             },
-            open: {
-                close()
-                appModel.openMessages(deviceId: item.deviceId, threadId: threadId)
-            },
+            open: { menu.openMessages(deviceId: item.deviceId, threadId: threadId) },
             isExpanded: Binding($expanded, is: "message-\(item.id)"))
     }
 }
@@ -721,21 +601,15 @@ enum GlassMenuFeed {
 /// Open Pairfoil, Settings and ⋯ More, as Notification Center's Edit
 /// Widgets: the menu's one bar of buttons, at the bottom.
 struct GlassMenuFooter: View {
-    let appModel: PairfoilAppModel
-    let actions: GlassMenuActions
+    let menu: MenuModel
 
     var body: some View {
         HStack(spacing: 10) {
-            Button(action: actions.openMainWindow) { Text("Open Pairfoil").glassBarItem() }
+            Button(action: menu.actions.openMainWindow) { Text("Open Pairfoil").glassBarItem() }
                 .buttonStyle(.plain)
-            Button(action: actions.openSettings) { Text("Settings").glassBarItem() }
+            Button(action: menu.actions.openSettings) { Text("Settings").glassBarItem() }
                 .buttonStyle(.plain)
-            PopoverMoreMenu(canPause: appModel.canPause,
-                            actions: PopoverMoreActions(pairPhone: {
-                                // Pairing starts in the window's Add Phone.
-                                appModel.isShowingAddPhone = true
-                                actions.openMainWindow()
-                            }, openPairfoil: actions.openMainWindow, openSettings: actions.openSettings))
+            PopoverMoreMenu(menu: menu)
         }
         .frame(maxWidth: .infinity)
     }
@@ -801,13 +675,12 @@ extension View {
 /// The stack's own bottom bar, shown once the stack's end is in view. Its
 /// own view, so only it follows the scroll.
 private struct StackFooter: View {
-    let appModel: PairfoilAppModel
+    let menu: MenuModel
     let state: GlassMenuState
-    let actions: GlassMenuActions
 
     var body: some View {
         let shows = state.footerInContent
-        GlassMenuFooter(appModel: appModel, actions: actions)
+        GlassMenuFooter(menu: menu)
             .reportsContentBottom(shows)
             .opacity(shows ? 1 : 0)
             .allowsHitTesting(shows)

@@ -97,14 +97,17 @@ final class GlassMenuController: NSObject {
     private let icon: MenuBarIconState
     private let statusItem: NSStatusItem
     private let state = GlassMenuState()
-    private lazy var glassPanel = makePanel()
-    private lazy var classicPanel = makeClassicPanel()
-    /// The panel open now, in the style it was opened in.
-    private var shownPanel: GlassMenuPanel?
-    /// The menu's panel: the one open, else the one the chosen style opens.
-    private var panel: GlassMenuPanel {
-        shownPanel ?? (MenuStyle.current == .classic ? classicPanel : glassPanel)
-    }
+    private lazy var menu = MenuModel(appModel: appModel, actions: MenuActions(
+        close: { [weak self] in self?.closeForChoice() },
+        openMainWindow: { [weak self] in self?.openMainWindow() },
+        openSettings: { [weak self] in self?.openSettings() }))
+    /// The style `panel` is in. Only the chosen one is built.
+    private var style = MenuStyle.current
+    private lazy var panel = makePanel(for: style)
+    #if DEBUG
+    /// The panel the "sizes" command reports on.
+    private var classicPanel: GlassMenuPanel { panel }
+    #endif
     /// The blur behind the cards, the panel's root view.
     private var halo: FeatheredEffectView?
     private var monitors: [Any] = []
@@ -112,7 +115,7 @@ final class GlassMenuController: NSObject {
     /// Kept for the app's life, apart from `observers`, which closing
     /// clears: closing used to drop these too.
     private var appObservers: [NSObjectProtocol] = []
-    private var batteryObserver: DefaultsKeyObserver?
+    private var settingObservers: [DefaultsKeyObserver] = []
     /// When the menu last closed: a click on the icon that closed it by
     /// taking focus away shouldn't open it again straight after.
     private var closedAt = Date.distantPast
@@ -141,9 +144,10 @@ final class GlassMenuController: NSObject {
         // The battery setting lives in UserDefaults, which Observation
         // doesn't see. Its key alone: every write anywhere in the app used
         // to redraw the icon.
-        batteryObserver = DefaultsKeyObserver(key: MenuBarIcon.batterySettingKey) { [weak self] in
-            self?.icon.readSetting()
-        }
+        settingObservers = [
+            DefaultsKeyObserver(key: MenuBarIcon.batterySettingKey) { [weak self] in self?.icon.readSetting() },
+            DefaultsKeyObserver(key: MenuStyle.settingKey) { [weak self] in self?.buildChosenStyle() },
+        ]
         // Once a swipe to another desktop has slid it away, it's closed
         // there too, so it isn't waiting on the old desktop.
         appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
@@ -214,7 +218,7 @@ final class GlassMenuController: NSObject {
                         self.open()
                     } else if command == "show" {
                         self.place()
-                        self.state.openings += 1
+                        self.menu.opened()
                         self.panel.alphaValue = 1
                         self.panel.orderFrontRegardless()
                     } else {
@@ -224,9 +228,29 @@ final class GlassMenuController: NSObject {
                 }
             })
         #endif
-        // The panel is kept, so the stack is laid out and measured before
+        observeHeight()
+        observeContentBottom()
+        // The panel is kept, so the menu is laid out and measured before
         // the first opening.
-        _ = glassPanel
+        _ = panel
+    }
+
+    // MARK: - Panels
+
+    /// Drops the panel of the style no longer chosen and builds the other,
+    /// ahead of its first opening. An open menu stays until it closes.
+    private func buildChosenStyle() {
+        guard style != MenuStyle.current, !panel.isVisible else { return }
+        style = .current
+        halo = nil
+        panel.contentView = nil
+        panel = makePanel(for: style)
+    }
+
+    private func makePanel(for style: MenuStyle) -> GlassMenuPanel {
+        let panel = style == .classic ? makeClassicPanel() : makeGlassPanel()
+        panel.onCancel = { [weak self] in self?.close() }
+        return panel
     }
 
     // MARK: - Icon
@@ -263,8 +287,8 @@ final class GlassMenuController: NSObject {
         panel.hasShadow = false
         // In a scroll view: with every notification shown it can be taller
         // than the screen, and the window stops at the screen's edge.
-        let root = ClassicMenuScroll(state: state) {
-            MenuBarView(appModel: appModel)
+        let root = ClassicMenuScroll(menu: menu, state: state) {
+            MenuBarView(menu: menu)
                 .pairfoilMotionPreference()
                 // Its natural height, followed as rows come and go while open.
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
@@ -273,7 +297,7 @@ final class GlassMenuController: NSObject {
                     // After this layout pass, not inside it: a window resized
                     // during it applied the change to its content once more.
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.shownPanel === self.classicPanel else { return }
+                        guard let self, self.style == .classic, self.panel.isVisible else { return }
                         self.place()
                     }
                 }
@@ -319,31 +343,12 @@ final class GlassMenuController: NSObject {
         // Laid out once now, so the first opening knows its height.
         panel.setContentSize(NSSize(width: Metrics.popoverWidth, height: 600))
         host.layoutSubtreeIfNeeded()
-        panel.onCancel = { [weak self] in self?.close() }
-        // Its rows close the menu by closing its window: tidy up after.
-        appObservers.append(NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.closedByItself() }
-            })
         return panel
     }
 
-    /// The classic menu closed its own window (a row was chosen).
-    private func closedByItself() {
-        stopWatching()
-        closedAt = .now
-        statusItem.button?.highlight(false)
-        transition += 1
-        shownPanel = nil
-    }
-
-    private func makePanel() -> GlassMenuPanel {
+    private func makeGlassPanel() -> GlassMenuPanel {
         let panel = GlassMenuPanel()
-        let actions = GlassMenuActions(
-            close: { [weak self] in self?.close() },
-            openMainWindow: { [weak self] in self?.openMainWindow() },
-            openSettings: { [weak self] in self?.openSettings() })
-        let root = GlassMenuRoot(appModel: appModel, state: state, actions: actions)
+        let root = GlassMenuRoot(menu: menu, state: state)
             .pairfoilMotionPreference()
         let host = NSHostingView(rootView: root)
         // The controller sizes the window; the stack only reports its height.
@@ -359,10 +364,11 @@ final class GlassMenuController: NSObject {
         host.frame = halo.bounds
         host.autoresizingMask = [.width, .height]
         halo.addSubview(host)
+        halo.contentBottom = state.contentBottom > 0 ? state.contentBottom : nil
         panel.contentView = halo
-        panel.onCancel = { [weak self] in self?.close() }
-        observeHeight()
-        observeContentBottom()
+        // Laid out once now, so the first opening knows its height.
+        panel.setContentSize(NSSize(width: GlassMenuRoot.width, height: state.maxHeight))
+        host.layoutSubtreeIfNeeded()
         return panel
     }
 
@@ -382,7 +388,7 @@ final class GlassMenuController: NSObject {
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                if self.panel.isVisible { self.place() }
+                if self.style == .glass, self.panel.isVisible { self.place() }
                 self.observeHeight()
             }
         }
@@ -406,7 +412,7 @@ final class GlassMenuController: NSObject {
                                            barHeight: max(buttonWindow.frame.height, screen.safeAreaInsets.top))
         // A stack taller than the screen scrolls.
         if state.maxHeight != visible.height { state.maxHeight = visible.height }
-        if panel === classicPanel {
+        if style == .classic {
             // The classic menu: its own size, just under the icon, kept on
             // screen, as a menu bar extra's window sits.
             let size = CGSize(width: Metrics.popoverWidth, height: classicHeight > 0 ? classicHeight : 400)
@@ -440,9 +446,9 @@ final class GlassMenuController: NSObject {
 
     private func open() {
         transition += 1
-        shownPanel = MenuStyle.current == .classic ? classicPanel : glassPanel
+        buildChosenStyle()
+        menu.opened()
         place()
-        state.openings += 1
         panel.alphaValue = 0
         // Key, so the arrow keys, Escape and a reply's typing reach it; a
         // non-activating panel leaves the app in front as it was.
@@ -455,12 +461,20 @@ final class GlassMenuController: NSObject {
         watchForOutsideClicks()
     }
 
-    func close() {
+    /// Something in the menu was chosen. The classic menu goes at once, as a
+    /// menu does; the glass one fades.
+    private func closeForChoice() { close(fades: style == .glass) }
+
+    func close(fades: Bool = true) {
         guard panel.isVisible else { return }
         stopWatching()
         closedAt = .now
         statusItem.button?.highlight(false)
         transition += 1
+        guard fades else {
+            finishClosing()
+            return
+        }
         let closing = transition
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
@@ -468,10 +482,17 @@ final class GlassMenuController: NSObject {
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.transition == closing else { return }
-                self.panel.orderOut(nil)
-                self.shownPanel = nil
+                self.finishClosing()
             }
         }
+    }
+
+    private func finishClosing() {
+        panel.orderOut(nil)
+        menu.closed()
+        // The style may have been changed by the click that closed it. Not
+        // now: a row of the panel it drops may still be handling that click.
+        DispatchQueue.main.async { [weak self] in self?.buildChosenStyle() }
     }
 
     /// A click in another app or on another of Pairfoil's windows closes
@@ -515,13 +536,13 @@ final class GlassMenuController: NSObject {
     }
 
     private func openMainWindow() {
-        close()
+        closeForChoice()
         appModel.openMainWindowAction?()
         NSApp.activate()
     }
 
     private func openSettings() {
-        close()
+        closeForChoice()
         appModel.openSettingsAction?()
         NSApp.activate()
     }
@@ -582,14 +603,13 @@ extension Notification.Name {
 /// scrolled to its end (a reply closed), it comes back to the end rather
 /// than leaving empty space under the last item.
 private struct ClassicMenuScroll<Content: View>: View {
-    /// Its openings, so each starts with replies closed, as the glass menu's.
+    let menu: MenuModel
     let state: GlassMenuState
     @ViewBuilder let content: Content
     @State private var position = ScrollPosition(edge: .top)
 
     var body: some View {
         ScrollView(.vertical) { content }
-            .environment(\.glassMenuOpenings, state.openings)
             .scrollBounceBehavior(.basedOnSize)
             .scrollPosition($position)
             .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -603,6 +623,6 @@ private struct ClassicMenuScroll<Content: View>: View {
             .onChange(of: state.classicResizes) {
                 if state.classicFits { position.scrollTo(edge: .top) }
             }
-            .onChange(of: state.openings) { position.scrollTo(edge: .top) }
+            .onChange(of: menu.openings) { position.scrollTo(edge: .top) }
     }
 }

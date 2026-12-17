@@ -298,21 +298,19 @@ struct GlassPhoneTile: View {
 /// quick actions. The paused banner sits at its top.
 struct GlassStatusCard: View {
     let device: DeviceViewModel
-    let tint: Color
-    let clipboardPreview: String?
-    let open: () -> Void
-    let closeMenu: () -> Void
+    let menu: MenuModel
 
     var body: some View {
         // One compact row: the phone, its name and stats, and its quick
         // actions as round buttons at the right.
         HStack(spacing: 10) {
-            Button(action: open) {
+            Button { menu.open(.overview, on: device) } label: {
                 HStack(spacing: 10) {
                     if statusStyle == .ring, device.isConnected {
                         GlassStatusRing(device: device, size: 40)
                     } else {
-                        GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 40)
+                        GlassPhoneTile(type: device.deviceType, tint: menu.tint(for: device), isConnected: device.isConnected,
+                                       size: 40)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(device.name)
@@ -330,7 +328,7 @@ struct GlassStatusCard: View {
             .accessibilityValue(Text(DeviceStatusItem.spokenSummary(device.statusItems)))
             Spacer(minLength: 6)
             if device.isConnected {
-                GlassQuickActions(device: device, clipboardPreview: clipboardPreview, closeMenu: closeMenu)
+                GlassQuickActions(device: device, clipboardPreview: menu.clipboardPreview, closeMenu: menu.actions.close)
             }
         }
         .padding(GlassMetrics.cardPadding)

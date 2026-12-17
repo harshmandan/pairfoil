@@ -11,35 +11,10 @@
 
 import SwiftUI
 
-/// The phones a section draws from: one on a phone's tab, every connected
-/// one on the All tab, where each row carries its phone's chip.
-struct PopoverScope {
-    let devices: [DeviceViewModel]
-    /// Each paired phone's place in `MenuBarFeed.palette`.
-    let tints: [String: Int]
-    let showsChips: Bool
-
-    func tint(for device: DeviceViewModel) -> Color {
-        MenuBarFeed.palette[tints[device.id] ?? 0]
-    }
-
-    func chip(for deviceId: String) -> PhoneChip.Info? {
-        guard showsChips, let device = devices.first(where: { $0.id == deviceId }) else { return nil }
-        return PhoneChip.Info(name: MenuBarFeed.shortName(device.name), systemImage: device.deviceType.systemImageName,
-                              tint: tint(for: device))
-    }
-
-    func device(_ id: String) -> DeviceViewModel? {
-        devices.first { $0.id == id }
-    }
-}
-
 /// The newest texts and conversations, read or not, and the way to the rest.
 struct PopoverMessagesSection: View {
     let scope: PopoverScope
-    let appModel: PairfoilAppModel
-    let open: (DeviceViewModel, DeviceSection) -> Void
-    let closePopover: () -> Void
+    let menu: MenuModel
     @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
     /// The conversation whose reply field is open, if any. Kept while the
@@ -56,6 +31,8 @@ struct PopoverMessagesSection: View {
             .onChange(of: openings) { replyingTo = nil }
     }
 
+    private var appModel: PairfoilAppModel { menu.appModel }
+
     @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
         let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
@@ -66,10 +43,7 @@ struct PopoverMessagesSection: View {
                 PopoverSectionHeader(String(localized: "Messages"),
                                      detail: unread > 0 ? String(localized: "\(unread) unread") : nil,
                                      detailDot: true,
-                                     openTitle: {
-                                         closePopover()
-                                         appModel.openMessages(deviceId: devices.first?.id)
-                                     },
+                                     openTitle: { menu.openMessages(deviceId: devices.first?.id) },
                                      openHelp: String(localized: "Open Messages in the Pairfoil window"))
                 ForEach(items) { item in
                     row(item)
@@ -103,10 +77,7 @@ struct PopoverMessagesSection: View {
                 isReplying: Binding($replyingTo, is: item.id),
                 draft: Binding(get: { appModel.quickReplyDraft(deviceId: item.deviceId, threadId: threadId) },
                                set: { appModel.setQuickReplyDraft($0, deviceId: item.deviceId, threadId: threadId) }),
-                open: {
-                    closePopover()
-                    appModel.openMessages(deviceId: item.deviceId, threadId: threadId)
-                },
+                open: { menu.openMessages(deviceId: item.deviceId, threadId: threadId) },
                 send: {
                     if appModel.sendQuickReply(deviceId: item.deviceId, threadId: threadId) {
                         withAnimation(PopoverMessageRow.replyAnimation) { replyingTo = nil }
@@ -115,8 +86,7 @@ struct PopoverMessagesSection: View {
                 markRead: markRead, dismiss: dismiss)
         } else {
             PopoverMessageRow(item: item, chip: chip, open: {
-                closePopover()
-                appModel.openMessages(deviceId: item.deviceId, threadId: item.threadId)
+                menu.openMessages(deviceId: item.deviceId, threadId: item.threadId)
             }, markRead: markRead, dismiss: dismiss)
         }
     }

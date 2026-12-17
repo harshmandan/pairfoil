@@ -10,19 +10,8 @@
 import AppKit
 import SwiftUI
 
-/// What the More menu does, handed in by the popover, which knows how to
-/// open its windows and close itself.
-struct PopoverMoreActions {
-    let pairPhone: () -> Void
-    let openPairfoil: () -> Void
-    let openSettings: () -> Void
-}
-
 struct PopoverMoreMenu: View {
-    /// False with no phone paired: there's nothing to pause. A pause
-    /// already running can still be ended.
-    let canPause: Bool
-    let actions: PopoverMoreActions
+    let menu: MenuModel
     var pause = PairfoilPause.shared
     var keepAwake = KeepAwake.shared
     var updates = UpdateController.shared
@@ -41,9 +30,9 @@ struct PopoverMoreMenu: View {
             }
             pauseItems
             Divider()
-            Button("Pair a Phone…", action: actions.pairPhone)
-            Button("Open Pairfoil", action: actions.openPairfoil)
-            Button("Pairfoil Settings…", action: actions.openSettings)
+            Button("Pair a Phone…", action: menu.pairPhone)
+            Button("Open Pairfoil", action: menu.actions.openMainWindow)
+            Button("Pairfoil Settings…", action: menu.actions.openSettings)
                 .keyboardShortcut(",", modifiers: .command)
             Divider()
             Button("Quit Pairfoil") { NSApp.terminate(nil) }
@@ -66,7 +55,9 @@ struct PopoverMoreMenu: View {
     @ViewBuilder private var pauseItems: some View {
         if pause.isPaused {
             Button("Resume Notifications") { pause.resume() }
-        } else if canPause {
+        } else if menu.appModel.canPause {
+            // With no phone paired there's nothing to pause; a pause already
+            // running can still be ended.
             // The same choices as Settings › General, from one list.
             Menu("Pause Notifications") {
                 ForEach(PauseChoice.available(at: .now)) { choice in

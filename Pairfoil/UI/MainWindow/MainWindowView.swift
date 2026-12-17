@@ -169,6 +169,11 @@ struct MainWindowView: View {
                 section: device.isConnected ? route.section : .overview,
                 onSelectSection: { appModel.show($0, of: device.id) }
             )
+            // Each phone's page starts afresh: kept, one phone's half-written
+            // message showed under the other, and Photos never listed the
+            // second phone. What should last (the section, the open
+            // conversation, saved drafts) is in the models, by phone.
+            .id(device.id)
         } else if !appModel.hasPairedPhone {
             // Also with phones nearby: its Add Phone… lists them, and it's
             // where the window goes back to once the last is unpaired.

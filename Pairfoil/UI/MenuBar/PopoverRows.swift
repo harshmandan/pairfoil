@@ -65,13 +65,14 @@ struct PopoverMessageRow: View {
                                                                      unreadCount: item.isUnread ? 1 : 0,
                                                                      snippet: item.snippet),
                        accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
-                       alignment: .top,
                        // Room for the hover pills under two lines of text.
                        verticalPadding: 8,
                        action: open) {
-                HStack(alignment: .top, spacing: 10) {
-                    InitialsAvatar(name: item.title, size: PopoverMetrics.iconSize, photo: item.photo,
-                                   isSenderID: item.isSenderID)
+                // As the glass cards: the sender with the Messages badge,
+                // centred beside the text.
+                HStack(alignment: .center, spacing: 10) {
+                    GlassAvatarView(avatar: .contact(name: item.title, photo: item.photo, isSenderID: item.isSenderID),
+                                    badge: .messages, size: PopoverMetrics.iconSize)
                     VStack(alignment: .leading, spacing: 1) {
                         RowTitleLine(title: item.title, date: item.date, chip: chip)
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -202,13 +203,13 @@ struct PopoverNotificationRow: View {
             PopoverRow(focusID: "notification-\(item.id)",
                        accessibilityLabel: [item.displayTitle, subtitle].filter { !$0.isEmpty }.joined(separator: ", "),
                        accessibilityValue: item.date.formatted(date: .omitted, time: .shortened),
-                       alignment: item.code == nil ? .center : .top,
                        verticalPadding: 8,
                        action: open) {
-                // Centred beside two lines; at the top once a code button
-                // makes the row taller.
-                HStack(alignment: item.code == nil ? .center : .top, spacing: 10) {
-                    AppGlyphIcon(appName: item.appName, glyph: glyph, picture: picture)
+                // As the glass cards: the sender's picture with the app's
+                // badge, or the app's own icon when no one sent it.
+                HStack(alignment: .center, spacing: 10) {
+                    GlassAvatarView(avatar: GlassMenuFeed.avatar(for: item, glyph: glyph, picture: picture),
+                                    badge: .app(name: item.appName, glyph: glyph), size: PopoverMetrics.iconSize)
                     VStack(alignment: .leading, spacing: 1) {
                         // The × takes the time's place on hover, at the top right.
                         RowTitleLine(title: item.displayTitle, date: item.date, chip: chip, hidesDate: showsDismiss)

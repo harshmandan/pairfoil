@@ -54,6 +54,9 @@ nonisolated struct RCSChat: Codable, Equatable, Sendable {
     /// The phone notification the chat last came from, so its going away
     /// (read or dismissed on the phone) can mark the chat read.
     var notificationId: String?
+    /// When the phone took that notification down; nil while it shows.
+    /// Optional, as the ones above are, so files saved before it still read.
+    var removedAt: Date?
 
     var lastDate: Date { messages.last?.date ?? .distantPast }
 }
@@ -153,12 +156,15 @@ nonisolated enum RCSNotifications {
 
     /// Whether a line is the phone owner's own message. KDE's own label for
     /// it in English; in a person's chat, any sender but that person (the
-    /// phone names the owner "You" or by their own name); in any chat, a
-    /// text just sent from this Mac.
-    static func isOwn(_ line: RCSLine, chatTitle: String, isGroup: Bool, recentlySent: [String]) -> Bool {
+    /// phone names the owner "You" or by their own name); in a group, from a
+    /// name not known to be someone else's (`others`, lowercased), a text
+    /// just sent from this Mac. Someone known can send the same words back.
+    static func isOwn(_ line: RCSLine, chatTitle: String, isGroup: Bool, recentlySent: [String],
+                      others: Set<String> = []) -> Bool {
         let sender = line.sender.trimmingCharacters(in: .whitespaces)
         if ownSenderNames.contains(sender.lowercased()) { return true }
-        if !isGroup, !sender.isEmpty, sender.caseInsensitiveCompare(chatTitle) != .orderedSame { return true }
+        if !isGroup, !sender.isEmpty { return sender.caseInsensitiveCompare(chatTitle) != .orderedSame }
+        if others.contains(sender.lowercased()) { return false }
         return recentlySent.contains(normalized(line.content))
     }
 
@@ -185,24 +191,46 @@ nonisolated enum RCSNotifications {
     /// from the notification for the same text.
     static let matchWindow: TimeInterval = 120
 
+    /// An app can take a notification down and put the same one up again at
+    /// once. Within this long, the same lines are that, not a new message.
+    static let repostWindow: TimeInterval = 2
+
     /// The chat after an update: the lines not seen before added, the phone
     /// owner's own lines as sent (unless sent from here and already shown).
-    static func applying(_ update: RCSChatUpdate, to existing: RCSChat?) -> RCSChat {
+    /// `now` is when it arrived.
+    static func applying(_ update: RCSChatUpdate, to existing: RCSChat?, now: Date = .now) -> RCSChat {
         var chat = existing ?? RCSChat(key: update.key, title: update.title, isGroup: update.isGroup)
         chat.title = update.title
         chat.notificationId = update.notificationId
-        let fresh = update.lines.dropFirst(overlap(seen: chat.lastLines, incoming: update.lines))
+        var fresh = update.lines.dropFirst(overlap(seen: chat.lastLines, incoming: update.lines))
+        // Seen before, every line, but the notification that showed them was
+        // taken down, so this one was put up for something new: the same
+        // words again. A resend after reconnecting isn't this: the phone
+        // only resends what it never took down.
+        if fresh.isEmpty, let removedAt = chat.removedAt, now.timeIntervalSince(removedAt) >= repostWindow {
+            fresh = update.lines.suffix(1).filter {
+                !isOwn($0, chatTitle: chat.title, isGroup: chat.isGroup, recentlySent: [])
+            }[...]
+        }
+        chat.removedAt = nil
         chat.lastLines = update.lines
 
         // Sent from here lately, and not yet seen coming back.
         var unechoed = chat.messages.filter {
             $0.isOutgoing && abs($0.date.timeIntervalSince(update.date)) <= matchWindow * 5
         }.map { normalized($0.body) }
+        // Who is known to be someone else: whoever has written here, and,
+        // once the phone has called its owner by a name known here, everyone
+        // with another name.
+        var others = Set(chat.messages.compactMap { $0.isOutgoing ? nil : $0.sender?.lowercased() })
+        let names = Set(update.lines.map { $0.sender.trimmingCharacters(in: .whitespaces).lowercased() })
+        if !names.isDisjoint(with: ownSenderNames) { others.formUnion(names.subtracting(ownSenderNames)) }
+        others.remove("")
         var date = update.date
         for line in fresh {
             // Kept in order: the lines share one post time.
             if let last = chat.messages.last?.date, date <= last { date = last.addingTimeInterval(0.001) }
-            if isOwn(line, chatTitle: chat.title, isGroup: chat.isGroup, recentlySent: unechoed) {
+            if isOwn(line, chatTitle: chat.title, isGroup: chat.isGroup, recentlySent: unechoed, others: others) {
                 if let index = unechoed.firstIndex(of: normalized(line.content)) {
                     // The phone showing a reply sent from here: already shown.
                     unechoed.remove(at: index)
@@ -213,6 +241,7 @@ nonisolated enum RCSNotifications {
                 let sender = line.sender.trimmingCharacters(in: .whitespaces)
                 chat.messages.append(RCSMessage(sender: sender.isEmpty ? nil : sender, body: line.content,
                                                 date: date, isOutgoing: false, read: false))
+                if !sender.isEmpty { others.insert(sender.lowercased()) }
             }
             date = date.addingTimeInterval(0.001)
         }

@@ -41,26 +41,45 @@ enum SMSNotificationMatcher {
     /// none or more than one fits: then Messages opens on its list instead
     /// of on the wrong conversation.
     static func threadId(title: String, text: String, threads: [SMSConversation], contacts: ContactBook) -> Int64? {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !threads.isEmpty else { return nil }
+        Index(threads, contacts: contacts).threadId(title: title, text: text)
+    }
 
-        // A number, however it's written.
-        if ContactBook.isPhoneNumber(title) {
-            let matches = threads.filter { $0.addresses.count == 1 && ContactBook.isSameNumber($0.addresses[0], title) }
-            if let found = unique(matches, text: text) { return found }
-        }
+    /// One phone's threads by who they're with, so that several titles can be
+    /// looked up with each thread's contact found only once.
+    struct Index {
+        /// One-to-one threads by the end of their number.
+        private var byNumber: [String: [SMSConversation]] = [:]
+        private var byName: [String: [SMSConversation]] = [:]
 
-        // A name: the contact's, the business's, or the address itself.
-        let matches = threads.filter { thread in
-            let names = DeviceViewModel.unique(thread.addresses).map { address in
-                DeviceViewModel.businessName(address) ?? contacts.contact(for: address)?.name ?? address
+        init(_ threads: [SMSConversation], contacts: ContactBook) {
+            for thread in threads {
+                // The contact's name, the business's, or the address itself.
+                let names = DeviceViewModel.unique(thread.addresses).map { address in
+                    DeviceViewModel.businessName(address) ?? contacts.contact(for: address)?.name ?? address
+                }
+                let joined = Self.fold(names.joined(separator: ", "))
+                byName[joined, default: []].append(thread)
+                guard thread.addresses.count == 1 else { continue }
+                let address = Self.fold(thread.addresses[0].trimmingCharacters(in: .whitespaces))
+                if address != joined { byName[address, default: []].append(thread) }
+                if let key = ContactBook.indexKey(for: thread.addresses[0]) { byNumber[key, default: []].append(thread) }
             }
-            if names.joined(separator: ", ").caseInsensitiveCompare(title) == .orderedSame { return true }
-            return thread.addresses.count == 1
-                && thread.addresses[0].trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(title) == .orderedSame
         }
-        return unique(matches, text: text)
+
+        private static func fold(_ name: String) -> String { name.folding(options: .caseInsensitive, locale: nil) }
+
+        /// The conversation, or nil when none or more than one fits.
+        func threadId(title: String, text: String) -> Int64? {
+            let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { return nil }
+            // A number, however it's written.
+            if let key = ContactBook.indexKey(for: title) {
+                let matches = (byNumber[key] ?? []).filter { ContactBook.isSameNumber($0.addresses[0], title) }
+                if let found = SMSNotificationMatcher.unique(matches, text: text) { return found }
+            }
+            return SMSNotificationMatcher.unique(byName[Self.fold(title)] ?? [], text: text)
+        }
     }
 
     /// The one thread among `candidates`, or, when several fit, the one

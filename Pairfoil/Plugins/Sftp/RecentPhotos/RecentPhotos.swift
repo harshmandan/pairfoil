@@ -270,7 +270,7 @@ final class RecentPhotos {
     }
 
     func copy(_ photo: PhonePhoto, on deviceId: String) {
-        withFile(photo, on: deviceId) { url in Self.writeToPasteboard([(photo, url)]) }
+        withFile(photo, on: deviceId) { url in await Self.writeToPasteboard([(photo, url)]) }
     }
 
     func save(_ photo: PhonePhoto, on deviceId: String) {
@@ -296,22 +296,30 @@ final class RecentPhotos {
 
     /// Puts photos on the clipboard: as files for Finder and Mail, and a
     /// single photo also as a picture for apps that take one.
-    static func writeToPasteboard(_ photos: [(photo: PhonePhoto, url: URL)]) {
-        let items = photos.map { photo, url in
+    static func writeToPasteboard(_ photos: [(photo: PhonePhoto, url: URL)]) async {
+        var picture: [(type: UTType, data: Data)] = []
+        if photos.count == 1, let (photo, url) = photos.first, !photo.isVideo {
+            picture = await Task.detached { pictureData(of: photo, at: url) }.value
+        }
+        let items = photos.map { _, url in
             let item = NSPasteboardItem()
             item.setString(url.absoluteString, forType: .fileURL)
-            if photos.count == 1, !photo.isVideo, let data = try? Data(contentsOf: url) {
-                item.setData(data, forType: NSPasteboard.PasteboardType(photo.contentType.identifier))
-                // Apps that don't read HEIC or WebP read TIFF.
-                if !photo.contentType.conforms(to: .jpeg) && !photo.contentType.conforms(to: .png),
-                   let tiff = NSImage(data: data)?.tiffRepresentation {
-                    item.setData(tiff, forType: .tiff)
-                }
-            }
+            for (type, data) in picture { item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) }
             return item
         }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects(items)
+    }
+
+    /// The photo as a picture for the clipboard: its own bytes, and a TIFF
+    /// for apps that don't read HEIC or WebP. Off the main thread: making
+    /// the TIFF decodes the whole photo.
+    nonisolated static func pictureData(of photo: PhonePhoto, at url: URL) -> [(type: UTType, data: Data)] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        let type = photo.contentType
+        guard !type.conforms(to: .jpeg), !type.conforms(to: .png),
+              let tiff = NSImage(data: data)?.tiffRepresentation else { return [(type, data)] }
+        return [(type, data), (.tiff, tiff)]
     }
 
     /// Saves copies where received files go (Settings › Files), dated as

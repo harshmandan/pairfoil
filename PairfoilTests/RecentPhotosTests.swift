@@ -162,6 +162,26 @@ struct RecentPhotosTests {
         #expect(await source.listings == [camera, camera])
     }
 
+    // MARK: - Copying
+
+    @Test func copiesATIFFOnlyOfPicturesOtherAppsMayNotRead() throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("picture")
+        let data = try cameraJPEG(width: 64, height: 48)
+        try data.write(to: url)
+        func types(_ name: String) -> [UTType] {
+            RecentPhotos.pictureData(of: PhonePhoto(path: "/p/\(name)", size: 1, modified: Date()), at: url).map(\.type)
+        }
+        #expect(types("a.jpg") == [.jpeg])
+        #expect(types("a.png") == [.png])
+        #expect(types("a.heic") == [.heic, .tiff])
+        #expect(RecentPhotos.pictureData(of: PhonePhoto(path: "/p/a.heic", size: 1, modified: Date()), at: url).first?.data == data)
+        #expect(RecentPhotos.pictureData(of: PhonePhoto(path: "/p/a.jpg", size: 1, modified: Date()),
+                                         at: root.appendingPathComponent("gone")).isEmpty)
+    }
+
     // MARK: - Thumbnails
 
     @Test func findsTheEXIFThumbnailInTheFirstBytes() throws {

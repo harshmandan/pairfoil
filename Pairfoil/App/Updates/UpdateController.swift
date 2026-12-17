@@ -24,6 +24,8 @@ final class UpdateController {
         case upToDate
         case available(AvailableRelease)
         case installing(AvailableRelease, UpdateInstaller.Phase)
+        /// In place, and used from the next launch: the user chose not to quit.
+        case installed(AvailableRelease)
         case failed(String)
     }
 
@@ -91,7 +93,8 @@ final class UpdateController {
     }
 
     private func check(userInitiated: Bool) async {
-        if case .installing = state { return }
+        // The app on disk is already newer than the one running.
+        if isInstallingOrInstalled { return }
         if userInitiated { state = .checking }
 
         let release: AvailableRelease?
@@ -103,6 +106,8 @@ final class UpdateController {
             return
         }
 
+        // An install can have started while the answer was on its way.
+        if isInstallingOrInstalled { return }
         lastChecked = Date()
         UserDefaults.standard.set(lastChecked, forKey: Self.lastCheckedKey)
 
@@ -152,8 +157,9 @@ final class UpdateController {
                         self.state = .installing(release, phase)
                     }
                 }
-                Relauncher.relaunchAfterExit(installer.bundleURL)
-                NSApp.terminate(nil)
+                // Cancelled too late to leave the old one: don't quit on
+                // someone who just said no.
+                if Task.isCancelled { self?.state = .installed(release) } else { self?.relaunch() }
             } catch is CancellationError {
                 self?.state = .available(release)
             } catch {
@@ -166,6 +172,42 @@ final class UpdateController {
 
     func cancelInstall() {
         installation?.cancel()
+    }
+
+    /// Quits, and opens the new version once this one is gone. Quitting can
+    /// be refused (files still going to a phone's drive, then Don't Quit):
+    /// then the window says the new version is ready, and nothing is left
+    /// waiting to open Pairfoil after a later quit.
+    func relaunch() {
+        let release: AvailableRelease
+        switch state {
+        case .installing(let installing, _): release = installing
+        case .installed(let installed): release = installed
+        default: return
+        }
+        // From the run loop, not this task: asking about the files runs a
+        // modal alert, and the main actor does nothing else until a task
+        // that's on it returns, so the alert couldn't end by itself.
+        RunLoop.main.perform(inModes: [.common]) {
+            MainActor.assumeIsolated {
+                let bundleURL = UpdateInstaller.standard.bundleURL
+                // Sent only once it's certain Pairfoil quits.
+                let observer = NotificationCenter.default.addObserver(
+                    forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+                ) { _ in Relauncher.relaunchAfterExit(bundleURL) }
+                NSApp.terminate(nil)
+                // Still here: it was refused.
+                NotificationCenter.default.removeObserver(observer)
+                self.state = .installed(release)
+            }
+        }
+    }
+
+    private var isInstallingOrInstalled: Bool {
+        switch state {
+        case .installing, .installed: true
+        default: false
+        }
     }
 
     /// Stops the notification for this version; Check for Updates still offers it.
@@ -189,7 +231,7 @@ final class UpdateController {
     func openReleasePage() {
         let url: URL
         switch state {
-        case .available(let release), .installing(let release, _): url = release.pageURL
+        case .available(let release), .installing(let release, _), .installed(let release): url = release.pageURL
         default: url = availableRelease?.pageURL ?? ReleaseFeed.releasesPage
         }
         NSWorkspace.shared.open(url)
@@ -199,7 +241,7 @@ final class UpdateController {
 
     /// Opens Software Update, with the available release if one is known.
     func showWindow() {
-        if case .installing = state {} else if let availableRelease, state == .idle || state == .upToDate {
+        if let availableRelease, state == .idle || state == .upToDate {
             state = .available(availableRelease)
         }
 
@@ -225,7 +267,7 @@ final class UpdateController {
 
     func closeWindow() {
         window?.close()
-        if case .installing = state { return }
+        if isInstallingOrInstalled { return }
         state = .idle
     }
 }

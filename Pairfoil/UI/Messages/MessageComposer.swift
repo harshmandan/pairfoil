@@ -180,7 +180,8 @@ struct MessageComposer: View {
         }
         .onChange(of: draft) {
             MessageDrafts.set(draft, for: draftKey)
-            problem = nil
+            // Why the last try failed. A problem with files stays until they change.
+            if isRCSReply { problem = nil }
         }
         // An `sms:` link put text in this draft while it was showing.
         .onChange(of: device.messages.prefillRevision) {

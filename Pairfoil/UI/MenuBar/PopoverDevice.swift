@@ -105,8 +105,7 @@ struct PopoverPhoneHeader: View {
                 // At the trailing edge: the stats on their own, or the
                 // one ring that holds them.
                 if showsRing {
-                    GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
-                                    signal: device.signalStrength, size: 32)
+                    GlassStatusRing(device: device, size: 32)
                 } else {
                     PhoneMeters(items: device.popoverMeters)
                 }

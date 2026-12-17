@@ -67,7 +67,7 @@ enum DeviceStatusItem: Hashable {
     var tint: Color {
         switch self {
         case .connection: .green
-        case .battery(let percent, let charging): charging ? .green : (percent < 20 ? .red : .secondary)
+        case .battery(let percent, let charging): charging ? .green : (LowBattery.isLow(percent, charging: charging) ? .red : .secondary)
         // Indigo, as Focus is drawn in the menu bar and on the phone.
         case .doNotDisturb: .indigo
         case .network, .lastSeen, .note: .secondary

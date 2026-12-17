@@ -310,8 +310,7 @@ struct GlassStatusCard: View {
             Button(action: open) {
                 HStack(spacing: 10) {
                     if statusStyle == .ring, device.isConnected {
-                        GlassStatusRing(battery: device.batteryPercent, isCharging: device.isCharging,
-                                        signal: device.signalStrength, size: 40)
+                        GlassStatusRing(device: device, size: 40)
                     } else {
                         GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 40)
                     }

@@ -163,8 +163,6 @@ final class MacRinger {
         preview?.stop()
         preview = nil
     }
-
-    var isPreviewing: Bool { preview != nil }
 }
 
 struct RingingView: View {

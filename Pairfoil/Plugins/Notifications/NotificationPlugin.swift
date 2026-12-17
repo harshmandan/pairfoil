@@ -57,11 +57,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     }
 
     private static let replyAction = "PAIRFOIL_REPLY_ACTION"
-    private static let dismissAction = "PAIRFOIL_DISMISS_ACTION"
     private static let pairAcceptAction = "PAIRFOIL_PAIR_ACCEPT_ACTION"
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
-    private static let muteAppAction = "PAIRFOIL_MUTE_APP_ACTION"
     private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
@@ -326,24 +324,21 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     // MARK: - Muted apps
 
-    /// Stops banners and sounds for this notification's app from this phone.
+    /// Stops banners and sounds for this notification's app from this phone,
+    /// and clears the banners it already left in Notification Center; its
+    /// notifications stay in the list.
     func muteApp(of notification: PhoneNotification) {
-        muteApp(key: notification.glyphKey, name: notification.appName, deviceId: notification.deviceId)
-    }
-
-    func unmuteApp(of notification: PhoneNotification) {
-        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
-    }
-
-    /// Mutes the app and clears the banners it already left in
-    /// Notification Center; its notifications stay in the list.
-    private func muteApp(key: String, name: String, deviceId: String) {
-        preferences.mute(key: key, name: name, deviceId: deviceId)
+        let key = notification.glyphKey, deviceId = notification.deviceId
+        preferences.mute(key: key, name: notification.appName, deviceId: deviceId)
         let banners = (notifications[deviceId] ?? [])
             .filter { $0.glyphKey == key }
             .map { Self.identifier(deviceId: deviceId, id: $0.id) }
         if !banners.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: banners) }
-        PairfoilLog("[NotificationPlugin] Muted \(name) on this Mac")
+        PairfoilLog("[NotificationPlugin] Muted \(notification.appName) on this Mac")
+    }
+
+    func unmuteApp(of notification: PhoneNotification) {
+        preferences.unmute(key: notification.glyphKey, deviceId: notification.deviceId)
     }
 
     // MARK: - Filters
@@ -665,8 +660,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             "text": item.text,
             "replyId": item.replyId ?? "",
             "code": item.code ?? "",
-            // What Mute This App mutes, as the Notifications pane names it.
-            "appKey": item.glyphKey,
         ]
         if let code = item.code {
             content.subtitle = UserDefaults.standard.bool(forKey: OneTimeCode.autoCopyKey)
@@ -776,14 +769,6 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             }
         }
 
-        // Muting is this Mac's own setting, so it needs no connection either.
-        if response.actionIdentifier == Self.muteAppAction {
-            if let deviceId = userInfo["deviceId"] as? String, let key = userInfo["appKey"] as? String {
-                muteApp(key: key, name: userInfo["appName"] as? String ?? key, deviceId: deviceId)
-            }
-            return
-        }
-
         // Copying needs no connection: the code is in the notification.
         if response.actionIdentifier == Self.copyCodeAction {
             if let code = userInfo["code"] as? String, !code.isEmpty {
@@ -844,11 +829,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         if let textResponse = response as? UNTextInputNotificationResponse,
            let replyId = userInfo["replyId"] as? String, !replyId.isEmpty {
             sendReply(replyId: replyId, text: textResponse.userText, deviceId: deviceId, over: connection)
-        } else if response.actionIdentifier == Self.dismissAction
-                    || response.actionIdentifier == UNNotificationDismissActionIdentifier,
+        } else if response.actionIdentifier == UNNotificationDismissActionIdentifier,
                   let notifId = userInfo["notifId"] as? String {
             dismiss(id: notifId, deviceId: deviceId, over: connection)
-            PairfoilLog("[NotificationPlugin] Sent dismiss request for \(notifId)")
+            // Not the ID: apps put names and chats in it.
+            PairfoilLog("[NotificationPlugin] Sent dismiss request to \(deviceId)")
         }
     }
 

@@ -233,7 +233,9 @@ struct PopoverTransferSection: View {
                                      link: String(localized: "Show All"),
                                      linkHelp: String(localized: "Open transfers in the Pairfoil window"),
                                      action: { open(.files) })
-                PopoverRow(focusID: "transfer",
+                // Named by its phone: with two phones sending, rows of one name
+                // kept the arrow keys on the first.
+                PopoverRow(focusID: "transfer-\(device.id)",
                            accessibilityLabel: transfer.filename,
                            accessibilityValue: transfer.progress.formatted(.percent.precision(.fractionLength(0)))) {
                     open(.files)

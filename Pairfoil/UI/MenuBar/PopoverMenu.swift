@@ -399,6 +399,16 @@ extension MenuRow where Trailing == EmptyView {
 enum PopoverFocus: Hashable {
     case popover
     case row(String)
+
+    /// The row an arrow key moves to: the next or previous one, from the top
+    /// or bottom if none is highlighted, wrapping around as a menu does.
+    func moved(by step: Int, in rows: [String]) -> PopoverFocus? {
+        guard !rows.isEmpty else { return nil }
+        var current: Int?
+        if case .row(let id) = self { current = rows.firstIndex(of: id) }
+        let next = current.map { ($0 + step + rows.count) % rows.count } ?? (step > 0 ? 0 : rows.count - 1)
+        return .row(rows[next])
+    }
 }
 
 extension EnvironmentValues {

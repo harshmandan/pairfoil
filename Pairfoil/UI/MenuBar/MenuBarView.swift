@@ -325,16 +325,11 @@ struct MenuBarView: View {
         if appModel.primaryDevice == nil, appModel.identityProblem == nil { appModel.lookForPhones() }
     }
 
-    /// Moves the highlight to the next or previous row, from the top or
-    /// bottom if none is highlighted, wrapping around as a menu does.
-    /// Arrow keys meant for a reply field, or anything else that has
-    /// focus, are left alone.
+    /// Moves the highlight. Arrow keys meant for a reply field, or anything
+    /// else that has focus, are left alone.
     private func moveFocus(by step: Int) -> KeyPress.Result {
-        guard let focus, !rowOrder.isEmpty else { return .ignored }
-        var current: Int?
-        if case .row(let title) = focus { current = rowOrder.firstIndex(of: title) }
-        let next = current.map { ($0 + step + rowOrder.count) % rowOrder.count } ?? (step > 0 ? 0 : rowOrder.count - 1)
-        self.focus = .row(rowOrder[next])
+        guard let next = focus?.moved(by: step, in: rowOrder) else { return .ignored }
+        focus = next
         return .handled
     }
 

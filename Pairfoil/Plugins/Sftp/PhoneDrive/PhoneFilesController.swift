@@ -37,7 +37,7 @@ final class PhoneFilesController {
     var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledKey)
-            Task { await syncMounts() }
+            syncMounts()
         }
     }
 
@@ -107,6 +107,21 @@ final class PhoneFilesController {
     private var ejectCheck: Task<Void, Never>?
     private var started = false
 
+    /// Drives that are out of Finder but still finishing uploads.
+    private var closing: [String: PhoneMount] = [:]
+    /// The names of the drives that are mounted, mounting or closing.
+    private var driveNames: [String: String] = [:]
+    /// Unpaired phones whose files on the Mac go once their drive has stopped.
+    private var forgetting: [String: DeviceStorage] = [:]
+    /// Mounts and unmounts each phone's drive, one step at a time.
+    @ObservationIgnored
+    private lazy var drives = DriveSteps(
+        next: { [unowned self] in nextStep(for: $0) },
+        perform: { [unowned self] in await perform($0, for: $1) })
+    /// How long a drive that's taken away may go on sending what was copied
+    /// to it. Nothing waits for it but the next mount of the same phone.
+    private static let finishLimit: Duration = .seconds(180)
+
     private var sleepObserver: NSObjectProtocol?
 
     private init() {
@@ -145,7 +160,9 @@ final class PhoneFilesController {
         PhoneMount.cleanUpStaleMounts()
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                for mount in PhoneFilesController.shared.mounts.values { mount.unmountNow() }
+                let files = PhoneFilesController.shared
+                // One that's closing may not be out of Finder yet.
+                for mount in Array(files.mounts.values) + Array(files.closing.values) { mount.unmountNow() }
             }
         }
         // Notice a drive ejected in Finder (or by anything else), so Pairfoil
@@ -177,26 +194,23 @@ final class PhoneFilesController {
             PairfoilLog("[Files] \(mount.name) was ejected")
             mounts.removeValue(forKey: deviceId)
             mountedDevices.remove(deviceId)
-            uploadingCount[deviceId] = nil
             ejectedDevices.insert(deviceId)
-            Task {
-                await mount.stopAfterEject()
-                if let router = routers[deviceId] { await router.close() }
-            }
+            closing[deviceId] = mount
+            drives.update(deviceId)
         }
     }
 
     /// Ejects the phone's drive; it stays ejected until mounted again or the phone reconnects.
     func eject(_ deviceId: String) {
         ejectedDevices.insert(deviceId)
-        Task { await unmount(deviceId) }
+        drives.update(deviceId)
     }
 
     /// Mounts the phone's drive again, e.g. after it was ejected in Finder.
     func mountAgain(_ deviceId: String) {
         ejectedDevices.remove(deviceId)
         mountError[deviceId] = nil
-        Task { await mount(deviceId) }
+        drives.update(deviceId)
     }
 
     // MARK: - Settings per phone
@@ -217,7 +231,7 @@ final class PhoneFilesController {
         UserDefaults.standard.set(shows, forKey: "pairfoil_files_finder_\(deviceId)")
         finderRevision += 1
         if shows { ejectedDevices.remove(deviceId) }
-        Task { await syncMounts() }
+        syncMounts()
     }
 
     func method(for deviceId: String) -> PhoneFilesMethod {
@@ -289,11 +303,11 @@ final class PhoneFilesController {
         for deviceId in newConnected { disconnectedAt[deviceId] = nil }
         paired = newPaired
         connected = newConnected
-        Task { await syncMounts() }
+        syncMounts()
     }
 
     /// The phone was unpaired (PairfoilService.forgetDevice): its drive is
-    /// unmounted and its file session closed now, not when the device list
+    /// unmounted and its file session closed now, without waiting for uploads, not when the device list
     /// next changes, and what's kept for it on disk goes once its server has
     /// stopped writing there. Its settings are in the defaults, which the
     /// service clears.
@@ -306,38 +320,58 @@ final class PhoneFilesController {
         mountError[deviceId] = nil
         mountedDevices.remove(deviceId)
         uploadingCount[deviceId] = nil
-        let mount = mounts.removeValue(forKey: deviceId)
-        let router = routers.removeValue(forKey: deviceId)
-        Task {
-            if let mount { await mount.unmount() }
-            await router?.close()
-            try? FileManager.default.removeItem(at: storage.finderMetadataRoot
-                .appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true))
-            try? FileManager.default.removeItem(at: storage.driveStaging(for: deviceId))
-        }
+        // A drive closes its session itself, once its uploads have cleaned up.
+        let hasDrive = mounts[deviceId] != nil || closing[deviceId] != nil || mountingDevices.contains(deviceId)
+        if let router = routers.removeValue(forKey: deviceId), !hasDrive { Task { await router.close() } }
+        forgetting[deviceId] = storage
+        drives.update(deviceId)
     }
 
     /// Mounts connected, paired phones and unmounts the rest.
-    private func syncMounts() async {
-        // A drive that's already mounted outlives a short disconnect.
-        let lingering = Set(disconnectedAt.compactMap { deviceId, date in
-            mounts[deviceId] != nil && Date.now.timeIntervalSince(date) < Self.reconnectGrace ? deviceId : nil
-        })
-        let wanted = Self.wantedMounts(isEnabled: isEnabled, connected: connected.union(lingering), paired: Set(paired.keys),
-                                       ejected: ejectedDevices, filesOff: filesOff,
-                                       notInFinder: Set(paired.keys.filter { !showsInFinder($0) }))
+    private func syncMounts() {
+        let lingering = lingeringDevices()
         if !lingering.isEmpty {
             Task {
                 try? await Task.sleep(for: .seconds(Self.reconnectGrace))
-                await syncMounts()
+                syncMounts()
             }
         }
-        for deviceId in Array(mounts.keys) where !wanted.contains(deviceId) || mounts[deviceId]?.name != PhoneMount.mountName(paired[deviceId]) {
-            await unmount(deviceId)
+        for deviceId in wantedDevices().union(mounts.keys) { drives.update(deviceId) }
+    }
+
+    /// A drive that's already mounted outlives a short disconnect.
+    private func lingeringDevices() -> Set<String> {
+        Set(disconnectedAt.compactMap { deviceId, date in
+            mounts[deviceId] != nil && Date.now.timeIntervalSince(date) < Self.reconnectGrace ? deviceId : nil
+        })
+    }
+
+    private func wantedDevices() -> Set<String> {
+        Self.wantedMounts(isEnabled: isEnabled, connected: connected.union(lingeringDevices()), paired: Set(paired.keys),
+                          ejected: ejectedDevices, filesOff: filesOff,
+                          notInFinder: Set(paired.keys.filter { !showsInFinder($0) }))
+    }
+
+    /// What the phone's drive needs now, if anything.
+    private func nextStep(for deviceId: String) -> DriveSteps.Step? {
+        if closing[deviceId] != nil { return .close }
+        let isWanted = forgetting[deviceId] == nil && wantedDevices().contains(deviceId)
+        if let mount = mounts[deviceId] {
+            // A phone that was renamed gets a drive with its new name.
+            return isWanted && PhoneMount.mountName(mount.phoneName) == PhoneMount.mountName(paired[deviceId]) ? nil : .unmount
         }
-        for deviceId in wanted where mounts[deviceId] == nil {
-            await mount(deviceId)
+        if forgetting[deviceId] != nil { return .forget }
+        return isWanted ? .mount : nil
+    }
+
+    private func perform(_ step: DriveSteps.Step, for deviceId: String) async -> Bool {
+        switch step {
+        case .mount: return await mount(deviceId)
+        case .unmount: await unmount(deviceId)
+        case .close: await finishAndClose(deviceId)
+        case .forget: await removeFiles(of: deviceId)
         }
+        return true
     }
 
     /// The phones that should have a drive: connected (or just gone) and
@@ -361,38 +395,58 @@ final class PhoneFilesController {
         return router
     }
 
-    private func mount(_ deviceId: String) async {
-        guard !mountingDevices.contains(deviceId), mounts[deviceId] == nil, isAllowed(deviceId),
-              let name = paired[deviceId] else { return }
+    private func mount(_ deviceId: String) async -> Bool {
+        guard let name = paired[deviceId] else { return false }
         mountingDevices.insert(deviceId)
         defer { mountingDevices.remove(deviceId) }
 
-        let mount = PhoneMount(deviceId: deviceId, name: name, router: router(for: deviceId))
+        let driveName = PhoneMount.driveName(for: deviceId, paired: paired, inUse: Set(driveNames.values))
+        driveNames[deviceId] = driveName
+        let mount = PhoneMount(deviceId: deviceId, phoneName: name, driveName: driveName, router: router(for: deviceId))
         await mount.observeUploads { event in
-            Task { @MainActor in PhoneFilesController.shared.uploadEvent(event, deviceId: deviceId, drive: name) }
+            Task { @MainActor in PhoneFilesController.shared.uploadEvent(event, deviceId: deviceId, drive: driveName) }
         }
         do {
             try await mount.mount()
-            // Unpaired while it was mounting: it isn't wanted any more.
-            guard paired[deviceId] != nil else {
-                await mount.unmount()
-                return
-            }
-            mounts[deviceId] = mount
-            mountedDevices.insert(deviceId)
-            mountError[deviceId] = nil
         } catch {
+            driveNames[deviceId] = nil
             PairfoilLog("[Files] \(error.localizedDescription)")
-            mountError[deviceId] = error.localizedDescription
+            if paired[deviceId] != nil { mountError[deviceId] = error.localizedDescription }
+            return false
         }
+        // It may not be wanted any more: unpaired, ejected or turned off
+        // while it was mounting. The next step then unmounts it again.
+        mounts[deviceId] = mount
+        mountedDevices.insert(deviceId)
+        mountError[deviceId] = nil
+        // Disconnected meanwhile: starts the wait for it to come back.
+        if !connected.contains(deviceId) { syncMounts() }
+        return true
     }
 
     private func unmount(_ deviceId: String) async {
         guard let mount = mounts.removeValue(forKey: deviceId) else { return }
         mountedDevices.remove(deviceId)
-        uploadingCount[deviceId] = nil
+        closing[deviceId] = mount
         await mount.unmount()
-        if let router = routers[deviceId] { await router.close() }
+    }
+
+    /// Lets a drive that's out of Finder finish its uploads, then stops it.
+    private func finishAndClose(_ deviceId: String) async {
+        guard let mount = closing[deviceId] else { return }
+        await mount.close(finishingFor: Self.finishLimit) {
+            await PhoneFilesController.shared.connected.contains(deviceId)
+        }
+        closing[deviceId] = nil
+        driveNames[deviceId] = nil
+        uploadingCount[deviceId] = nil
+    }
+
+    private func removeFiles(of deviceId: String) async {
+        guard let storage = forgetting.removeValue(forKey: deviceId) else { return }
+        try? FileManager.default.removeItem(at: storage.finderMetadataRoot
+            .appendingPathComponent(DeviceStorage.folderName(for: deviceId), isDirectory: true))
+        try? FileManager.default.removeItem(at: storage.driveStaging(for: deviceId))
     }
 
     private func uploadEvent(_ event: PhoneNFSServer.UploadEvent, deviceId: String, drive: String) {
@@ -427,7 +481,8 @@ final class PhoneFilesController {
     /// is lost), so while files are still going it asks first, and quits by
     /// itself once they're done.
     func shouldTerminate() -> NSApplication.TerminateReply {
-        let busy = mounts.filter { (uploadingCount[$0.key] ?? 0) > 0 }
+        // An ejected drive may still be finishing its files.
+        let busy = mounts.merging(closing) { mounted, _ in mounted }.filter { (uploadingCount[$0.key] ?? 0) > 0 }
         guard !busy.isEmpty else { return .terminateNow }
         let files = busy.keys.reduce(0) { $0 + (uploadingCount[$1] ?? 0) }
         let drives = busy.values.map(\.name).sorted().formatted(.list(type: .and))
@@ -452,8 +507,7 @@ final class PhoneFilesController {
             finishing.cancel()
             return .terminateNow
         default:
-            // Carries on as before; the uploads finish without waiting for
-            // Finder to go quiet, which does no harm.
+            // The uploads carry on as before.
             finishing.cancel()
             return .terminateCancel
         }
@@ -468,6 +522,47 @@ final class PhoneFilesController {
         DispatchQueue.global(qos: .userInitiated).async {
             FinderOpener.open(path)
         }
+    }
+}
+
+/// Takes each phone's drive to where it should be, one step at a time.
+/// Mounting and unmounting take seconds, and the phone can leave, or the
+/// person change their mind, in between: so nothing is queued, and what's
+/// needed is asked again after every step. Phones don't wait for each other.
+@MainActor
+final class DriveSteps {
+    enum Step { case mount, unmount, close, forget }
+
+    private let next: @MainActor (String) -> Step?
+    private let perform: @MainActor (Step, String) async -> Bool
+    private var running: [String: Task<Void, Never>] = [:]
+    /// Phones something changed for while a step was running.
+    private var changed = Set<String>()
+
+    /// `next` says what a phone's drive needs now; `perform` does it, and
+    /// returns false if it failed and shouldn't be tried again by itself.
+    init(next: @escaping @MainActor (String) -> Step?, perform: @escaping @MainActor (Step, String) async -> Bool) {
+        self.next = next
+        self.perform = perform
+    }
+
+    /// Something changed that may affect the phone's drive.
+    @discardableResult
+    func update(_ deviceId: String) -> Task<Void, Never> {
+        if let task = running[deviceId] {
+            changed.insert(deviceId)
+            return task
+        }
+        let task = Task {
+            while let step = next(deviceId) {
+                changed.remove(deviceId)
+                if await !perform(step, deviceId), !changed.contains(deviceId) { break }
+            }
+            changed.remove(deviceId)
+            running[deviceId] = nil
+        }
+        running[deviceId] = task
+        return task
     }
 }
 

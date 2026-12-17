@@ -378,3 +378,89 @@ private nonisolated final class Events: @unchecked Sendable {
         #expect(await mounted.phone.files["/sdcard/f7"] == nil)
     }
 }
+
+// MARK: - Mounting
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct DriveStepsTests {
+    /// A drive whose steps wait to be let through.
+    @MainActor private final class Drive {
+        var isWanted = false, isMounted = false
+        var log: [DriveSteps.Step] = []
+        var running = 0
+        var gate: CheckedContinuation<Void, Never>?
+        var mountFails = false
+        lazy var steps = DriveSteps(next: { [unowned self] _ in
+            isWanted == isMounted ? nil : (isWanted ? .mount : .unmount)
+        }, perform: { [unowned self] step, _ in
+            log.append(step)
+            running += 1
+            #expect(running == 1, "two steps at once")
+            await withCheckedContinuation { gate = $0 }
+            running -= 1
+            if step == .mount, mountFails { return false }
+            isMounted = step == .mount
+            return true
+        })
+
+        func letThrough() async throws {
+            try await waitUntil { gate != nil }
+            gate?.resume()
+            gate = nil
+        }
+    }
+
+    @Test func turnedOffWhileMountingIsUnmountedAgain() async throws {
+        let drive = Drive()
+        drive.isWanted = true
+        let task = drive.steps.update("a")
+        try await waitUntil { drive.gate != nil }
+        drive.isWanted = false
+        drive.steps.update("a")
+        try await drive.letThrough()
+        try await drive.letThrough()
+        await task.value
+        #expect(drive.log == [.mount, .unmount])
+        #expect(!drive.isMounted)
+    }
+
+    @Test func offAndOnAgainWhileUnmountingMountsAfterwards() async throws {
+        let drive = Drive()
+        drive.isMounted = true
+        let task = drive.steps.update("a")
+        try await waitUntil { drive.gate != nil }
+        drive.isWanted = true
+        drive.steps.update("a")
+        try await drive.letThrough()
+        try await drive.letThrough()
+        await task.value
+        #expect(drive.log == [.unmount, .mount])
+        #expect(drive.isMounted)
+    }
+
+    @Test func aFailedMountIsTriedAgainOnlyWhenSomethingChanges() async throws {
+        let drive = Drive()
+        drive.isWanted = true
+        drive.mountFails = true
+        let task = drive.steps.update("a")
+        try await drive.letThrough()
+        await task.value
+        #expect(drive.log == [.mount])
+        drive.mountFails = false
+        let again = drive.steps.update("a")
+        try await drive.letThrough()
+        await again.value
+        #expect(drive.isMounted)
+    }
+
+    @Test func phonesWithOneNameGetTheirOwnDrives() {
+        let one = ["b": "Pixel 9"]
+        #expect(PhoneMount.driveName(for: "b", paired: one, inUse: []) == "Pixel 9")
+        let two = ["a": "pixel 9", "b": "Pixel 9", "c": "Galaxy"]
+        #expect(PhoneMount.driveName(for: "a", paired: two, inUse: []) == "pixel 9")
+        #expect(PhoneMount.driveName(for: "b", paired: two, inUse: []) == "Pixel 9 2")
+        #expect(PhoneMount.driveName(for: "c", paired: two, inUse: ["Pixel 9"]) == "Galaxy")
+        // "b" had the name before "a" was paired.
+        #expect(PhoneMount.driveName(for: "a", paired: two, inUse: ["Pixel 9"]) == "pixel 9 2")
+    }
+}

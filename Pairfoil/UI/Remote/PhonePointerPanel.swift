@@ -79,6 +79,9 @@ final class TrackpadView: NSView {
     private var travelled = 0.0
     private var holdTimer: Timer?
     private var isHolding = false
+    /// This press was a ⌃-click: it's been sent, and its drag and release
+    /// aren't a tap.
+    private var isRightPress = false
     private var isCursorFrozen = false
 
     /// KDE's press-and-hold, and the slop before a press counts as a move.
@@ -90,7 +93,8 @@ final class TrackpadView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         // ⌃-click is a right click on a Mac.
-        if event.modifierFlags.contains(.control) {
+        isRightPress = event.modifierFlags.contains(.control)
+        if isRightPress {
             send(.click(.right))
             return
         }
@@ -111,6 +115,7 @@ final class TrackpadView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !isRightPress else { return }
         travelled += abs(event.deltaX) + abs(event.deltaY)
         if travelled > Self.clickSlop, !isHolding { holdTimer?.invalidate() }
         // AppKit's deltas are y down, as the phone's are.
@@ -118,6 +123,7 @@ final class TrackpadView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard !isRightPress else { return }
         holdTimer?.invalidate()
         freezeCursor(false)
         if isHolding {

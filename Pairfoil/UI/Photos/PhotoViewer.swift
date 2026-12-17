@@ -287,6 +287,11 @@ private struct PhotoSlide: View {
             .onDisappear {
                 player?.pause()
                 fetchingVideo?.cancel()
+                // The lazy stack keeps a page's state once it's off screen:
+                // at up to 30 MB each, every photo paged past stayed in
+                // memory. `load` gets it from the cache on disk if it's back.
+                player = nil
+                image = nil
             }
     }
 
@@ -309,19 +314,25 @@ private struct PhotoSlide: View {
                         .progressViewStyle(.circular)
                         .padding(10)
                         .background(.regularMaterial, in: .circle)
-                } else if photo.isVideo {
-                    Button {
-                        fetchingVideo = Task { await play() }
-                    } label: {
-                        Label("Play (\(photo.size.formatted(.byteCount(style: .file))))", systemImage: "play.fill")
+                } else {
+                    VStack(spacing: 12) {
+                        if photo.isVideo {
+                            Button {
+                                fetchingVideo = Task { await play() }
+                            } label: {
+                                Label("Play (\(photo.size.formatted(.byteCount(style: .file))))", systemImage: "play.fill")
+                            }
+                            .controlSize(.large)
+                            .buttonStyle(.borderedProminent)
+                            .help("Fetches the whole video from the phone")
+                        }
+                        // Under Play for a video, which then tries again.
+                        if let problem {
+                            Text(problem)
+                                .padding(10)
+                                .background(.regularMaterial, in: .rect(cornerRadius: 8))
+                        }
                     }
-                    .controlSize(.large)
-                    .buttonStyle(.borderedProminent)
-                    .help("Fetches the whole video from the phone")
-                } else if let problem {
-                    Text(problem)
-                        .padding(10)
-                        .background(.regularMaterial, in: .rect(cornerRadius: 8))
                 }
             }
             .accessibilityElement(children: .combine)
@@ -367,6 +378,7 @@ private struct PhotoSlide: View {
     }
 
     private func play() async {
+        problem = nil
         do {
             let url = try await library.file(for: photo, on: deviceId)
             guard !Task.isCancelled else { return }

@@ -112,6 +112,8 @@ struct MenuBarView: View {
             }
         }
         .padding(PopoverMetrics.padding)
+        // Under the last menu item, a menu's small margin, not a card's.
+        .padding(.bottom, hasPhoneOrProblem ? 6 - PopoverMetrics.padding : 0)
         .frame(width: Metrics.popoverWidth)
         // Always at its full height. The popover is kept between openings,
         // and its window kept an older, shorter height: rows with two-line

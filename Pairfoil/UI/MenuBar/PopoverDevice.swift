@@ -207,7 +207,7 @@ struct PopoverActions: View {
                         DeviceAction.findPhone.perform(on: device)
                     } label: {
                         RoundControlLabel(title: String(localized: "Ring"),
-                                          state: isRinging ? String(localized: "Ringing") : String(localized: "Off"))
+                                          state: isRinging ? String(localized: "Ringing") : String(localized: "Find Phone"))
                     }
                     .buttonStyle(RoundControlStyle(systemImage: DeviceAction.findPhone.systemImage, isOn: isRinging))
                     .help(DeviceAction.findPhone.help(for: device))
@@ -218,7 +218,7 @@ struct PopoverActions: View {
                     closePopover()
                     DeviceAction.sendFiles.perform(on: device)
                 } label: {
-                    RoundControlLabel(title: DeviceAction.sendFiles.title, state: String(localized: "Choose…"))
+                    RoundControlLabel(title: DeviceAction.sendFiles.title, state: String(localized: "Choose"))
                 }
                 .buttonStyle(RoundControlStyle(systemImage: DeviceAction.sendFiles.systemImage))
                 .help(DeviceAction.sendFiles.help(for: device))
@@ -230,7 +230,7 @@ struct PopoverActions: View {
                     DeviceAction.sendClipboard.perform(on: device)
                 } label: {
                     RoundControlLabel(title: String(localized: "Clipboard"),
-                                      state: hasText ? String(localized: "Text copied") : String(localized: "Nothing copied"))
+                                      state: String(localized: "Send to Phone"))
                 }
                 .buttonStyle(RoundControlStyle(systemImage: DeviceAction.sendClipboard.systemImage))
                 .disabled(!hasText)
@@ -285,7 +285,8 @@ private struct RoundControlCircle: View {
     let systemImage: String
     let isOn: Bool
     let isPressed: Bool
-    @State private var isHovering = false
+    /// The pointer is anywhere on the button, its label too.
+    let isHovering: Bool
     @Environment(\.isEnabled) private var isEnabled
 
     static let size: CGFloat = 40
@@ -296,15 +297,15 @@ private struct RoundControlCircle: View {
             .foregroundStyle(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
             .frame(width: Self.size, height: Self.size)
             .background {
-                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(isHovering && isEnabled ? 0.16 : 0.1)))
+                Circle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(isHovering && isEnabled ? 0.22 : 0.1)))
             }
             .overlay {
                 // Pressed: darker, whatever the colour under it.
                 Circle().fill(.black.opacity(isPressed ? 0.18 : 0))
             }
             .opacity(isEnabled ? 1 : 0.45)
-            .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.12), value: isOn)
+            .animation(.easeOut(duration: 0.1), value: isHovering)
     }
 }
 
@@ -315,12 +316,24 @@ struct RoundControlStyle: ButtonStyle {
     var isOn = false
 
     func makeBody(configuration: Configuration) -> some View {
+        RoundControl(configuration: configuration, systemImage: systemImage, isOn: isOn)
+    }
+}
+
+private struct RoundControl: View {
+    let configuration: ButtonStyleConfiguration
+    let systemImage: String
+    let isOn: Bool
+    @State private var isHovering = false
+
+    var body: some View {
         VStack(spacing: 5) {
             RoundControlCircle(systemImage: systemImage, isOn: isOn || configuration.isPressed,
-                               isPressed: isOn && configuration.isPressed)
+                               isPressed: isOn && configuration.isPressed, isHovering: isHovering)
             configuration.label
         }
         .frame(maxWidth: .infinity)
         .contentShape(.rect)
+        .onHover { isHovering = $0 }
     }
 }

@@ -68,6 +68,15 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [String: DeviceConnection] = [:]
     private var waiters: [String: [UUID: CheckedContinuation<Credentials, Error>]] = [:]
+    /// The newest login the phone sent, in memory only. Each start of the
+    /// phone's server makes a new password, and a dozing phone can send
+    /// several answers at once: only the last one's still works.
+    private var latest: [String: Credentials] = [:]
+
+    /// The newest login the phone sent, for a login that was refused.
+    func latestCredentials(deviceId: String) -> Credentials? {
+        lock.withLock { latest[deviceId] }
+    }
 
     init() {}
 
@@ -81,6 +90,7 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
         let pending = lock.withLock { () -> [CheckedContinuation<Credentials, Error>] in
             guard connections[id] === connection else { return [] }
             connections.removeValue(forKey: id)
+            latest.removeValue(forKey: id)
             return Array((waiters.removeValue(forKey: id) ?? [:]).values)
         }
         pending.forEach { $0.resume(throwing: RequestError.notConnected) }
@@ -91,6 +101,7 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
     func forget(deviceId: String) {
         let pending = lock.withLock { () -> [CheckedContinuation<Credentials, Error>] in
             connections.removeValue(forKey: deviceId)
+            latest.removeValue(forKey: deviceId)
             return Array((waiters.removeValue(forKey: deviceId) ?? [:]).values)
         }
         pending.forEach { $0.resume(throwing: RequestError.notConnected) }
@@ -119,6 +130,9 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
             return // `serverRunning` status
         }
 
+        if case .success(let credentials) = result {
+            lock.withLock { latest[id] = credentials }
+        }
         switch result {
         case .success: PhoneFileAccess.record(.shared, for: id)
         case .failure(let error): PhoneFileAccess.record(.refused(error.localizedDescription), for: id)
@@ -126,6 +140,11 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
         let pending = lock.withLock { Array((waiters.removeValue(forKey: id) ?? [:]).values) }
         pending.forEach { $0.resume(with: result) }
     }
+
+    /// How long the phone has to start its file server. A dozing phone
+    /// holds its packets for most of a minute (56 s seen); after this the
+    /// menu says it couldn't open the photos, with Try Again.
+    nonisolated static let answerWait: TimeInterval = 40
 
     /// Starts the phone's SFTP server and returns fresh login details.
     func requestCredentials(deviceId: String) async throws -> Credentials {
@@ -139,7 +158,7 @@ nonisolated final class SftpPlugin: PairfoilPlugin, @unchecked Sendable {
             if first {
                 connection.send(packet: NetworkPacket(type: PacketType.sftpRequest, body: ["startBrowsing": true]))
             }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak self] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.answerWait) { [weak self] in
                 guard let self else { return }
                 guard let waiter = lock.withLock({ self.waiters[deviceId]?.removeValue(forKey: token) }) else { return }
                 PhoneFileAccess.record(.noAnswer, for: deviceId)

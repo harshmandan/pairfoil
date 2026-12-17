@@ -48,8 +48,15 @@ struct PopoverMessagesSection: View {
     /// Texts put away with ×, as the glass menu's: a newer text in the same
     /// conversation shows again.
     @State private var hidden = Set<String>()
+    @Environment(\.glassMenuOpenings) private var openings
 
     var body: some View {
+        content
+            // Each opening starts with replies closed; what was typed stays.
+            .onChange(of: openings) { replyingTo = nil }
+    }
+
+    @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
         let items = (showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : [])
             .filter { !hidden.contains(GlassMessagesSection.hiddenKey($0)) }
@@ -66,6 +73,9 @@ struct PopoverMessagesSection: View {
                                      openHelp: String(localized: "Open Messages in the Pairfoil window"))
                 ForEach(items) { item in
                     row(item)
+                        #if DEBUG
+                        .modifier(DebugHoverHighlight(id: "message-\(item.id)", isFirst: item.id == items.first?.id))
+                        #endif
                 }
             }
             .modifier(PopoverSectionHover())
@@ -122,8 +132,17 @@ struct PopoverNotificationsSection: View {
     @State private var drafts: [String: String] = [:]
     /// Every notification, not just the first few, as the glass menu's.
     @State private var showsAll = false
+    @Environment(\.glassMenuOpenings) private var openings
 
     var body: some View {
+        content
+            .onChange(of: openings) {
+                replyingTo = nil
+                showsAll = false
+            }
+    }
+
+    @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
         let all = MenuBarFeed.notifications(on: devices)
         let shown = showsAll ? all : Array(all.prefix(MenuBarFeed.rowsShown))
@@ -152,6 +171,10 @@ struct PopoverNotificationsSection: View {
                         },
                         perform: { device.perform($0, on: item) },
                         dismiss: { device.dismiss(item) })
+                    #if DEBUG
+                    .modifier(DebugHoverHighlight(id: "notification-\(item.id)",
+                                                  isFirst: item.id == shown.first?.item.id))
+                    #endif
                 }
                 if all.count > shown.count {
                     // As Notification Center's: the rest, a click away.
@@ -171,7 +194,8 @@ struct PopoverNotificationsSection: View {
                     GlassStateCard(title: String(localized: "Loading notifications…"),
                                    detail: devices.count == 1
                                        ? String(localized: "Getting what's on \(devices[0].name).")
-                                       : String(localized: "Getting what's on your phones.")) {
+                                       : String(localized: "Getting what's on your phones."),
+                                   isPlainInClassic: true) {
                         ProgressView().controlSize(.small)
                     }
                     .padding(.top, 2)
@@ -186,6 +210,9 @@ struct PopoverNotificationsSection: View {
                 }
         }
         .modifier(PopoverSectionHover())
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .pairfoilDebugShowAll)) { _ in showsAll = true }
+        #endif
     }
 }
 
@@ -231,3 +258,20 @@ struct PopoverTransferSection: View {
         }
     }
 }
+
+#if DEBUG
+/// Draws the row as hovered while the debug hover is on; otherwise leaves
+/// whatever highlight it inherits.
+private struct DebugHoverHighlight: ViewModifier {
+    let id: String
+    let isFirst: Bool
+
+    func body(content: Content) -> some View {
+        if isFirst && DebugHover.shared.isOn {
+            content.environment(\.forcedHighlight, id)
+        } else {
+            content
+        }
+    }
+}
+#endif

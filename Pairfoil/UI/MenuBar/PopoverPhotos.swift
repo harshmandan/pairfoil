@@ -72,6 +72,10 @@ struct PopoverRecentPhotos: View {
         }
     }
 
+    /// The strip's height, with the glass card's padding around it: the
+    /// states stand in its place without the menu changing height.
+    private var stripHeight: CGFloat { Self.thumbnailSize + (isGlass ? 20 : 0) }
+
     /// The glass menu: offered while off, a skeleton while looking, and
     /// a card saying why when there's nothing to show.
     @ViewBuilder private var glassBody: some View {
@@ -86,7 +90,8 @@ struct PopoverRecentPhotos: View {
                                    perform: {
                                        isOn = true
                                        photos.refresh(device)
-                                   }) { GlassPhotosIcon() }
+                                   },
+                                   height: stripHeight) { GlassPhotosIcon() }
                 } else if feed.photos.isEmpty, feed.isRefreshing, !photos.waitsForLocalNetwork(device) {
                     GlassPhotoSkeleton(size: Self.thumbnailSize, spacing: Self.thumbnailSpacing)
                         .padding(.horizontal, isGlass ? 10 : PopoverMetrics.textInset)
@@ -95,12 +100,14 @@ struct PopoverRecentPhotos: View {
                     GlassStateCard(title: String(localized: "Can't open photos"),
                                    detail: problem,
                                    button: String(localized: "Try Again"),
-                                   perform: { photos.refresh(device) }) {
+                                   perform: { photos.refresh(device) },
+                                   height: stripHeight) {
                         GlassStateTile(systemImage: "exclamationmark.triangle")
                     }
                 } else if feed.photos.isEmpty, !photos.waitsForLocalNetwork(device) {
                     GlassStateCard(title: String(localized: "No photos found"),
-                                   detail: String(localized: "Photos and screenshots you take on \(device.name) will show up here.")) {
+                                   detail: String(localized: "Photos and screenshots you take on \(device.name) will show up here."),
+                                   height: stripHeight) {
                         GlassPhotosIcon(isFaded: true)
                     }
                 } else {
@@ -224,7 +231,7 @@ private struct PhotoThumb: View {
     var body: some View {
         Button(action: show) {
             PhotoImage(url: thumbnail, isVideo: photo.isVideo)
-                .frame(width: PopoverRecentPhotos.thumbnailSize, height: PopoverRecentPhotos.thumbnailSize)
+                .frame(width: width, height: PopoverRecentPhotos.thumbnailSize)
                 .clipShape(.rect(cornerRadius: Metrics.Radius.menuItem + 2, style: .continuous))
                 .overlay(alignment: .bottomTrailing) { badge }
                 .contentShape(.rect)
@@ -247,8 +254,17 @@ private struct PhotoThumb: View {
         } else if photo.isVideo {
             // Across the whole tile: the camera leads, the length trails.
             VideoDurationBadge(url: thumbnail)
-                .frame(width: PopoverRecentPhotos.thumbnailSize, height: PopoverRecentPhotos.thumbnailSize)
+                .frame(width: width, height: PopoverRecentPhotos.thumbnailSize)
         }
+    }
+
+    /// The photo at its own shape: the strip's height, and as wide as the
+    /// photo is for that, within reason for a panorama.
+    private var width: CGFloat {
+        let size = PopoverRecentPhotos.thumbnailSize
+        guard let thumbnail, let image = ThumbnailImages.image(at: thumbnail),
+              image.size.height > 0 else { return size }
+        return min(max(size * image.size.width / image.size.height, size * 0.45), size * 2.2).rounded()
     }
 }
 

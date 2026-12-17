@@ -15,6 +15,12 @@ struct GlassStateCard<Icon: View>: View {
     var button: String?
     var buttonHelp: String?
     var perform: (() -> Void)?
+    /// A fixed height, to stand in the place of a strip of the same height
+    /// (Recent Photos): the detail then keeps to two lines, all of it in
+    /// the tooltip.
+    var height: CGFloat?
+    /// No background in the classic menu: a passing state, not a card.
+    var isPlainInClassic = false
     @ViewBuilder let icon: Icon
     /// The classic menu draws the same card without glass: a quiet grey
     /// rounded square, as its rows' hover, and a plain button.
@@ -31,7 +37,9 @@ struct GlassStateCard<Icon: View>: View {
                 Text(detail)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(height == nil ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: height == nil)
+                    .help(height == nil ? "" : detail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let button, let perform {
@@ -51,16 +59,20 @@ struct GlassStateCard<Icon: View>: View {
         }
         .padding(isClassic ? EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10) : GlassMetrics.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: height)
         .accessibilityElement(children: .combine)
-        .modifier(StateCardBackground(isClassic: isClassic))
+        .modifier(StateCardBackground(isClassic: isClassic, isPlain: isClassic && isPlainInClassic))
     }
 }
 
 private struct StateCardBackground: ViewModifier {
     let isClassic: Bool
+    var isPlain = false
 
     func body(content: Content) -> some View {
-        if isClassic {
+        if isPlain {
+            content
+        } else if isClassic {
             content.background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10, style: .continuous))
         } else {
             content.glassMenuCard()

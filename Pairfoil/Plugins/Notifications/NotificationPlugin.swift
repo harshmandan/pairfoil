@@ -99,9 +99,14 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         ])
     }
 
-    /// How long after asking for the phone's notifications they're all in,
-    /// so banners for anything else can be cleared.
-    static let resyncSettleTime: TimeInterval = 6
+    /// The phone sends what it's showing one packet at a time and nothing
+    /// after the last, and right after connecting it can be busy for a
+    /// while: 20 s and 56 s seen, a dozing phone holding all its packets.
+    /// So the list counts as loading until the notifications have come and
+    /// then stopped for `loadingQuiet`, or for `loadingLimit` if none come.
+    /// Only then are banners for anything else cleared.
+    static let loadingLimit: TimeInterval = 60
+    static let loadingQuiet: TimeInterval = 2
     /// How long a banner waits for its picture before showing without it.
     static let imageWait: TimeInterval = 1
 
@@ -165,12 +170,22 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         // nothing after the last, so until the settle time is up the list
         // may still be filling: the menu says it's loading meanwhile.
         loading.insert(deviceId)
-        // The phone answers with everything it is showing. Once that's in,
-        // a banner for anything else was dismissed while we were apart.
+        scheduleLoadingEnd(deviceId: deviceId, connection: connection, after: Self.loadingLimit)
+    }
+
+    /// Which end of loading is the current one, per device: each packet
+    /// that comes in while loading moves the end later.
+    private var loadingGeneration: [String: Int] = [:]
+
+    private func scheduleLoadingEnd(deviceId: String, connection: DeviceConnection, after delay: TimeInterval) {
+        let generation = (loadingGeneration[deviceId] ?? 0) + 1
+        loadingGeneration[deviceId] = generation
         let connectionId = ObjectIdentifier(connection)
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.resyncSettleTime) { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.loadingGeneration[deviceId] == generation else { return }
             self.loading.remove(deviceId)
+            // The phone answered with everything it is showing: a banner for
+            // anything else was dismissed while we were apart.
             guard self.activeConnections[deviceId].map(ObjectIdentifier.init) == connectionId,
                   self.syncingDevices.contains(deviceId) else { return }
             self.removeDeliveredBanners(deviceId: deviceId, keepingListed: true)
@@ -411,6 +426,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
               let paired = TrustStore.shared.pairedDevice(for: deviceId),
               paired.isNotificationSyncEnabled else {
             return
+        }
+
+        // The phone's answer is still coming in: loading ends once it stops.
+        if loading.contains(deviceId) {
+            scheduleLoadingEnd(deviceId: deviceId, connection: connection, after: Self.loadingQuiet)
         }
 
         let isCancel = packet.bool(for: "isCancel")

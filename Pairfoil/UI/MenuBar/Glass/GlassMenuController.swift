@@ -164,6 +164,15 @@ final class GlassMenuController: NSObject {
                             for sub in layer.sublayers ?? [] { dump(sub, depth + 1) }
                         }
                         if let layer = self.halo?.layer { dump(layer, 0) }
+                    } else if command == "hover" || command == "unhover" {
+                        // As the pointer on, or off, the first notification.
+                        DebugHover.shared.isOn = command == "hover"
+                    } else if command == "sizes" {
+                        let content = self.classicPanel.contentView
+                        PairfoilLog("[Classic] panel \(self.classicPanel.frame) content \(content?.frame ?? .zero) host \(content?.subviews.first?.frame ?? .zero) measured \(self.classicHeight)")
+                    } else if command == "all" {
+                        // As a click on the classic menu's "N more notifications".
+                        NotificationCenter.default.post(name: .pairfoilDebugShowAll, object: nil)
                     } else if command == "end" {
                         self.state.scrollToEndRequests += 1
                     } else if command == "open" {
@@ -214,38 +223,74 @@ final class GlassMenuController: NSObject {
 
     // MARK: - Opening and closing
 
-    /// The classic menu's view, for its size.
-    private var classicHost: NSHostingView<AnyView>?
+    /// The classic menu's natural height, measured as rows come and go.
+    private var classicHeight: CGFloat = 0
 
     /// The classic menu, as Pairfoil showed it before the glass one: the
     /// popover's rows in a menu-material window under the icon.
     private func makeClassicPanel() -> GlassMenuPanel {
         let panel = GlassMenuPanel()
-        panel.hasShadow = true
-        let root = MenuBarView(appModel: appModel)
-            .pairfoilMotionPreference()
-            // Its natural height, followed as rows come and go while open.
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] _ in
-                guard let self, self.shownPanel === self.classicPanel else { return }
-                self.place()
-            }
+        // The glass draws its own edge; a window shadow showed as a dark
+        // band around its rounded corners.
+        panel.hasShadow = false
+        // In a scroll view: with every notification shown it can be taller
+        // than the screen, and the window stops at the screen's edge.
+        let root = ClassicMenuScroll(state: state) {
+            MenuBarView(appModel: appModel)
+                .pairfoilMotionPreference()
+                // Its natural height, followed as rows come and go while open.
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
+                    guard let self else { return }
+                    self.classicHeight = height
+                    // After this layout pass, not inside it: a window resized
+                    // during it applied the change to its content once more.
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.shownPanel === self.classicPanel else { return }
+                        self.place()
+                    }
+                }
+        }
         let host = NSHostingView(rootView: AnyView(root))
-        // Its natural size, for the controller to size the window by.
-        host.sizingOptions = [.intrinsicContentSize]
-        classicHost = host
-        let background = NSVisualEffectView()
-        background.material = .menu
-        background.blendingMode = .behindWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.cornerCurve = .continuous
-        background.layer?.masksToBounds = true
-        host.frame = background.bounds
-        host.autoresizingMask = [.width, .height]
-        background.addSubview(host)
-        panel.contentView = background
+        // The controller sizes the window from the measured height.
+        host.sizingOptions = []
+        if #available(macOS 26.0, *) {
+            // As a menu's own background on macOS 26: the system's glass,
+            // which shows what's behind it.
+            // The glass behind the menu, both filling a plain view the
+            // window sizes. As the glass's own content, the menu let the
+            // glass resize itself to the scroll view's small natural size.
+            let container = NSView()
+            // Clipped to the glass's shape: the menu drew square into the
+            // bottom corner.
+            container.wantsLayer = true
+            container.layer?.cornerRadius = 12
+            container.layer?.cornerCurve = .continuous
+            container.layer?.masksToBounds = true
+            let glass = NSGlassEffectView()
+            glass.cornerRadius = 12
+            for view in [glass, host] as [NSView] {
+                view.frame = container.bounds
+                view.autoresizingMask = [.width, .height]
+                container.addSubview(view)
+            }
+            panel.contentView = container
+        } else {
+            let background = NSVisualEffectView()
+            background.material = .menu
+            background.blendingMode = .behindWindow
+            background.state = .active
+            background.wantsLayer = true
+            background.layer?.cornerRadius = 12
+            background.layer?.cornerCurve = .continuous
+            background.layer?.masksToBounds = true
+            host.frame = background.bounds
+            host.autoresizingMask = [.width, .height]
+            background.addSubview(host)
+            panel.contentView = background
+        }
+        // Laid out once now, so the first opening knows its height.
+        panel.setContentSize(NSSize(width: Metrics.popoverWidth, height: 600))
+        host.layoutSubtreeIfNeeded()
         panel.onCancel = { [weak self] in self?.close() }
         // Its rows close the menu by closing its window: tidy up after.
         appObservers.append(NotificationCenter.default.addObserver(
@@ -334,12 +379,23 @@ final class GlassMenuController: NSObject {
         if panel === classicPanel {
             // The classic menu: its own size, just under the icon, kept on
             // screen, as a menu bar extra's window sits.
-            let size = classicHost?.fittingSize ?? CGSize(width: 320, height: 400)
+            let size = CGSize(width: Metrics.popoverWidth, height: classicHeight > 0 ? classicHeight : 400)
             let height = min(size.height, visible.height - 8)
             var x = (icon.midX - size.width / 2).rounded()
             x = min(max(x, visible.minX + 8), visible.maxX - 8 - size.width)
             let frame = CGRect(x: x, y: icon.minY - 4 - height, width: size.width, height: height)
-            if panel.frame != frame { panel.setFrame(frame, display: true) }
+            if panel.frame != frame || panel.contentView?.frame.size != frame.size {
+                panel.setFrame(frame, display: true)
+                // The glass view doesn't always follow the window's new size,
+                // and AppKit then pins it to the window's bottom: the menu
+                // looked dropped, or cut at the top with space under it.
+                panel.contentView?.frame = CGRect(origin: .zero, size: frame.size)
+                // Worked out again for the new size and the glass's rounded
+                // corners; a stale one showed as a dark edge.
+                panel.invalidateShadow()
+                state.classicFits = size.height <= visible.height - 8
+                state.classicResizes += 1
+            }
             return
         }
         let height = state.contentHeight > 0 ? state.contentHeight : visible.height
@@ -480,4 +536,46 @@ enum MenuStyle: String, CaseIterable, Identifiable {
     }
 
     var id: String { rawValue }
+}
+
+#if DEBUG
+extension Notification.Name {
+    static let pairfoilDebugShowAll = Notification.Name("PairfoilDebugShowAll")
+}
+
+/// Draws the classic menu's first notification as hovered, for recording
+/// the hover on screen without moving anyone's pointer.
+@MainActor @Observable final class DebugHover {
+    static let shared = DebugHover()
+    var isOn = false
+}
+#endif
+
+/// The classic menu's scroll view. When the content gets shorter while
+/// scrolled to its end (a reply closed), it comes back to the end rather
+/// than leaving empty space under the last item.
+private struct ClassicMenuScroll<Content: View>: View {
+    /// Its openings, so each starts with replies closed, as the glass menu's.
+    let state: GlassMenuState
+    @ViewBuilder let content: Content
+    @State private var position = ScrollPosition(edge: .top)
+
+    var body: some View {
+        ScrollView(.vertical) { content }
+            .environment(\.glassMenuOpenings, state.openings)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y > max(geometry.contentSize.height - geometry.containerSize.height, 0) + 1
+            } action: { _, isPastEnd in
+                if isPastEnd { position.scrollTo(edge: .bottom) }
+            }
+            // The window is the content's own height whenever it fits on
+            // screen: nothing to scroll then, so back to the top. Each
+            // opening starts at the top too.
+            .onChange(of: state.classicResizes) {
+                if state.classicFits { position.scrollTo(edge: .top) }
+            }
+            .onChange(of: state.openings) { position.scrollTo(edge: .top) }
+    }
 }

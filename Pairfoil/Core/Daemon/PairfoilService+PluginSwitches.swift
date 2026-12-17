@@ -75,21 +75,12 @@ extension PairfoilService {
         return plugins.filter { $0.supportedPacketTypes.contains(type) }
     }
 
-    /// Whether a packet may go to the device a connection reaches. Safe from
-    /// any thread. The single place every send should pass is
-    /// DeviceConnection.send, which belongs to the LAN backend; until it
-    /// asks this, the daemon applies it on its own send paths (the device
-    /// actions, `connection(for:plugin:)`, `pluginConnections(for:)`), and
-    /// a plugin that is off isn't started, so it has no connection to use.
-    nonisolated func allowsSending(_ packet: NetworkPacket, over connection: DeviceConnection) -> Bool {
+    /// Whether a packet may go to the device a connection reaches. Every
+    /// packet passes here: DeviceConnection.send asks before writing one, on
+    /// its own queue.
+    nonisolated func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool {
         let device = connection.peerDeviceInfo.flatMap { trustStore.pairedDevice(for: $0.deviceId) }
         return PluginCatalog.allowsSending(packet.type, to: device)
-    }
-
-    /// The answer DeviceConnection.send needs, shaped as a delegate call so
-    /// the LAN backend can ask it once DeviceConnectionDelegate gains it.
-    nonisolated func deviceConnection(_ connection: DeviceConnection, shouldSend packet: NetworkPacket) -> Bool {
-        allowsSending(packet, over: connection)
     }
 
     /// The device's connection for a plugin's use, or nil when the device

@@ -439,11 +439,7 @@ final class PairfoilAppModel {
                 update(dev, \.networkType, signal.networkType)
                 update(dev, \.signalStrength, signal.strength)
             }
-            let sims = (on(.connectivityReport) ? service.connectivityReportPlugin.subscriptions[id] ?? [:] : [:])
-                .sorted { $0.key < $1.key }
-                .enumerated()
-                .map { PhoneSIM(id: $1.key, number: $0 + 1, networkType: $1.value.shortLabel) }
-            update(dev, \.sims, sims)
+            update(dev, \.sims, on(.connectivityReport) ? service.phoneSIMs(id) : [])
             update(dev, \.phoneDoNotDisturb, on(.dnd) ? service.doNotDisturbPlugin.states[id] : nil)
             update(dev, \.transfers, on(.share) ? service.sharePlugin.transfers.filter { $0.deviceId == id } : [])
             update(dev, \.incomingBatch, on(.share) ? service.sharePlugin.incomingBatches[id] : nil)

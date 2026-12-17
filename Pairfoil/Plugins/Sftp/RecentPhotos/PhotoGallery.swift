@@ -159,6 +159,18 @@ final class PhotoGallery {
         }
         let choice = RecentPhotos.shared.folders(for: deviceId)
         albums = PhotoAlbum.albums(for: choice)
+        // The last listing at once, from disk; the phone is asked for
+        // changes after.
+        if byFolder.isEmpty, let saved = await library.savedListings() {
+            for album in choice.folders {
+                for folder in PhotoFolderChoice.absolute(album, roots: saved.roots) {
+                    guard let photos = saved.photos[folder] else { continue }
+                    byFolder[folder] = photos
+                    folderAlbum[folder] = album
+                }
+            }
+            rebuild()
+        }
         do {
             let roots = try await library.roots()
             // The album on screen first, so it fills before the others.

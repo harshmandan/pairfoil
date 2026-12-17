@@ -66,6 +66,11 @@ actor PhotoLibrary {
     /// How long an unchanged folder's listing is trusted, in case the
     /// phone's storage layer doesn't move folder dates.
     private static let listingLifetime: TimeInterval = 10 * 60
+    /// The storage volumes last seen, kept with the listings so the
+    /// gallery can show the last listing before the phone answers.
+    private var lastRoots: [String]?
+    /// Whether the listings on disk were read in yet.
+    private var loadedSaved = false
     /// Three thumbnails at a time: enough to hide the phone's latency,
     /// few enough that the ones on screen aren't stuck behind a queue.
     private let gate = RequestGate(width: 3)
@@ -98,7 +103,22 @@ actor PhotoLibrary {
     func roots() async throws -> [String] {
         beginUse()
         defer { endUse() }
-        return try await source.storageRoots()
+        let roots = try await source.storageRoots()
+        loadSavedIfNeeded()
+        if roots != lastRoots {
+            lastRoots = roots
+            saveListings()
+        }
+        return roots
+    }
+
+    /// The last listings, from this Mac's disk, without asking the phone:
+    /// the gallery shows them at once while it looks for changes. Nil if
+    /// the phone was never listed.
+    func savedListings() -> (roots: [String], photos: [String: [PhonePhoto]])? {
+        loadSavedIfNeeded()
+        guard let lastRoots, !listings.isEmpty else { return nil }
+        return (lastRoots, listings.mapValues(\.photos))
     }
 
     /// The newest photos and videos in the chosen folders, from their
@@ -173,6 +193,7 @@ actor PhotoLibrary {
     }
 
     private func listing(of folder: String, progress: (@Sendable (Int) -> Void)?) async throws -> FolderListing {
+        loadSavedIfNeeded()
         let date = try await source.info(folder).modified
         if let date, let last = listings[folder], last.folderDate == date,
            Date().timeIntervalSince(last.listed) < Self.listingLifetime {
@@ -181,8 +202,59 @@ actor PhotoLibrary {
         let files = try await source.list(folder, progress: progress)
         let listing = FolderListing(folderDate: date ?? .distantPast, listed: Date(), photos: PhotoScan.media(files),
                                     subfolders: files.filter(\.isDirectory).map(\.name))
-        if date != nil { listings[folder] = listing }
+        if date != nil {
+            listings[folder] = listing
+            saveListings()
+        }
         return listing
+    }
+
+    // MARK: - Saved listings
+
+    /// One file in the phone's cache folder, so unpairing or turning
+    /// Photos off removes it with the thumbnails.
+    private var listingsURL: URL { cache.folder.appendingPathComponent("Listings.plist", isDirectory: false) }
+
+    private struct Saved: Codable {
+        struct Folder: Codable {
+            var folderDate: Date
+            var listed: Date
+            var paths: [String]
+            var sizes: [Int64]
+            var dates: [Date]
+            var subfolders: [String]
+        }
+        var roots: [String]
+        var folders: [String: Folder]
+    }
+
+    private func loadSavedIfNeeded() {
+        guard !loadedSaved else { return }
+        loadedSaved = true
+        guard let data = try? Data(contentsOf: listingsURL),
+              let saved = try? PropertyListDecoder().decode(Saved.self, from: data) else { return }
+        lastRoots = lastRoots ?? saved.roots
+        for (folder, entry) in saved.folders where listings[folder] == nil
+            && entry.paths.count == entry.sizes.count && entry.paths.count == entry.dates.count {
+            let photos = entry.paths.indices.map {
+                PhonePhoto(path: entry.paths[$0], size: entry.sizes[$0], modified: entry.dates[$0])
+            }
+            listings[folder] = FolderListing(folderDate: entry.folderDate, listed: entry.listed, photos: photos,
+                                             subfolders: entry.subfolders)
+        }
+    }
+
+    private func saveListings() {
+        guard !isShutDown, let lastRoots else { return }
+        let folders = listings.mapValues { listing in
+            Saved.Folder(folderDate: listing.folderDate, listed: listing.listed,
+                         paths: listing.photos.map(\.path), sizes: listing.photos.map(\.size),
+                         dates: listing.photos.map(\.modified), subfolders: listing.subfolders)
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        guard let data = try? encoder.encode(Saved(roots: lastRoots, folders: folders)) else { return }
+        try? cache.store(data, at: listingsURL)
     }
 
     // MARK: - Thumbnails

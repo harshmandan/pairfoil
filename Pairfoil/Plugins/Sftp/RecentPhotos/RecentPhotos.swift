@@ -237,8 +237,8 @@ final class RecentPhotos {
     /// it shows what was there at once while it looks for new photos.
     func gallery(for deviceId: String) -> PhotoGallery {
         if let gallery = galleries[deviceId] { return gallery }
-        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId)) { [unowned self] in
-            folders(for: deviceId)
+        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId)) { [weak self] in
+            self?.folders(for: deviceId) ?? PhotoFolderChoice()
         }
         galleries[deviceId] = gallery
         return gallery

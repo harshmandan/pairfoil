@@ -352,6 +352,28 @@ import ScreenCaptureKit
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-13-scrolling-\(look).png"))
         }
+        // The empty states: photos off, looking, failed and none, on a
+        // phone with no notifications.
+        let quietPhone = {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            phone.notifications = []
+            return connected([phone])
+        }
+        let photoStates: [(String, Bool, RecentPhotos.Feed)] = [
+            ("14-photos-off", false, RecentPhotos.Feed()),
+            ("15-photos-loading", true, RecentPhotos.Feed(isRefreshing: true, lastRefresh: .now)),
+            ("16-photos-problem", true, RecentPhotos.Feed(lastRefresh: .now, problem: String(localized: "The phone didn't start its file server. Check that KDE Connect's Filesystem expose plugin is on."))),
+            ("17-no-photos", true, RecentPhotos.Feed(lastRefresh: .now)),
+        ]
+        for (name, on, feed) in photoStates {
+            defaults.set(on, forKey: RecentPhotos.settingKey)
+            RecentPhotos.shared.showFeed(feed, for: "mock_phone")
+            let menu = GlassMenuRoot(appModel: quietPhone(), state: GlassMenuState(), initialTab: .all,
+                                     blending: .withinWindow, scrolls: false)
+            let size = GlassMenuCapture.size(of: menu, dark: dark)
+            try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+        }
         for (name, make, tab, hovered, expanded, photos) in states {
             defaults.set(photos, forKey: RecentPhotos.settingKey)
             if photos { RecentPhotos.shared.showDemo(for: "mock_phone") }

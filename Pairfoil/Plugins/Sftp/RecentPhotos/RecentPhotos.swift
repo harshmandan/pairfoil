@@ -98,6 +98,12 @@ final class RecentPhotos {
         feeds[deviceId] = Feed(photos: Array(photos.prefix(PhotoScan.limit)), thumbnails: thumbnails, lastRefresh: now)
         gallery(for: deviceId).showDemo(photos)
     }
+
+    /// One phone's strip in a given state, such as looking or failed, for
+    /// screenshots of the empty states.
+    func showFeed(_ feed: Feed, for deviceId: String) {
+        feeds[deviceId] = feed
+    }
     #endif
 
     /// Whether the phone's photos may be read now: the setting is on, the

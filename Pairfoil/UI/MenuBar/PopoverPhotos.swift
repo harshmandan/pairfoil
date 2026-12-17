@@ -28,7 +28,9 @@ struct PopoverRecentPhotos: View {
     static let thumbnailSize: CGFloat = 72
 
     var body: some View {
-        if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
+        if isGlass {
+            glassBody
+        } else if isOn && device.isConnected && device.isPluginEnabled(.sftp) {
             let feed = photos.feed(for: device.id)
             VStack(alignment: .leading, spacing: isGlass ? GlassMetrics.spacing : 4) {
                 if isGlass { glassHeader(feed) } else { header(feed) }
@@ -78,16 +80,64 @@ struct PopoverRecentPhotos: View {
         }
     }
 
+    /// The glass menu: offered while off, a skeleton while looking, and
+    /// a card saying why when there's nothing to show.
+    @ViewBuilder private var glassBody: some View {
+        if device.isConnected && device.isPluginEnabled(.sftp) {
+            let feed = photos.feed(for: device.id)
+            VStack(alignment: .leading, spacing: GlassMetrics.spacing) {
+                glassHeader(feed)
+                if !isOn {
+                    GlassStateCard(title: String(localized: "See your latest photos here"),
+                                   detail: String(localized: "\(device.name)'s newest photos, ready to drag into any app."),
+                                   button: String(localized: "Turn On"),
+                                   perform: {
+                                       isOn = true
+                                       photos.refresh(device)
+                                   }) { GlassPhotosIcon() }
+                } else if feed.photos.isEmpty, feed.isRefreshing, !photos.waitsForLocalNetwork(device) {
+                    GlassPhotoSkeleton(size: Self.thumbnailSize, spacing: Self.thumbnailSpacing)
+                        .padding(.horizontal, 10)
+                        .modifier(GlassPhotosCard(isOn: true))
+                } else if feed.photos.isEmpty, let problem = feed.problem, !photos.waitsForLocalNetwork(device) {
+                    GlassStateCard(title: String(localized: "Can't open photos"),
+                                   detail: problem,
+                                   button: String(localized: "Try Again"),
+                                   perform: { photos.refresh(device) }) {
+                        GlassStateTile(systemImage: "exclamationmark.triangle")
+                    }
+                } else if feed.photos.isEmpty, !photos.waitsForLocalNetwork(device) {
+                    GlassStateCard(title: String(localized: "No photos found"),
+                                   detail: String(localized: "Photos and screenshots you take on \(device.name) will show up here.")) {
+                        GlassPhotosIcon(isFaded: true)
+                    }
+                } else {
+                    content(feed)
+                        .modifier(GlassPhotosCard(isOn: true))
+                }
+            }
+            .task(id: device.id) { if isOn { photos.refreshIfStale(device) } }
+        }
+    }
+
     /// The glass menu's header: "Updated 2 min ago" and Show All as a
     /// glass capsule, on the backdrop.
     private func glassHeader(_ feed: RecentPhotos.Feed) -> some View {
-        GlassSectionHeader(String(localized: "Recent Photos"), action: String(localized: "Show All"),
+        GlassSectionHeader(String(localized: "Recent Photos"),
+                           action: isOn && !feed.photos.isEmpty ? String(localized: "Show All") : nil,
                            actionHelp: String(localized: "Open the phone's photos in the Pairfoil window"),
                            perform: showAll) {
-            if feed.isRefreshing {
-                ProgressView()
-                    .controlSize(.mini)
-                    .accessibilityLabel(Text("Looking for photos"))
+            if !isOn {
+                EmptyView()
+            } else if feed.isRefreshing {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Looking on \(device.name)…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
             } else if let last = feed.lastRefresh {
                 // Short, as the cards' times: "Updated now", "Updated 2m".
                 TimelineView(RelativeTimeSchedule(date: last, cadence: .relative)) { context in

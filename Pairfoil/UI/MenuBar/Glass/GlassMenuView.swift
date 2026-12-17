@@ -264,11 +264,6 @@ struct GlassMenuStack: View {
         if let device = shownDevice {
             onePhone(device)
         } else {
-            if PairfoilPause.shared.isPaused {
-                GlassPauseBanner()
-                    .padding(14)
-                    .glassMenuCard(radius: GlassMetrics.panelRadius)
-            }
             GlassPhoneListCard(devices: appModel.pairedDevices, tint: tint(for:)) { device in
                 if device.isConnected { tab = .phone(device.id) } else { open(.overview, on: device) }
             }
@@ -560,15 +555,17 @@ struct GlassNotificationsSection: View {
                            isClear: true,
                            openTitle: { if let device = devices.first { open(device, .notifications) } },
                            openHelp: String(localized: "Open notifications in the Pairfoil window"))
-        if all.isEmpty {
+        // Paused heads the section it holds back.
+        GlassPauseBanner()
+        if all.isEmpty, !PairfoilPause.shared.isPaused {
             // Shown even when empty, so it's clear nothing is waiting rather
             // than that notifications aren't coming through.
-            Text("You’re all caught up on your phone.")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .glassMenuCard()
+            GlassStateCard(title: String(localized: "No new notifications"),
+                           detail: devices.count == 1
+                               ? String(localized: "Notifications from \(devices[0].name) show up here.")
+                               : String(localized: "Notifications from your phones show up here.")) {
+                GlassEmptyStackIcon()
+            }
         }
         ForEach(all.prefix(MenuBarFeed.rowsShown), id: \.item.id) { device, item in
             card(item, on: device)

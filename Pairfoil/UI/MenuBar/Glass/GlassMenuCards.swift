@@ -374,7 +374,6 @@ struct GlassStatusCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            GlassPauseBanner()
             Button(action: open) {
                 HStack(spacing: 12) {
                     GlassPhoneTile(type: device.deviceType, tint: tint, isConnected: device.isConnected, size: 32)
@@ -541,16 +540,16 @@ struct GlassPauseBanner: View {
 
     var body: some View {
         if let until = pause.until {
-            HStack(spacing: 10) {
-                Image(systemName: "bell.slash.fill")
-                    .font(.system(size: 13, weight: .semibold))
+            HStack(spacing: 12) {
+                Image(systemName: "moon.fill")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(.indigo))
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(Color(red: 0.42, green: 0.36, blue: 0.9)))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Notifications Paused")
-                        .font(.system(size: 13, weight: .semibold))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Notifications paused")
+                        .font(GlassMetrics.titleFont)
                     // The timeline's first date is the start of the minute,
                     // which would count one minute too many.
                     TimelineView(.everyMinute) { context in
@@ -562,12 +561,15 @@ struct GlassPauseBanner: View {
                 }
                 .lineLimit(1)
                 Spacer(minLength: 8)
-                Button("Resume") { pause.resume() }
+                Button { pause.resume() } label: { Text("Resume").foregroundStyle(Color.accentColor) }
                     .glassMenuButton()
                     .buttonBorderShape(.capsule)
                     .help("Show notifications again")
             }
+            .padding(GlassMetrics.cardPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            .glassMenuCard()
         }
     }
 }

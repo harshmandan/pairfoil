@@ -56,7 +56,7 @@ enum GlassCardAvatar {
 
 /// The app a card came from, on the avatar's corner.
 enum GlassCardBadge {
-    /// A text: the messages symbol on green.
+    /// A text: the Messages app's bubbles.
     case messages
     case app(name: String, glyph: Data?)
 }
@@ -400,11 +400,15 @@ struct GlassAppBadge: View {
     var body: some View {
         switch badge {
         case .messages:
-            Image(systemName: "message.fill")
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(.white)
+            // The Messages app's bubbles, on the tile the app badges use.
+            Image("MessagesBubble")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .padding(size * 0.1)
                 .frame(width: size, height: size)
-                .background(.green.gradient, in: .rect(cornerRadius: size * 0.27, style: .continuous))
+                .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: size * 0.27, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         case .app(let name, let glyph):
             AppGlyphIcon(appName: name, glyph: glyph, size: size, cornerRadius: size * 0.27)
                 .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: size * 0.27, style: .continuous))

@@ -402,12 +402,24 @@ final class PhoneFilesController {
         case .failed(let name, let reason):
             // Finder may have finished with the file already, so this is
             // the only place the failure shows.
-            let content = UNMutableNotificationContent()
-            content.title = String(localized: "Couldn't Copy \(name) to \(drive)")
-            content.body = String(localized: "The phone kept its earlier version, if it had one. \(reason)")
-            content.userInfo = ["deviceId": deviceId]
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+            notify(deviceId, title: String(localized: "Couldn't Copy \(name) to \(drive)"),
+                   body: String(localized: "The phone kept its earlier version, if it had one. \(reason)"))
+        case .unfinished(let names):
+            let reason = String(localized: "The drive was disconnected before the copy finished.")
+            if names.count == 1 { return uploadEvent(.failed(name: names[0], reason: reason), deviceId: deviceId, drive: drive) }
+            // One banner, however many files: ejecting can cut off hundreds.
+            let shown = names.prefix(5) + (names.count > 5 ? [String(localized: "\(names.count - 5) more")] : [])
+            notify(deviceId, title: String(localized: "Couldn't Copy \(names.count) Files to \(drive)"),
+                   body: String(localized: "\(reason) The phone kept any earlier versions of \(shown.formatted(.list(type: .and)))."))
         }
+    }
+
+    private func notify(_ deviceId: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.userInfo = ["deviceId": deviceId]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     /// Asked when Pairfoil is about to quit. Quitting mid-upload would leave
@@ -478,6 +490,12 @@ actor PhoneFilesRouter {
     /// Finder waits before it says the server isn't responding.
     func dropSession() async {
         await sftp.close()
+    }
+
+    /// Both of them, since reads can switch from one to the other.
+    func invalidate(_ path: String) async {
+        await sftp.invalidate(path)
+        await adb?.invalidate(path)
     }
 
     func setADB(_ transport: ADBTransport?) async {

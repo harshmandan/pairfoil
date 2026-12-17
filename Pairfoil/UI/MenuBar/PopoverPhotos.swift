@@ -232,7 +232,8 @@ private struct PhotoThumb: View {
         Button(action: show) {
             PhotoImage(url: thumbnail, isVideo: photo.isVideo)
                 .frame(width: width, height: PopoverRecentPhotos.thumbnailSize)
-                .clipShape(.rect(cornerRadius: Metrics.Radius.menuItem + 2, style: .continuous))
+                // Small, so a narrow photo still reads as its own shape.
+                .clipShape(.rect(cornerRadius: 4, style: .continuous))
                 .overlay(alignment: .bottomTrailing) { badge }
                 .contentShape(.rect)
         }

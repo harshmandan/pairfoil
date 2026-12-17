@@ -73,21 +73,21 @@ enum MenuStylePictures {
     /// Wi-Fi, signal and battery, each on its own, as the menu shows them.
     struct Details: View {
         var body: some View {
-            // As the menu's header: the bars with the network's name, then
+            // Top to bottom: Wi-Fi, the bars with the network's name, then
             // the battery and its number.
-            HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Image(systemName: "wifi")
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     Image(systemName: "cellularbars")
                     Text(verbatim: "5G")
                 }
-                HStack(spacing: 2) {
+                HStack(spacing: 3) {
                     Image(systemName: "battery.75percent")
                         .foregroundStyle(.green)
                     Text(verbatim: "82%")
                 }
             }
-            .font(.system(size: 8, weight: .medium))
+            .font(.system(size: 10, weight: .medium))
             .monospacedDigit()
             .fixedSize()
             .foregroundStyle(.secondary)

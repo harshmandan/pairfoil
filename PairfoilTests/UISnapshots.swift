@@ -579,10 +579,17 @@ private struct MenuCapture<Menu: View>: View {
     var body: some View {
         ZStack {
             // Stands in for the desktop the menu blurs.
-            LinearGradient(colors: dark
-                           ? [Color(red: 0.10, green: 0.14, blue: 0.30), Color(red: 0.28, green: 0.12, blue: 0.32)]
-                           : [Color(red: 0.62, green: 0.78, blue: 0.95), Color(red: 0.93, green: 0.76, blue: 0.84)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let path = ProcessInfo.processInfo.environment["PAIRFOIL_WALLPAPER"],
+               let image = NSImage(contentsOfFile: path) {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else if ProcessInfo.processInfo.environment["PAIRFOIL_SOFT_WALLPAPER"] != nil {
+                SoftWallpaper(dark: dark)
+            } else {
+                LinearGradient(colors: dark
+                               ? [Color(red: 0.10, green: 0.14, blue: 0.30), Color(red: 0.28, green: 0.12, blue: 0.32)]
+                               : [Color(red: 0.62, green: 0.78, blue: 0.95), Color(red: 0.93, green: 0.76, blue: 0.84)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
             menu
                 .frame(width: Metrics.popoverWidth)
                 .background(MenuMaterial())
@@ -635,6 +642,8 @@ private struct GlassMenuCapture<Menu: View>: View {
             if let path = ProcessInfo.processInfo.environment["PAIRFOIL_WALLPAPER"],
                let image = NSImage(contentsOfFile: path) {
                 Image(nsImage: image).resizable().scaledToFill()
+            } else if ProcessInfo.processInfo.environment["PAIRFOIL_SOFT_WALLPAPER"] != nil {
+                SoftWallpaper(dark: dark)
             } else {
                 BusyDesktop(dark: dark)
             }
@@ -685,5 +694,47 @@ private struct BusyDesktop: View {
                     .offset(x: proxy.size.width * 0.42, y: proxy.size.height * 0.08)
             }
         }
+    }
+}
+
+/// An original wallpaper in the spirit of macOS's own: soft blue and violet
+/// waves. Apple's wallpapers can't ship in a GPL app, and the pictures in
+/// Settings › Menu Style are captured over this
+/// (PAIRFOIL_SOFT_WALLPAPER=1 with the catalogue).
+private struct SoftWallpaper: View {
+    let dark: Bool
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: dark
+                           ? [Color(red: 0.05, green: 0.09, blue: 0.24), Color(red: 0.16, green: 0.12, blue: 0.38),
+                              Color(red: 0.30, green: 0.14, blue: 0.42)]
+                           : [Color(red: 0.55, green: 0.74, blue: 0.98), Color(red: 0.70, green: 0.70, blue: 0.97),
+                              Color(red: 0.88, green: 0.76, blue: 0.95)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            GeometryReader { proxy in
+                let w = proxy.size.width, h = proxy.size.height
+                ZStack {
+                    Ellipse()
+                        .fill(dark ? Color(red: 0.15, green: 0.35, blue: 0.85) : Color(red: 0.35, green: 0.60, blue: 1.0))
+                        .frame(width: w * 1.3, height: h * 0.55)
+                        .rotationEffect(.degrees(-18))
+                        .offset(x: -w * 0.2, y: h * 0.05)
+                    Ellipse()
+                        .fill(dark ? Color(red: 0.55, green: 0.25, blue: 0.75) : Color(red: 0.85, green: 0.62, blue: 0.98))
+                        .frame(width: w * 1.1, height: h * 0.45)
+                        .rotationEffect(.degrees(-24))
+                        .offset(x: w * 0.3, y: h * 0.38)
+                    Ellipse()
+                        .fill(dark ? Color(red: 0.25, green: 0.55, blue: 0.95).opacity(0.7) : Color.white.opacity(0.6))
+                        .frame(width: w * 0.9, height: h * 0.22)
+                        .rotationEffect(.degrees(-14))
+                        .offset(x: w * 0.1, y: -h * 0.28)
+                }
+                .frame(width: w, height: h)
+                .blur(radius: min(w, h) * 0.12)
+            }
+        }
+        .clipped()
     }
 }

@@ -194,7 +194,7 @@ struct GlassPhotoSkeleton: View {
     private func squares(_ fill: some ShapeStyle) -> some View {
         HStack(spacing: spacing) {
             ForEach(0..<6, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
                     .fill(fill)
                     .frame(width: size, height: size)
             }

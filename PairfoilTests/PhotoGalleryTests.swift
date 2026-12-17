@@ -20,10 +20,25 @@ private actor FakeGalleryPhone: PhonePhotoSource {
     var slow = Set<String>()
     private(set) var listings: [String] = []
     private(set) var cancelledDownloads = 0
+    /// Folders whose listing waits until `releaseListing`, like a large
+    /// one on a slow link. Cancelling doesn't hurry it.
+    private var heldListings = Set<String>()
+    private var lingers = false
 
     func setFolder(_ path: String, _ files: [RemoteFile]) { folders[path] = files }
     func setContents(_ path: String, _ data: Data) { contents[path] = data }
     func setSlow(_ path: String) { slow.insert(path) }
+    func setFast(_ path: String) { slow.remove(path) }
+    func holdListing(_ path: String) { heldListings.insert(path) }
+    func releaseListing(_ path: String) { heldListings.remove(path) }
+    /// A cancelled download takes until `stopLingering` to end.
+    func startLingering() { lingers = true }
+    func stopLingering() { lingers = false }
+
+    /// Sleeps even in a cancelled task.
+    private func pause() async {
+        await Task.detached { try? await Task.sleep(for: .milliseconds(5)) }.value
+    }
 
     func storageRoots() async throws -> [String] { roots }
 
@@ -36,6 +51,7 @@ private actor FakeGalleryPhone: PhonePhotoSource {
     func list(_ path: String, progress: (@Sendable (Int) -> Void)?) async throws -> [RemoteFile] {
         guard let files = folders[path] else { throw SFTPError.noSuchFile }
         listings.append(path)
+        while heldListings.contains(path) { await pause() }
         // Two replies, as SFTP sends a long listing in batches.
         progress?(files.count / 2)
         progress?(files.count)
@@ -51,6 +67,7 @@ private actor FakeGalleryPhone: PhonePhotoSource {
             _ = Data(repeating: 7, count: 1000).withUnsafeBytes { Darwin.pwrite(fileDescriptor, $0.baseAddress, 1000, 0) }
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
             cancelledDownloads += 1
+            while lingers { await pause() }
             throw CancellationError()
         }
         guard let data = contents[path] else { throw SFTPError.noSuchFile }
@@ -200,6 +217,66 @@ struct PhotoGalleryTests {
         #expect(photos.count == 10)
         #expect(counts.values == [5, 10])
         #expect(await library.lastCount(of: camera) == 10)
+    }
+
+    // MARK: - Folders changed while the page is open
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func aFolderAddedWhileThePageIsOpenIsListed() async throws {
+        let phone = FakeGalleryPhone()
+        let camera = "\(Self.volume)/DCIM/Camera", download = "\(Self.volume)/Download"
+        await phone.setFolder(camera, [entry(camera, "a.jpg", 10)])
+        await phone.setFolder(download, [entry(download, "meme.jpg", 50)])
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var choice = PhotoFolderChoice()
+        let gallery = PhotoGallery(deviceId: "phone", library: PhotoLibrary(source: phone, cache: PhotoCache(root: root, deviceId: "phone"))) { choice }
+
+        gallery.appeared()
+        #expect(try await eventually { !gallery.isRefreshing })
+        #expect(gallery.photos.map(\.name) == ["a.jpg"])
+
+        choice.add("Download")
+        gallery.foldersChanged()
+        #expect(try await eventually { gallery.photos.map(\.name) == ["meme.jpg", "a.jpg"] })
+
+        // And one taken away goes at once.
+        choice.remove("Download")
+        gallery.foldersChanged()
+        #expect(gallery.photos.map(\.name) == ["a.jpg"])
+        gallery.disappeared()
+    }
+
+    /// The refresh stopped by a change ends while the next one is running,
+    /// and must not mark that one as done or put back what was removed.
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func aStoppedRefreshLeavesTheNextOneAlone() async throws {
+        let phone = FakeGalleryPhone()
+        let camera = "\(Self.volume)/DCIM/Camera", download = "\(Self.volume)/Download"
+        await phone.setFolder(camera, [entry(camera, "a.jpg", 10)])
+        await phone.setFolder(download, [entry(download, "meme.jpg", 50)])
+        await phone.holdListing(download)
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var choice = PhotoFolderChoice(folders: ["Download"])
+        let gallery = PhotoGallery(deviceId: "phone", library: PhotoLibrary(source: phone, cache: PhotoCache(root: root, deviceId: "phone"))) { choice }
+        gallery.appeared()
+        for _ in 0..<400 where await phone.listings.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+
+        // Swapped for Camera, whose listing is held too, while Download's comes.
+        await phone.holdListing(camera)
+        choice = PhotoFolderChoice(folders: ["DCIM/Camera"])
+        gallery.foldersChanged()
+        for _ in 0..<400 where await !phone.listings.contains(camera) { try await Task.sleep(for: .milliseconds(5)) }
+        await phone.releaseListing(download)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(gallery.isRefreshing)
+        #expect(gallery.photos.isEmpty)
+
+        await phone.releaseListing(camera)
+        #expect(try await eventually { !gallery.isRefreshing })
+        #expect(gallery.photos.map(\.name) == ["a.jpg"])
+        gallery.disappeared()
     }
 
     // MARK: - Date sections

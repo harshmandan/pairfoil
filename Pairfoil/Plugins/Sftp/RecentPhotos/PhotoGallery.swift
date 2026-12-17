@@ -64,6 +64,12 @@ final class PhotoGallery {
     /// Which album each listed folder belongs to.
     @ObservationIgnored private var folderAlbum: [String: String] = [:]
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// Which refresh is the current one. One that was stopped can still be
+    /// waiting on the phone, and must leave the next one's state alone.
+    @ObservationIgnored private var refreshNumber = 0
+    /// The phone's chosen folders, read each time: they can change while
+    /// the page is open.
+    @ObservationIgnored private let chosenFolders: () -> PhotoFolderChoice
     /// Where each photo is in `photos`, so a cell coming into view finds
     /// its place without a search through thousands.
     @ObservationIgnored private var positions: [PhonePhoto: Int] = [:]
@@ -89,10 +95,11 @@ final class PhotoGallery {
     }
     #endif
 
-    init(deviceId: String, library: PhotoLibrary) {
+    init(deviceId: String, library: PhotoLibrary, chosenFolders: @escaping () -> PhotoFolderChoice) {
         self.deviceId = deviceId
         self.library = library
-        albums = PhotoAlbum.albums(for: RecentPhotos.shared.folders(for: deviceId))
+        self.chosenFolders = chosenFolders
+        albums = PhotoAlbum.albums(for: chosenFolders())
     }
 
     /// Every photo listed, in any album, for forgetting what was saved.
@@ -100,18 +107,21 @@ final class PhotoGallery {
 
     var album: PhotoAlbum { albums.first { $0.id == albumID } ?? .all }
 
-    /// The photos the grid holds now.
-    var shownPhotos: ArraySlice<PhonePhoto> { photos.prefix(paging.shown) }
-
     // MARK: - Refreshing
 
     /// Looks for new photos in every chosen folder: a stat each, and a new
     /// listing only of those whose date moved. Runs until done or `stop`.
     func refresh() {
         guard isVisible, refreshTask == nil, !isDemo else { return }
+        refreshNumber += 1
+        let number = refreshNumber
+        isRefreshing = true
         refreshTask = Task { [weak self] in
             await self?.run()
-            self?.refreshTask = nil
+            guard let self, refreshNumber == number else { return }
+            refreshTask = nil
+            isRefreshing = false
+            listing = nil
         }
     }
 
@@ -131,6 +141,7 @@ final class PhotoGallery {
     func stop() {
         refreshTask?.cancel()
         refreshTask = nil
+        refreshNumber += 1
         isRefreshing = false
         listing = nil
     }
@@ -138,30 +149,27 @@ final class PhotoGallery {
     /// Settings › Devices changed the folders: lists the new ones now if
     /// the page is open, else at its next opening.
     func foldersChanged() {
-        let choice = RecentPhotos.shared.folders(for: deviceId)
+        let choice = chosenFolders()
         albums = PhotoAlbum.albums(for: choice)
         // A folder turned off leaves All at once, not at the next look.
         folderAlbum = folderAlbum.filter { choice.folders.contains($0.value) }
         byFolder = byFolder.filter { folderAlbum[$0.key] != nil }
         if !albums.contains(where: { $0.id == albumID }) { albumID = PhotoAlbum.all.id }
-        if refreshTask != nil {
-            stop()
-            refresh()
-        }
+        // Also when nothing was running: a folder just added is listed now,
+        // not at the page's next opening.
+        stop()
+        refresh()
         rebuild()
     }
 
+    /// One refresh. Stopped, it changes nothing more: each wait on the phone
+    /// is followed by a check.
     private func run() async {
-        isRefreshing = true
-        defer {
-            isRefreshing = false
-            listing = nil
-        }
-        let choice = RecentPhotos.shared.folders(for: deviceId)
+        let choice = chosenFolders()
         albums = PhotoAlbum.albums(for: choice)
         // The last listing at once, from disk; the phone is asked for
         // changes after.
-        if byFolder.isEmpty, let saved = await library.savedListings() {
+        if byFolder.isEmpty, let saved = await library.savedListings(), !Task.isCancelled {
             for album in choice.folders {
                 for folder in PhotoFolderChoice.absolute(album, roots: saved.roots) {
                     guard let photos = saved.photos[folder] else { continue }
@@ -172,25 +180,30 @@ final class PhotoGallery {
             rebuild()
         }
         do {
+            try Task.checkCancellation()
             let roots = try await library.roots()
             // The album on screen first, so it fills before the others.
             let ordered = choice.folders.filter { $0 == albumID } + choice.folders.filter { $0 != albumID }
             var listed = Set<String>()
             for album in ordered {
                 for folder in PhotoFolderChoice.absolute(album, roots: roots) {
+                    let expected = await library.lastCount(of: folder)
                     try Task.checkCancellation()
                     listed.insert(folder)
                     listing = Listing(folder: folder, name: PhotoFolderChoice.displayName(album), count: 0,
-                                      expected: await library.lastCount(of: folder))
+                                      expected: expected)
                     do {
                         let found = try await library.photos(in: folder) { count in
                             Task { @MainActor in
                                 if self.listing?.folder == folder { self.listing?.count = count }
                             }
                         }
+                        try Task.checkCancellation()
                         byFolder[folder] = found
                         folderAlbum[folder] = album
                     } catch is SFTPError {
+                        // Stopped, the phone's answer says nothing.
+                        try Task.checkCancellation()
                         // Not on this phone: most have only some folders.
                         byFolder[folder] = nil
                         folderAlbum[folder] = album
@@ -198,6 +211,7 @@ final class PhotoGallery {
                     rebuild()
                 }
             }
+            try Task.checkCancellation()
             // Folders no longer chosen.
             for folder in byFolder.keys where !listed.contains(folder) { byFolder[folder] = nil }
             folderAlbum = folderAlbum.filter { listed.contains($0.key) }
@@ -206,6 +220,7 @@ final class PhotoGallery {
             rebuild()
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled else { return }
             PairfoilLog("[Photos] Couldn't list the gallery: \(error.localizedDescription)")
             problem = error.localizedDescription
         }

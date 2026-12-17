@@ -171,8 +171,12 @@ final class RecentPhotos {
         feeds[deviceId, default: Feed()].isRefreshing = true
         refreshes[deviceId] = Task {
             defer {
-                refreshes[deviceId] = nil
-                feeds[deviceId]?.isRefreshing = false
+                // Not once forgotten: Photos turned off and on again may
+                // have a new refresh running by now.
+                if libraries[deviceId] === library {
+                    refreshes[deviceId] = nil
+                    feeds[deviceId]?.isRefreshing = false
+                }
             }
             do {
                 let photos = try await library.scan(choice)
@@ -225,7 +229,9 @@ final class RecentPhotos {
     /// it shows what was there at once while it looks for new photos.
     func gallery(for deviceId: String) -> PhotoGallery {
         if let gallery = galleries[deviceId] { return gallery }
-        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId))
+        let gallery = PhotoGallery(deviceId: deviceId, library: library(for: deviceId)) { [unowned self] in
+            folders(for: deviceId)
+        }
         galleries[deviceId] = gallery
         return gallery
     }

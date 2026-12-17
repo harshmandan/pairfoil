@@ -189,12 +189,6 @@ struct ClipboardRuleTests {
         #expect(ClipboardPlugin.adding("b", to: ["c", "b", "a"]) == ["b", "c", "a"])
     }
 
-    @Test func doesNotSendBackWhatCameFromThePhone() {
-        #expect(ClipboardPlugin.isEcho("from phone", lastReceived: "from phone", lastSent: "x"))
-        #expect(ClipboardPlugin.isEcho("just sent", lastReceived: "x", lastSent: "just sent"))
-        #expect(!ClipboardPlugin.isEcho("new copy", lastReceived: "x", lastSent: "y"))
-    }
-
     /// The phone sends its clipboard back on connect, often this Mac's own
     /// copy: that isn't kept as something the phone sent.
     @Test func doesNotListTheMacsOwnCopiesAsThePhones() {

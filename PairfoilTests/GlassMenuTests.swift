@@ -6,7 +6,7 @@
 //  card offers, and what its × clears on the phone.
 //
 
-import CoreGraphics
+import AppKit
 import Foundation
 import Testing
 @testable import Pairfoil
@@ -46,6 +46,45 @@ struct GlassMenuTests {
         let frame = GlassMenuLayout.frame(iconMidX: 2000, visibleFrame: second, height: 500, width: 448, halo: 44)
         #expect(frame.midX == 2000)
         #expect(frame.maxY == second.maxY)
+    }
+
+    @Test func staysUnderAMenuBarThatHidesItself() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let area = GlassMenuLayout.area(visibleFrame: screen, screenFrame: screen, barHeight: 33)
+        #expect(area == CGRect(x: 0, y: 0, width: 1512, height: 949))
+        // With the Dock at the bottom, only the top moves.
+        let overDock = CGRect(x: 0, y: 70, width: 1512, height: 912)
+        #expect(GlassMenuLayout.area(visibleFrame: overDock, screenFrame: screen, barHeight: 33)
+                == CGRect(x: 0, y: 70, width: 1512, height: 879))
+    }
+
+    @Test func aMenuBarThatStaysIsLeftToTheVisibleFrame() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let visible = CGRect(x: 0, y: 0, width: 1512, height: 949)
+        #expect(GlassMenuLayout.area(visibleFrame: visible, screenFrame: screen, barHeight: 37) == visible)
+    }
+
+    // MARK: - Closing
+
+    @Test func anotherAppInFrontClosesTheMenu() {
+        #expect(GlassMenuLayout.closes(forActivated: 2, policy: .regular, own: 1))
+    }
+
+    @Test func itsOwnPanelsAndSystemAlertsDoNot() {
+        #expect(!GlassMenuLayout.closes(forActivated: 1, policy: .regular, own: 1))
+        #expect(!GlassMenuLayout.closes(forActivated: 2, policy: .accessory, own: 1))
+        #expect(!GlassMenuLayout.closes(forActivated: 2, policy: .prohibited, own: 1))
+    }
+
+    // MARK: - Arrow keys
+
+    @Test func arrowKeysWalkTheRowsAndWrap() {
+        let rows = ["header", "transfer-a", "transfer-b"]
+        #expect(PopoverFocus.popover.moved(by: 1, in: rows) == .row("header"))
+        #expect(PopoverFocus.popover.moved(by: -1, in: rows) == .row("transfer-b"))
+        #expect(PopoverFocus.row("transfer-a").moved(by: 1, in: rows) == .row("transfer-b"))
+        #expect(PopoverFocus.row("transfer-b").moved(by: 1, in: rows) == .row("header"))
+        #expect(PopoverFocus.popover.moved(by: 1, in: []) == nil)
     }
 
     // MARK: - Actions

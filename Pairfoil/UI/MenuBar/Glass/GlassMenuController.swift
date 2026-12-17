@@ -14,22 +14,41 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Where the menu's window goes, worked out apart from AppKit so tests
-/// can reach it.
-enum GlassMenuLayout {
+/// Where the menu's window goes and what closes it, worked out apart from
+/// AppKit so tests can reach it.
+nonisolated enum GlassMenuLayout {
     /// The stack's gap from the screen's side when the icon is near it.
     static let screenMargin: CGFloat = 8
 
     /// The window's frame: centred on the icon, under the menu bar, moved
     /// in so the stack (not its halo) stays `screenMargin` from the sides.
     static func frame(iconMidX: CGFloat, visibleFrame: CGRect, height: CGFloat,
-                      width: CGFloat = GlassMenuRoot.width, halo: CGFloat = GlassMenuRoot.haloMargin) -> CGRect {
+                      width: CGFloat, halo: CGFloat) -> CGRect {
         let height = min(height, visibleFrame.height)
         var x = iconMidX - width / 2
         let lowest = visibleFrame.minX + screenMargin - halo
         let highest = visibleFrame.maxX - screenMargin - (width - halo)
         x = min(max(x, lowest), max(lowest, highest))
         return CGRect(x: x.rounded(), y: visibleFrame.maxY - height, width: width, height: height)
+    }
+
+    /// The part of the screen the menu may use: under the menu bar. A menu
+    /// bar that hides itself takes nothing off the visible frame, yet it's
+    /// showing when its icon is clicked, and the stack covered it.
+    static func area(visibleFrame: CGRect, screenFrame: CGRect, barHeight: CGFloat) -> CGRect {
+        let barIsCounted = screenFrame.maxY - visibleFrame.maxY > 8
+        guard !barIsCounted else { return visibleFrame }
+        var area = visibleFrame
+        area.size.height = screenFrame.maxY - barHeight - visibleFrame.minY
+        return area
+    }
+
+    /// Whether the menu closes when an app becomes the active one: another
+    /// app does. Pairfoil's own panels and popovers opened from the menu
+    /// don't, nor does a system alert, which belongs to a background agent.
+    static func closes(forActivated pid: pid_t, policy: NSApplication.ActivationPolicy,
+                       own: pid_t = ProcessInfo.processInfo.processIdentifier) -> Bool {
+        pid != own && policy == .regular
     }
 }
 
@@ -145,6 +164,17 @@ final class GlassMenuController: NSObject {
                     }
                 })
         }
+        // Nor over an app opened without a click, such as with ⌘Tab.
+        appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                guard let app, GlassMenuLayout.closes(forActivated: app.processIdentifier, policy: app.activationPolicy)
+                else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.panel.isVisible else { return }
+                    self.close()
+                }
+            })
         #if DEBUG
         // For checking the real blur on screen from a script: shows the menu
         // without making it key, so nobody's focus moves, and hides it.
@@ -371,7 +401,9 @@ final class GlassMenuController: NSObject {
     private func place() {
         guard let button = statusItem.button, let buttonWindow = button.window, let screen else { return }
         let icon = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let visible = screen.visibleFrame
+        // The status item's window is as tall as the menu bar, hidden or not.
+        let visible = GlassMenuLayout.area(visibleFrame: screen.visibleFrame, screenFrame: screen.frame,
+                                           barHeight: max(buttonWindow.frame.height, screen.safeAreaInsets.top))
         // A stack taller than the screen scrolls.
         if state.maxHeight != visible.height { state.maxHeight = visible.height }
         if panel === classicPanel {
@@ -397,7 +429,8 @@ final class GlassMenuController: NSObject {
             return
         }
         let height = state.contentHeight > 0 ? state.contentHeight : visible.height
-        let frame = GlassMenuLayout.frame(iconMidX: icon.midX, visibleFrame: visible, height: height)
+        let frame = GlassMenuLayout.frame(iconMidX: icon.midX, visibleFrame: visible, height: height,
+                                          width: GlassMenuRoot.width, halo: GlassMenuRoot.haloMargin)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
     }
 
@@ -461,10 +494,6 @@ final class GlassMenuController: NSObject {
         }) {
             monitors.append(local)
         }
-        observers.append(NotificationCenter.default.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.close() }
-            })
         observers.append(NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
                 // Asked once the new key window is set: the Pointer popover

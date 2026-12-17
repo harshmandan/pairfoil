@@ -170,6 +170,9 @@ final class GlassMenuController: NSObject {
                     } else if command == "sizes" {
                         let content = self.classicPanel.contentView
                         PairfoilLog("[Classic] panel \(self.classicPanel.frame) content \(content?.frame ?? .zero) host \(content?.subviews.first?.frame ?? .zero) measured \(self.classicHeight)")
+                    } else if command == "photo" || command == "unphoto" {
+                        // The Photos page opens, or closes, its first photo.
+                        NotificationCenter.default.post(name: .pairfoilDebugOpenPhoto, object: command == "photo")
                     } else if command == "all" {
                         // As a click on the classic menu's "N more notifications".
                         NotificationCenter.default.post(name: .pairfoilDebugShowAll, object: nil)
@@ -541,6 +544,7 @@ enum MenuStyle: String, CaseIterable, Identifiable {
 #if DEBUG
 extension Notification.Name {
     static let pairfoilDebugShowAll = Notification.Name("PairfoilDebugShowAll")
+    static let pairfoilDebugOpenPhoto = Notification.Name("PairfoilDebugOpenPhoto")
 }
 
 /// Draws the classic menu's first notification as hovered, for recording

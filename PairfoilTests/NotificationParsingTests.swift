@@ -19,6 +19,9 @@ struct NotificationParsingTests {
         #expect(item(id: "0|com.whatsapp|12|tag|10123").glyphKey == "com.whatsapp")
         #expect(item(id: "opaque-id").packageName == nil)
         #expect(item(id: "opaque-id").glyphKey == "WhatsApp")
+        #expect(AndroidNotificationKey("0|com.whatsapp|-12||10123")?.package == "com.whatsapp")
+        #expect(AndroidNotificationKey("0||12|tag|10123") == nil)
+        #expect(AndroidNotificationKey("a|b|c|d|e") == nil)
     }
 
     @Test func namesTheSenderWhereItChanges() {

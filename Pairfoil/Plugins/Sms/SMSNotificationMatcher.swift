@@ -24,15 +24,11 @@ enum SMSNotificationMatcher {
     /// Names used when the notification's key has no package in it.
     nonisolated private static let smsAppNames: Set<String> = ["messages", "google messages", "samsung messages", "messaging"]
 
-    /// Whether a phone notification is from a text-message app. KDE Connect
-    /// sends the notification's key, "user|package|id|tag|uid"; its package
-    /// decides, so a chat app called "Messages" doesn't count. Older senders
+    /// Whether a phone notification is from a text-message app. The package
+    /// in its key decides, so a chat app called "Messages" doesn't count. Older senders
     /// use other IDs, and only the app's name is left to go on.
     nonisolated static func isSMSApp(appName: String, notificationId: String) -> Bool {
-        let fields = notificationId.split(separator: "|", omittingEmptySubsequences: false)
-        if fields.count >= 5, Int(fields[0]) != nil, Int(fields[2]) != nil {
-            return smsPackages.contains(fields[1].trimmingCharacters(in: .whitespaces))
-        }
+        if let key = AndroidNotificationKey(notificationId) { return smsPackages.contains(key.package) }
         return smsAppNames.contains(appName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 

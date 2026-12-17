@@ -892,17 +892,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     /// A chat as text for a banner: each message, with its sender's name
     /// before it when the sender changes. The first sender is the title.
     nonisolated static func plainText(of conversation: [PhoneNotification.ConversationLine], title: String) -> String {
-        var previous = title
-        var lines: [String] = []
-        for line in conversation {
-            if !line.sender.isEmpty, line.sender != previous {
-                lines.append("\(line.sender): \(line.content)")
-                previous = line.sender
-            } else {
-                lines.append(line.content)
-            }
-        }
-        return lines.joined(separator: "\n")
+        PhoneNotification.namingSenders(conversation, title: title)
+            .map { line in line.name.map { "\($0): \(line.content)" } ?? line.content }
+            .joined(separator: "\n")
     }
 
     /// Android 15 hides the content of notifications it thinks are

@@ -238,14 +238,13 @@ struct ConversationText: View {
 
     private var attributed: AttributedString {
         var result = AttributedString()
-        var previous = notification.title
-        for (index, line) in notification.conversation.enumerated() {
+        let lines = PhoneNotification.namingSenders(notification.conversation, title: notification.title)
+        for (index, line) in lines.enumerated() {
             if index > 0 { result += AttributedString("\n") }
-            if !line.sender.isEmpty, line.sender != previous {
-                var sender = AttributedString(line.sender + ": ")
+            if let name = line.name {
+                var sender = AttributedString(name + ": ")
                 sender.font = .body.weight(.semibold)
                 result += sender
-                previous = line.sender
             }
             result += AttributedString(line.content)
         }

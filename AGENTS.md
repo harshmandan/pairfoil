@@ -9,7 +9,7 @@ KDE Connect protocol, so an Android phone running the stock KDE Connect app
 works with a Mac: notifications, texts, files, clipboard, media, calls, remote
 input, the phone as a drive in Finder. There is no Pairfoil app on the phone.
 
-- Licence: GPL-2.0 (inherited from Tether). See "Dependencies" before adding any.
+- Licence: GPL-2.0. See "Dependencies" before adding any.
 - Distribution: self-signed ("Pairfoil Self-Signed"), not notarised, own updater
   (`updates/latest.json` + GitHub releases). No Apple team ID, so no App Groups,
   provisioning profiles or data-protection keychain.
@@ -30,8 +30,6 @@ Read `docs/ARCHITECTURE.md` first. The source mirrors KDE Connect's tree:
 - `Vendor/kdeconnect-kde`: KDE Connect desktop source (submodule, reference only).
   Update with `git submodule update --remote Vendor/kdeconnect-kde`.
 - `docs/review/2026-12-08/`: the last full review and roadmap.
-- The GitHub remote is `pairfoil` (harshmandan/pairfoil). Tether is credited
-  in the README but isn't a remote.
 
 ## Build and test
 

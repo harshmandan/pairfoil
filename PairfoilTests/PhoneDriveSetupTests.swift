@@ -98,8 +98,8 @@ struct MountTableTests {
 }
 
 /// mount_nfs started before the drive's .local name answered failed with
-/// "can't resolve host" (subhashhhhhh/Tether#29): Pairfoil waits for the
-/// name and falls back to localhost.
+/// "can't resolve host" (seen on another Mac): Pairfoil waits for the name
+/// and falls back to localhost.
 struct PhoneMountHostNameTests {
     @Test func recognisesAnUnresolvedHost() {
         let output = """

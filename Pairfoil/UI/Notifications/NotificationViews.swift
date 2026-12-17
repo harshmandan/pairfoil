@@ -138,12 +138,17 @@ struct InlineReplyField: View {
         if isCompact {
             // A macOS banner's reply: the field, and a wide Send under it.
             VStack(spacing: 8) {
-                field
+                compactField
                 sendButton
                     .disabled(!canSend)
             }
             .controlSize(.large)
-            .onAppear { isFocused = true }
+            // Once it's in the window: set while the card was still
+            // animating open, the focus didn't take.
+            .task {
+                try? await Task.sleep(for: .milliseconds(60))
+                isFocused = true
+            }
         } else {
             row
         }
@@ -165,6 +170,24 @@ struct InlineReplyField: View {
             .focused($isFocused)
             .onSubmit(send)
             .onExitCommand(perform: escape)
+    }
+
+    /// A plain field on a soft fill: AppKit's bordered field drew its
+    /// bezel black for a moment while the card animated open.
+    private var compactField: some View {
+        TextField(placeholder, text: $text)
+            .textFieldStyle(.plain)
+            .focused($isFocused)
+            .onSubmit(send)
+            .onExitCommand(perform: escape)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Color.primary.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.1),
+                                  lineWidth: isFocused ? 1.5 : 1)
+            }
     }
 
     private var row: some View {

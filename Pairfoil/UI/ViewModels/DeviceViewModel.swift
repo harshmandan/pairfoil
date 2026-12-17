@@ -295,6 +295,13 @@ final class DeviceViewModel: Identifiable, Hashable {
         return name.isEmpty ? nil : name.capitalized
     }
 
+    /// Whether a name reads as an Indian SMS sender ID, as "AX-BSELTD-S" or
+    /// "VM-HDFCBK": a two-letter route, a dash, the sender, and maybe a
+    /// letter for its kind. These take no replies.
+    nonisolated static func looksLikeSenderID(_ name: String) -> Bool {
+        name.range(of: #"^[A-Z0-9]{2}-[A-Z0-9]{3,}(-[A-Z])?$"#, options: .regularExpression) != nil
+    }
+
     /// Whether a thread is from a business's sender ID rather than a person:
     /// one address that isn't in the contacts and isn't a phone number.
     func isSenderID(_ thread: SMSConversation) -> Bool {

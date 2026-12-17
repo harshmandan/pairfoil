@@ -211,19 +211,40 @@ struct OfflineDeviceView: View {
     @State private var deviceToUnpair: DeviceViewModel?
 
     var body: some View {
-        ContentUnavailableView {
-            Label(device.name, systemImage: device.deviceType.systemImageName)
-        } description: {
-            Text("\(device.name) isn't nearby. Open KDE Connect on it, on the same Wi-Fi as this Mac or on Tailscale; it reconnects by itself.")
-        } actions: {
-            // Connect by Address is one step inside Can't Find Your Phone,
-            // with the checks that say whether it's needed.
-            PhoneSearchButton(appModel: appModel, title: "Look Again")
-                .frame(minHeight: 28)
-            Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
-                .buttonStyle(.link)
-            Button("Unpair…", role: .destructive) { deviceToUnpair = device }
+        // Drawn here rather than as ContentUnavailableView: that set the
+        // phone far above its name and the buttons in one crowded row.
+        VStack(spacing: 22) {
+            VStack(spacing: 10) {
+                Image(systemName: device.deviceType.systemImageName)
+                    .font(.system(size: 44, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(device.name)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(device.name) isn't nearby. Open KDE Connect on it, on the same Wi-Fi as this Mac or on Tailscale; it reconnects by itself.")
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // One action a row: the main one first, help under it, and
+            // Unpair quietly last.
+            VStack(spacing: 12) {
+                PhoneSearchButton(appModel: appModel, title: "Look Again", size: .large)
+                    .frame(minHeight: 32)
+                // Connect by Address is one step inside Can't Find Your
+                // Phone, with the checks that say whether it's needed.
+                Button("Can't Find Your Phone?") { appModel.isShowingDiagnostics = true }
+                    .buttonStyle(.link)
+                Button("Unpair…", role: .destructive) { deviceToUnpair = device }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.red)
+                    .padding(.top, 8)
+            }
         }
+        .frame(maxWidth: 420)
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .unpairConfirmation(for: $deviceToUnpair, name: \.name) { $0.unpair() }
     }
 }

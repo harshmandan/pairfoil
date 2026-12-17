@@ -345,16 +345,22 @@ struct AppGlyphIcon: View {
         }
     }
 
+    /// The tile under a bundled logo: WhatsApp's own green, under its white
+    /// bubble; white for the rest, as their icons are.
+    static func brandTile(for logo: String) -> Color {
+        logo == "WhatsAppLogo" ? Color(red: 0x25 / 255, green: 0xD3 / 255, blue: 0x66 / 255) : .white
+    }
+
     var body: some View {
         if let logo = Self.brandLogo(for: appName) {
-            // In its own colours on white, as the app's icon is.
+            // In its own colours on its tile, as the app's icon is.
             Image(logo)
                 .resizable()
                 .interpolation(.high)
                 .scaledToFit()
                 .padding(size * 0.18)
                 .frame(width: size, height: size)
-                .background(.white, in: .rect(cornerRadius: cornerRadius, style: .continuous))
+                .background(Self.brandTile(for: logo), in: .rect(cornerRadius: cornerRadius, style: .continuous))
                 .accessibilityHidden(true)
         } else {
             glyphIcon

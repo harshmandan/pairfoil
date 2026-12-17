@@ -104,4 +104,17 @@ struct GlassMenuTests {
         #expect(item != nil)
         #expect(item.map { GlassMenuFeed.textNotifications(for: $0, on: phone) }?.isEmpty == true)
     }
+
+    @Test(arguments: [("AX-BSELTD-S", true), ("VM-HDFCBK", true), ("JD-ICICIT-T", true),
+                      ("Mom", false), ("+918952815902", false), ("AMAZON", false), ("Alex Rivera", false)])
+    func findsSenderIDs(name: String, expected: Bool) {
+        #expect(DeviceViewModel.looksLikeSenderID(name) == expected)
+    }
+
+    @Test func aBlankSecondLineGetsAThirdLine() {
+        #expect(GlassNotificationCard.previewLines("Offers on NOW!\n\nShop again") == 3)
+        #expect(GlassNotificationCard.previewLines("One\nTwo\nThree") == 2)
+        #expect(GlassNotificationCard.previewLines("Just one line") == 2)
+        #expect(GlassNotificationCard.previewLines("Ends with a gap\n\n") == 2)
+    }
 }

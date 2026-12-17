@@ -130,6 +130,10 @@ struct GlassMenuRoot: View {
             }
         }
         .frame(width: Self.width)
+        // Pinned to the window's top: the blur under the cards is drawn
+        // from there, and a stack centred in a taller window (on the first
+        // open, before its height is known) put the blur above the cards.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .coordinateSpace(.named(Self.space))
         .onPreferenceChange(GlassCardShapesKey.self) { shapes in
             MainActor.assumeIsolated { state.cardShapes = shapes }
@@ -137,6 +141,7 @@ struct GlassMenuRoot: View {
         // The menu only shows while its panel is key, but the panel doesn't
         // make Pairfoil the active app, and in an inactive app glass
         // buttons draw grey and the red badge loses its colour.
+        .environment(\.glassMenuOpenings, state.openings)
         .environment(\.controlActiveState, .key)
         .environment(\.appearsActive, true)
         // No ring round whichever button takes focus when the menu opens
@@ -462,6 +467,11 @@ struct GlassMenuStack: View {
 
 /// Texts, newest first, each a card; the count of unread ones on a red
 /// badge, and Open Messages.
+extension EnvironmentValues {
+    /// Counts the menu's openings, so its parts can start fresh each time.
+    @Entry var glassMenuOpenings = 0
+}
+
 struct GlassMessagesSection: View {
     let scope: PopoverScope
     let appModel: PairfoilAppModel
@@ -469,9 +479,15 @@ struct GlassMessagesSection: View {
     let close: () -> Void
     @AppStorage(MenuBarMessages.settingKey) private var showsMessages = true
     @AppStorage(MenuBarMessages.hidePreviewsKey) private var hidesPreviews = false
+    @Environment(\.glassMenuOpenings) private var openings
     @State private var expanded: String?
 
     var body: some View {
+        // Each opening starts with every card closed; what was typed stays.
+        content.onChange(of: openings) { expanded = nil }
+    }
+
+    @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.sms) || $0.isPluginEnabled(.notifications) }
         let items = showsMessages ? MenuBarFeed.messages(on: devices, hidesPreviews: hidesPreviews) : []
         let unread = MenuBarFeed.unreadMessages(on: devices)
@@ -479,12 +495,11 @@ struct GlassMessagesSection: View {
             GlassMenuSection {
             GlassSectionHeader(String(localized: "Messages"), count: unread,
                                countLabel: String(localized: "\(unread) unread"),
-                               action: String(localized: "Open Messages"),
-                               actionHelp: String(localized: "Open Messages in the Pairfoil window"),
-                               perform: {
+                               openTitle: {
                                    close()
                                    appModel.openMessages(deviceId: devices.first?.id)
-                               })
+                               },
+                               openHelp: String(localized: "Open Messages in the Pairfoil window"))
             ForEach(items) { item in
                 card(item)
             }
@@ -499,14 +514,16 @@ struct GlassMessagesSection: View {
         let notes = device.map { GlassMenuFeed.textNotifications(for: item, on: $0) } ?? []
         var actions: [GlassCardAction] = []
         if let code = item.code { actions.append(.copy(code)) }
-        if threadId != nil { actions.append(.reply()) }
+        // A business's sender ID takes no replies.
+        let canReply = threadId != nil && !item.isSenderID
+        if canReply { actions.append(.reply()) }
         // A code's card has Copy and Reply, as the board has it; other
         // unread texts can be marked read.
         if item.code == nil, item.isUnread, let threadId, let device {
             actions.append(GlassCardAction(title: String(localized: "Mark as Read"),
                                            kind: .perform { device.markThreadRead(threadId) }))
         }
-        let reply = threadId.map { threadId in
+        let reply = (canReply ? threadId : nil).map { threadId in
             GlassCardReply(
                 placeholder: "Text Message",
                 draft: Binding(get: { appModel.quickReplyDraft(deviceId: item.deviceId, threadId: threadId) },
@@ -540,10 +557,16 @@ struct GlassMessagesSection: View {
 struct GlassNotificationsSection: View {
     let scope: PopoverScope
     let open: (DeviceViewModel, DeviceSection) -> Void
+    @Environment(\.glassMenuOpenings) private var openings
     @State private var expanded: String?
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
+        // Each opening starts with every card closed; what was typed stays.
+        content.onChange(of: openings) { expanded = nil }
+    }
+
+    @ViewBuilder private var content: some View {
         let devices = scope.devices.filter { $0.isPluginEnabled(.notifications) }
         let all = MenuBarFeed.notifications(on: devices)
         GlassMenuSection {

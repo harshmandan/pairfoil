@@ -75,7 +75,8 @@ enum MenuBarFeed {
                                                       hidesPreviews: hidesPreviews)
                 items.append(MessageItem(deviceId: device.id, source: .notification(note), title: preview.title,
                                          snippet: preview.snippet, date: note.date, isUnread: true,
-                                         code: hidesPreviews ? nil : note.code, photo: nil, isSenderID: false))
+                                         code: hidesPreviews ? nil : note.code, photo: nil,
+                                         isSenderID: !hidesPreviews && DeviceViewModel.looksLikeSenderID(note.title)))
             }
             // Threads are kept newest first, so only the first few can make it.
             for thread in threads.prefix(limit) {
@@ -87,7 +88,8 @@ enum MenuBarFeed {
                                          snippet: preview.snippet, date: thread.lastDate, isUnread: unread > 0,
                                          code: hidesPreviews ? nil : codes[thread.threadId],
                                          photo: hidesPreviews ? nil : device.photo(for: thread),
-                                         isSenderID: !hidesPreviews && device.isSenderID(thread)))
+                                         isSenderID: !hidesPreviews && (device.isSenderID(thread)
+                                             || thread.addresses.contains(where: DeviceViewModel.looksLikeSenderID))))
             }
         }
         return Array(items.sorted { $0.date > $1.date }.prefix(max(0, limit)))

@@ -79,6 +79,9 @@ final class GlassMenuController: NSObject {
     private var halo: FeatheredEffectView?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
+    /// Kept for the app's life, apart from `observers`, which closing
+    /// clears: closing used to drop these too.
+    private var appObservers: [NSObjectProtocol] = []
     /// When the menu last closed: a click on the icon that closed it by
     /// taking focus away shouldn't open it again straight after.
     private var closedAt = Date.distantPast
@@ -107,11 +110,20 @@ final class GlassMenuController: NSObject {
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.renderIcon() }
             })
+        // A swipe to another desktop closes it, as other menu bar menus
+        // close: the panel joins every Space, so it would follow along.
+        appObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.panel.isVisible else { return }
+                    self.close()
+                }
+            })
         #if DEBUG
         // For checking the real blur on screen from a script: shows the menu
         // without making it key, so nobody's focus moves, and hides it.
         // `PairfoilDebugGlassMenu` with object "show" or "hide".
-        observers.append(DistributedNotificationCenter.default().addObserver(
+        appObservers.append(DistributedNotificationCenter.default().addObserver(
             forName: .init("PairfoilDebugGlassMenu"), object: nil, queue: .main) { [weak self] note in
                 let command = note.object as? String
                 MainActor.assumeIsolated {

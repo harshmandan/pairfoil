@@ -91,6 +91,18 @@ struct GlassNotificationCard: View {
     static let animation = Animation.smooth(duration: 0.25)
 
     private var showsHover: Bool { isHovering || forcedHighlight == id }
+    /// Lines a closed card shows: two, or three when the second line is
+    /// blank, as in "Offers on NOW!", a blank line, then "Shop again…".
+    static func previewLines(_ text: String) -> Int {
+        let lines = trimmed(text).split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.count > 2 && lines[1].allSatisfy(\.isWhitespace) ? 3 : 2
+    }
+
+    /// Without blank lines at the end, which only made the card taller.
+    static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var expanded: Bool { isExpanded || forcedExpansion == id }
     private var showsActions: Bool { showsHover && !expanded && !actions.isEmpty }
 
@@ -105,9 +117,11 @@ struct GlassNotificationCard: View {
                             .font(GlassMetrics.bodyFont.weight(.semibold))
                             .lineLimit(1)
                     }
-                    Text(text)
+                    // Closed: two lines, or three when the second is blank,
+                    // so a gap the sender left doesn't use up the preview.
+                    Text(Self.trimmed(text))
                         .font(GlassMetrics.bodyFont)
-                        .lineLimit(expanded ? nil : 2)
+                        .lineLimit(expanded ? nil : Self.previewLines(text))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -125,7 +139,7 @@ struct GlassNotificationCard: View {
                                 Rectangle()
                             }
                             .frame(width: actionsWidth + 28, height: 22)
-                            .offset(y: 6)
+                            .offset(y: 4)
                             .blendMode(.destinationOut)
                             .transition(.opacity)
                         }
@@ -138,7 +152,7 @@ struct GlassNotificationCard: View {
                     // only the end of the last line, never the title or time.
                     hoverActions
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { actionsWidth = $0 }
-                        .offset(y: 6)
+                        .offset(y: 4)
                         .transition(.opacity)
                 }
             }
@@ -457,8 +471,8 @@ private struct ActionPill: ViewModifier {
     func body(content: Content) -> some View {
         content
             .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 11)
-            .frame(height: 24)
+            .padding(.horizontal, 14)
+            .frame(height: 22)
             .background(Color.primary.opacity(isHovering ? 0.2 : 0.13), in: .capsule)
             .contentShape(.capsule)
             .onHover { isHovering = $0 }

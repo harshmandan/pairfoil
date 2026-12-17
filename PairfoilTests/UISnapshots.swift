@@ -40,12 +40,14 @@ import ScreenCaptureKit
                              titled: false, to: dir.appendingPathComponent("menubar-\(suffix).png"))
         }
 
+        // The tests run in the app's own settings: keep the person's value.
+        let foldedBefore = UserDefaults.standard.object(forKey: "pairfoil_folded_devices")
         UserDefaults.standard.set("mock_phone", forKey: "pairfoil_folded_devices")
         let folded = PairfoilAppModel.mock()
         folded.selectedDeviceId = "mock_tablet"
         try await render(MainWindowView(appModel: folded, initialSection: .notifications), size: windowSize, dark: true,
                          to: dir.appendingPathComponent("main-folded-dark.png"))
-        UserDefaults.standard.removeObject(forKey: "pairfoil_folded_devices")
+        UserDefaults.standard.set(foldedBefore, forKey: "pairfoil_folded_devices")
 
         try await render(MainWindowView(appModel: .mockEmpty()), size: windowSize, dark: false,
                          to: dir.appendingPathComponent("main-onboarding-light.png"))
@@ -223,7 +225,7 @@ import ScreenCaptureKit
             return connected([.mockConnectedPhone(), .mockConnectedTablet()] + extra)
         }
         func paused() -> PairfoilAppModel {
-            PairfoilPause.shared.pause(for: 48 * 60)
+            PairfoilPause.shared.showForScreenshot(pausedFor: 48 * 60)
             return onePhone()
         }
         func identityProblem() -> PairfoilAppModel {
@@ -236,7 +238,7 @@ import ScreenCaptureKit
             model.offlineDevices = [.mockOfflinePhone()]
             return model
         }
-        defer { PairfoilPause.shared.resume() }
+        defer { PairfoilPause.shared.showForScreenshot(pausedFor: nil) }
 
         // (state, model, tab, row drawn as hovered)
         let popovers: [(String, () -> PairfoilAppModel, PopoverTab, String?)] = [
@@ -260,7 +262,7 @@ import ScreenCaptureKit
                 let size = MenuCapture.size(of: menu, dark: dark)
                 try await render(MenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                                  to: dir.appendingPathComponent("catalogue-menubar-\(name)-\(look).png"))
-                PairfoilPause.shared.resume()
+                PairfoilPause.shared.showForScreenshot(pausedFor: nil)
             }
 
             try await renderGlassMenu(dark: dark, to: dir)
@@ -290,9 +292,10 @@ import ScreenCaptureKit
     /// matters. Files are named catalogue-glass-<state>-<appearance>.png.
     private func renderGlassMenu(dark: Bool, to dir: URL) async throws {
         let look = dark ? "dark" : "light"
-        let defaults = UserDefaults.standard
-        let photosWereOn = defaults.bool(forKey: RecentPhotos.settingKey)
-        defer { defaults.set(photosWereOn, forKey: RecentPhotos.settingKey) }
+        // The menu's own settings store, not the app's: the tests run inside
+        // Pairfoil's settings, and switching Recent Photos there switched it
+        // in the copy of Pairfoil the person was using.
+        let defaults = GlassMenuCapture<EmptyView>.store
 
         func connected(_ devices: [DeviceViewModel]) -> PairfoilAppModel {
             let model = PairfoilAppModel.mockEmpty()
@@ -311,7 +314,7 @@ import ScreenCaptureKit
             return connected([phone])
         }
         func paused() -> PairfoilAppModel {
-            PairfoilPause.shared.pause(for: 48 * 60)
+            PairfoilPause.shared.showForScreenshot(pausedFor: 48 * 60)
             return onePhone()
         }
         func away() -> PairfoilAppModel {
@@ -394,7 +397,7 @@ import ScreenCaptureKit
             let size = GlassMenuCapture.size(of: menu, dark: dark)
             try await render(GlassMenuCapture(menu: menu, dark: dark), size: size, dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
-            PairfoilPause.shared.resume()
+            PairfoilPause.shared.showForScreenshot(pausedFor: nil)
         }
     }
 
@@ -595,8 +598,11 @@ private struct GlassMenuCapture<Menu: View>: View {
     static var margin: CGFloat { 60 }
     static var menuBar: CGFloat { 24 }
 
+    /// Settings for the captured menus, apart from the app's own.
+    static var store: UserDefaults { UserDefaults(suiteName: "PairfoilCatalogue")! }
+
     @MainActor static func size(of menu: Menu, dark: Bool) -> CGSize {
-        let host = NSHostingView(rootView: menu)
+        let host = NSHostingView(rootView: menu.defaultAppStorage(store))
         host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let fitting = host.fittingSize
         return CGSize(width: ceil(fitting.width) + margin * 2, height: ceil(fitting.height) + menuBar)
@@ -616,7 +622,7 @@ private struct GlassMenuCapture<Menu: View>: View {
                 Rectangle()
                     .fill(.bar)
                     .frame(height: Self.menuBar)
-                menu
+                menu.defaultAppStorage(Self.store)
             }
         }
     }

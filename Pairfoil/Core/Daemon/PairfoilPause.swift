@@ -89,6 +89,15 @@ final class PairfoilPause {
         refresh()
     }
 
+    #if DEBUG
+    /// Shows paused, or not, for screenshots, without writing the setting:
+    /// the screenshots run inside the app's own settings, and a real pause
+    /// there paused (and then resumed) the person's own copy of Pairfoil.
+    func showForScreenshot(pausedFor duration: TimeInterval?) {
+        until = duration.map { now().addingTimeInterval($0) }
+    }
+    #endif
+
     func pause(for duration: TimeInterval) {
         pause(until: now().addingTimeInterval(duration))
     }

@@ -134,6 +134,7 @@ struct NearbyPhoneRow: View {
 struct PhoneSearchButton: View {
     let appModel: PairfoilAppModel
     var title: LocalizedStringKey = "Look for Phones"
+    var size: ControlSize = .small
 
     var body: some View {
         if appModel.isLooking {
@@ -148,9 +149,15 @@ struct PhoneSearchButton: View {
             .font(.callout)
             .accessibilityElement(children: .combine)
         } else {
-            Button(title) { appModel.lookForPhones() }
-                .controlSize(.small)
-                .glassButton()
+            Button { appModel.lookForPhones() } label: {
+                // Full strength: the glass style greyed it whenever the
+                // window wasn't in front, so it read as disabled.
+                Text(title)
+                    .foregroundStyle(.primary)
+                    .frame(minWidth: size == .large ? 160 : nil)
+            }
+            .controlSize(size)
+            .glassButton()
         }
     }
 }

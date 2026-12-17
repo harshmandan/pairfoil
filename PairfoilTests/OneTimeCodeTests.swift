@@ -32,6 +32,10 @@ struct OneTimeCodeTests {
         "Call me on 9876543210",
         "Payment of ₹ 4500 received. Thank you!",
         "Your code review on PR 1234 was approved in 2026",
+        // From a GitHub email: a pull request number and a commit hash.
+        "Re: [latitudelabs/lumiere-v4] fix(security): build invite links server-side and bound invites and code redemption (PR #7441) @chatgpt-codex-connector[bot] commented on this pull request.",
+        "Re: [latitudelabs/lumiere-v4] fix(security): sign image item assets only inside the item's team (LABS-9696) (PR #7453) Reviewed commit: 894cc72598In src/apps/admin-app/src/lib/server/api/items/duplicateItemOnServer.ts",
+        "Security alert: a new sign-in to your account. If this wasn't you, review your activity. Order number 55821904 is unrelated.",
     ])
     func ignoresTextWithoutACode(text: String) {
         let found = OneTimeCode.find(in: text)

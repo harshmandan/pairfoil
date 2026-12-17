@@ -20,6 +20,9 @@ nonisolated enum OneTimeCode {
         "login", "log in", "log-in", "sign in", "sign-in", "signin", "confirm",
     ]
 
+    /// How far, in characters, a code may sit from its keyword.
+    static let maxDistance = 40
+
     /// A code in one of a notification's buttons, as Google Messages adds
     /// "Copy 123456". Any 4 to 10 digit run counts, in any language, as the
     /// desktop app does. The phone puts U+2063 between the digits.
@@ -52,13 +55,14 @@ nonisolated enum OneTimeCode {
         for (groups, position) in matches(#"\b[A-Z]{1,3}-(\d{4,8})\b"#, in: text) {
             candidates.append((groups[1], position))
         }
-        // "123 456" or "123-456".
-        for (groups, position) in matches(#"(?<![\d.,:/])(\d{3})[ -](\d{3})(?![\d:/%]|[.,]\d)"#, in: text) {
+        // "123 456" or "123-456". Never part of a word or after "#", as in
+        // an issue, order or pull request number, or a commit hash.
+        for (groups, position) in matches(#"(?<![\w.,:/#])(\d{3})[ -](\d{3})(?![\w:/%]|[.,]\d)"#, in: text) {
             candidates.append((groups[1] + groups[2], position))
         }
         // A plain 4 to 8 digit number, not part of an amount, date, time or longer
         // number. A full stop or comma after it only counts when a digit follows.
-        for (groups, position) in matches(#"(?<![\d.,:/\-])\d{4,8}(?![\d:/%]|[.,]\d)"#, in: text) {
+        for (groups, position) in matches(#"(?<![\w.,:/\-#])\d{4,8}(?![\w:/%]|[.,]\d)"#, in: text) {
             let digits = groups[0]
             if isAmount(beforeOffset: position, in: text) { continue }
             if isReference(beforeOffset: position, in: text) { continue }
@@ -74,7 +78,10 @@ nonisolated enum OneTimeCode {
                     : span.lowerBound - candidate.position
             }.min() ?? .max
         }
+        // A code sits close to the word that names it; a number further
+        // off in a long email is something else.
         return candidates
+            .filter { distance($0) <= maxDistance }
             .min { lhs, rhs in
                 let left = distance(lhs), right = distance(rhs)
                 return left == right ? lhs.position < rhs.position : left < right

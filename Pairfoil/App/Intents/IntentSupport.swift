@@ -26,6 +26,13 @@ nonisolated enum PhoneIntentError: Error, Equatable, CustomLocalizedStringResour
     case emptyText
     case noFiles
     case fileUnreadable(String)
+    /// The service said why it couldn't be sent.
+    case refused(ShareRefusal)
+
+    /// Throws the service's reason, if it gave one.
+    static func check(_ refusal: ShareRefusal?) throws(PhoneIntentError) {
+        if let refusal { throw .refused(refusal) }
+    }
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -59,6 +66,8 @@ nonisolated enum PhoneIntentError: Error, Equatable, CustomLocalizedStringResour
             "No files were given to send."
         case .fileUnreadable(let name):
             "Couldn't read “\(name)”."
+        case .refused(let refusal):
+            "\(refusal.title). \(refusal.message)"
         }
     }
 }
@@ -151,19 +160,5 @@ nonisolated enum SMSIntentValidation {
         }
         let digits = result.filter(\.isNumber).count
         return (3...20).contains(digits) ? result : nil
-    }
-}
-
-nonisolated enum SharedText {
-    /// A web link on its own opens in the phone's browser; anything else
-    /// arrives as text the phone copies. KDE Connect sends the two as
-    /// different packets for the same reason.
-    static func link(in text: String) -> URL? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.contains(where: \.isWhitespace),
-              let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
-              let host = url.host(), !host.isEmpty else { return nil }
-        return url
     }
 }

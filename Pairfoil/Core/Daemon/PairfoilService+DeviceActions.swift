@@ -11,13 +11,16 @@ import Foundation
 /// The actions a `DeviceViewModel` passes on. PairfoilService carries them out
 /// for real devices; previews and demo data have none, so their buttons do
 /// nothing.
+///
+/// The ones that send something return why it wasn't sent, for the caller to
+/// show (RefusalNotice), or nil when it went out.
 protocol DeviceActions: AnyObject {
     func sendPing(to deviceId: String)
-    func sendClipboard(to deviceId: String)
+    @discardableResult func sendClipboard(to deviceId: String) -> ShareRefusal?
     func copyReceivedClipboard(_ text: String)
     func cancelTransfer(_ transferId: UUID)
-    func sendFiles(_ urls: [URL], to deviceId: String)
-    func ringPhone(_ deviceId: String)
+    @discardableResult func sendFiles(_ urls: [URL], to deviceId: String) -> ShareRefusal?
+    @discardableResult func ringPhone(_ deviceId: String) -> ShareRefusal?
     /// Keys for the phone's KDE Connect keyboard.
     func typeOnPhone(_ keys: [RemoteKey], deviceId: String)
     /// This Mac's clipboard, typed on the phone as text.
@@ -29,8 +32,9 @@ protocol DeviceActions: AnyObject {
     func executeCommand(_ commandId: String, on deviceId: String)
     func saveCommand(_ command: RemoteCommand, on deviceId: String)
     func deleteCommand(_ commandId: String, on deviceId: String)
+    @discardableResult
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
-                 attachments: [OutgoingAttachment], from deviceId: String)
+                 attachments: [OutgoingAttachment], from deviceId: String) -> ShareRefusal?
     func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String)
     func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool
     func refreshMessages(on deviceId: String)
@@ -70,14 +74,91 @@ extension DeviceActions {
     func setPhoneDoNotDisturb(_ enabled: Bool, deviceId: String) {}
 }
 
+extension PairfoilService {
+    /// The device's connection for one of these actions, or why it can't be
+    /// done. Only a verified connection will do: DeviceConnection sends
+    /// nothing over another, and says so only in the log.
+    private func connection(for plugin: PluginID, on deviceId: String) -> Result<DeviceConnection, ShareRefusal> {
+        let connection = isVerifiedConnection(deviceId) ? connectedDevices[deviceId] : nil
+        let name = connection?.peerDeviceInfo?.deviceName ?? trustStore.pairedDevice(for: deviceId)?.deviceName
+        if let refusal = ShareRefusal.reason(plugin: plugin, deviceName: name, isConnected: connection != nil,
+                                             isOn: isPluginEnabled(plugin, for: deviceId)) {
+            PairfoilLog("[PairfoilService] Not sent: \(refusal)")
+            return .failure(refusal)
+        }
+        guard let connection else { return .failure(.noDevice) }
+        return .success(connection)
+    }
+
+    /// As below, for an action that needs some text.
+    private func send(with plugin: PluginID, to deviceId: String, text: String?,
+                      _ action: (String, DeviceConnection) -> Void) -> ShareRefusal? {
+        guard let text, !text.isEmpty else { return .noText }
+        return send(with: plugin, to: deviceId) { action(text, $0) }
+    }
+
+    /// Does an action over the device's connection, or returns why not.
+    private func send(with plugin: PluginID, to deviceId: String, _ action: (DeviceConnection) -> Void) -> ShareRefusal? {
+        switch connection(for: plugin, on: deviceId) {
+        case .success(let connection):
+            action(connection)
+            return nil
+        case .failure(let refusal):
+            return refusal
+        }
+    }
+}
+
+extension ShareRefusal {
+    /// Why a plugin's action can't reach a device, or nil when it can. No
+    /// name means the device isn't known at all.
+    static func reason(plugin: PluginID, deviceName: String?, isConnected: Bool, isOn: Bool) -> ShareRefusal? {
+        let target = deviceName.map { Target(name: $0, isConnected: isConnected, isShareOn: isOn) }
+        // Share has its own words, the ones the Share menu uses.
+        if case .shareOff(let name) = reason(for: target), plugin != .share {
+            return .pluginOff(plugin: String(localized: plugin.info.name), name: name)
+        }
+        return reason(for: target)
+    }
+}
+
 extension PairfoilService: DeviceActions {
     /// To this device only, and even with clipboard sync off: it was asked
     /// for. Broadcasting reached every phone but this one when its sync was off.
     /// Not with the Clipboard plugin off: that turns sending off entirely.
-    func sendClipboard(to deviceId: String) {
-        guard let text = NSPasteboard.general.string(forType: .string),
-              let conn = connection(for: deviceId, plugin: .clipboard) else { return }
-        clipboardPlugin.send(text, to: conn)
+    @discardableResult
+    func sendClipboard(to deviceId: String) -> ShareRefusal? {
+        send(with: .clipboard, to: deviceId, text: NSPasteboard.general.string(forType: .string)) { text, connection in
+            clipboardPlugin.send(text, to: connection)
+        }
+    }
+
+    @discardableResult
+    func ringPhone(_ deviceId: String) -> ShareRefusal? {
+        send(with: .findmyphone, to: deviceId) { findMyPhonePlugin.ring(deviceId: deviceId, connection: $0) }
+    }
+
+    @discardableResult
+    func sendFiles(_ urls: [URL], to deviceId: String) -> ShareRefusal? {
+        send(with: .share, to: deviceId) { sharePlugin.sendFiles(urls, to: $0) }
+    }
+
+    @discardableResult
+    func sendText(_ text: String, to deviceId: String) -> ShareRefusal? {
+        send(with: .share, to: deviceId, text: text) { sharePlugin.sendText($0, to: $1) }
+    }
+
+    @discardableResult
+    func sendURL(_ url: URL, to deviceId: String) -> ShareRefusal? {
+        send(with: .share, to: deviceId) { sharePlugin.sendURL(url, to: $0) }
+    }
+
+    /// Text as a person shares it: a web link on its own opens in the
+    /// phone's browser, anything else arrives as text to copy.
+    @discardableResult
+    func share(text: String, to deviceId: String) -> ShareRefusal? {
+        if let url = SharedText.link(in: text) { return sendURL(url, to: deviceId) }
+        return sendText(text, to: deviceId)
     }
 
     func typeOnPhone(_ keys: [RemoteKey], deviceId: String) {
@@ -128,11 +209,14 @@ extension PairfoilService: DeviceActions {
         runCommandPlugin.removeCommand(id: commandId, deviceId: deviceId, connection: connection(for: deviceId, plugin: .runcommand))
     }
 
+    @discardableResult
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
-                 attachments: [OutgoingAttachment], from deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .sms) else { return }
-        smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, attachments: attachments,
-                          connection: conn)
+                 attachments: [OutgoingAttachment], from deviceId: String) -> ShareRefusal? {
+        guard !text.isEmpty || !attachments.isEmpty else { return .noText }
+        return send(with: .sms, to: deviceId) {
+            smsPlugin.sendSMS(text: text, to: addresses, threadId: threadId, subId: subId, attachments: attachments,
+                              connection: $0)
+        }
     }
 
     func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {
@@ -224,20 +308,12 @@ extension PairfoilService: DeviceActions {
 /// What App Intents ask of the service. Intents run in this process, so they
 /// reach the live connections directly; these keep them off plugin internals.
 extension PairfoilService {
-    /// A paired device as an intent's device picker shows it.
-    struct IntentDevice: Equatable, Sendable {
-        let id: String
-        let name: String
-        let isConnected: Bool
-        let lastSeen: Date?
-    }
-
     /// Every paired device, connected or not: a shortcut made while the phone
     /// was away should still be able to name it.
-    func intentDevices() -> [IntentDevice] {
+    func intentDevices() -> [PhoneChoice.Candidate] {
         trustStore.pairedDevices.values.map { paired in
             let conn = connectedDevices[paired.deviceId]
-            return IntentDevice(
+            return PhoneChoice.Candidate(
                 id: paired.deviceId,
                 name: conn?.peerDeviceInfo?.deviceName ?? paired.deviceName,
                 isConnected: isVerifiedConnection(paired.deviceId),
@@ -246,7 +322,7 @@ extension PairfoilService {
     }
 
     /// Connected and its certificate checked, as the window counts it.
-    private func isVerifiedConnection(_ deviceId: String) -> Bool {
+    func isVerifiedConnection(_ deviceId: String) -> Bool {
         guard let conn = connectedDevices[deviceId] else { return false }
         return !conn.isDisconnected && conn.pairState == .paired
     }

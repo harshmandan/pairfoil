@@ -85,6 +85,7 @@ struct PairfoilApp: App {
             GlassMenuController.install(appModel: appModel)
             MemoryPressure.start()
             TemporaryFiles.sweep()
+            DispatchQueue.global(qos: .utility).async { StagedFiles.removeOld(in: StagedFiles.shortcutSends) }
         }
     }
 

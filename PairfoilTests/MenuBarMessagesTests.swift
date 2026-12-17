@@ -66,6 +66,12 @@ struct MenuBarMessagesTests {
         #expect(actions.sent.first?.threadId == 13)
         #expect(model.quickReplyDraft(deviceId: "pixel", threadId: 13).isEmpty)
         #expect(model.quickReplyDraft(deviceId: "pixel", threadId: 11) == "Call later")
+        // Not sent: said so, and the words are kept.
+        actions.refusal = .pluginOff(plugin: "Messages", name: "Pixel")
+        model.setQuickReplyDraft("Still here", deviceId: "pixel", threadId: 13)
+        #expect(!model.sendQuickReply(deviceId: "pixel", threadId: 13))
+        #expect(actions.sent.count == 1)
+        #expect(model.quickReplyDraft(deviceId: "pixel", threadId: 13) == "Still here")
         // Answering it reads it.
         #expect(phone.recentUnreadThreads(limit: 3).map(\.threadId) == [11])
     }
@@ -75,20 +81,24 @@ struct MenuBarMessagesTests {
 @MainActor
 private final class SentTexts: DeviceActions {
     var sent: [(addresses: [String], text: String, threadId: Int64?)] = []
+    /// What every send answers, when it isn't sent.
+    var refusal: ShareRefusal?
 
     func sendSMS(_ text: String, to addresses: [String], threadId: Int64?, subId: Int64?,
-                 attachments: [OutgoingAttachment], from deviceId: String) {
+                 attachments: [OutgoingAttachment], from deviceId: String) -> ShareRefusal? {
+        guard refusal == nil else { return refusal }
         sent.append((addresses, text, threadId))
+        return nil
     }
 
     func retrySMS(_ messageId: String, threadId: Int64, on deviceId: String) {}
     func canRetrySMS(_ message: SMSMessage, on deviceId: String) -> Bool { false }
     func sendPing(to deviceId: String) {}
-    func sendClipboard(to deviceId: String) {}
+    func sendClipboard(to deviceId: String) -> ShareRefusal? { refusal }
     func copyReceivedClipboard(_ text: String) {}
     func cancelTransfer(_ transferId: UUID) {}
-    func sendFiles(_ urls: [URL], to deviceId: String) {}
-    func ringPhone(_ deviceId: String) {}
+    func sendFiles(_ urls: [URL], to deviceId: String) -> ShareRefusal? { refusal }
+    func ringPhone(_ deviceId: String) -> ShareRefusal? { refusal }
     func typeOnPhone(_ keys: [RemoteKey], deviceId: String) {}
     func pasteOnPhone(_ deviceId: String) {}
     func sendPointer(_ command: PointerCommand, deviceId: String) {}

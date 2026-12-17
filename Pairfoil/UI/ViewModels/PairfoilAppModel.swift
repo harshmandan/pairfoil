@@ -597,8 +597,8 @@ final class PairfoilAppModel {
         // An RCS chat is answered only through its notification, never by SMS.
         switch device.replyMode(for: thread) {
         case .sms:
-            device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
-                           subId: device.defaultSIM(for: thread))
+            guard device.sendSMS(to: thread.addresses, message: text, threadId: threadId,
+                                 subId: device.defaultSIM(for: thread)) == nil else { return false }
         case .notification(let notification):
             guard device.replyInRCSChat(text, thread: thread, through: notification) else { return false }
         case .unavailable:

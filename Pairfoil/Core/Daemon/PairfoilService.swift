@@ -228,11 +228,6 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
 
     // MARK: - Remote device actions
 
-    func ringPhone(_ deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .findmyphone) else { return }
-        findMyPhonePlugin.ring(deviceId: deviceId, connection: conn)
-    }
-
     func mediaAction(_ action: String, deviceId: String) {
         guard let conn = connection(for: deviceId, plugin: .mprisremote) else { return }
         mediaControlPlugin.sendAction(action, connection: conn)
@@ -298,20 +293,4 @@ final class PairfoilService: ObservableObject, UDPDiscoveryDelegate, MDNSDiscove
         PairfoilLog("[PairfoilService] Removing saved address \(address)")
         udpDiscovery.removeKnownTarget(ip: address)
     }
-
-    func sendFiles(_ urls: [URL], to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendFiles(urls, to: conn)
-    }
-
-    func sendText(_ text: String, to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendText(text, to: conn)
-    }
-
-    func sendURL(_ url: URL, to deviceId: String) {
-        guard let conn = connection(for: deviceId, plugin: .share) else { return }
-        sharePlugin.sendURL(url, to: conn)
-    }
-
 }

@@ -3,8 +3,7 @@
 //  Pairfoil
 //
 //  Receives what the "Pairfoil" Share-menu extension hands over and sends it to
-//  the connected phone. The writing side is PairfoilShare/ShareHandoff.swift;
-//  the names below must match it.
+//  the connected phone. The writing side is PairfoilShare/ShareHandoff.swift.
 //
 
 import AppKit
@@ -16,23 +15,13 @@ final class ShareInbox {
 
     /// Held once: AppKit makes a new object for each lookup by name, and
     /// `leaks` reports the ones it lets go of.
-    private static let pasteboard = NSPasteboard(name: .init("com.harshmandan.Pairfoil.share"))
+    private static let pasteboard = NSPasteboard(name: ShareHandoffNames.itemsPasteboard)
     /// Connected devices, published for the extension's "Send to" chooser.
-    private static let devicesPasteboard = NSPasteboard(name: .init("com.harshmandan.Pairfoil.devices"))
-    private static let notificationName = Notification.Name("com.harshmandan.Pairfoil.shareRequest")
+    private static let devicesPasteboard = NSPasteboard(name: ShareHandoffNames.devicesPasteboard)
     /// Items older than this are ignored, so a stale hand-off is never replayed.
     private static let maximumAge: TimeInterval = 120
 
-    private enum Key {
-        static let kind = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.kind")
-        static let created = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.created")
-        static let path = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.path")
-        static let data = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.data")
-        static let name = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.name")
-        static let value = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.value")
-        static let device = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.device")
-        static let devices = NSPasteboard.PasteboardType("com.harshmandan.pairfoil.devices")
-    }
+    private typealias Key = ShareHandoffNames.Key
 
     private var observer: NSObjectProtocol?
     private var publishedDevices: [[String: String]]?
@@ -42,8 +31,9 @@ final class ShareInbox {
     /// symbols and that switch; nothing sensitive.
     func publishConnectedDevices(_ devices: [DeviceViewModel]) {
         let list = devices.map {
-            ["id": $0.id, "name": $0.name, "symbol": $0.deviceType.systemImageName,
-             "share": $0.isPluginEnabled(.share) ? "on" : "off"]
+            [ShareHandoffNames.DeviceField.id: $0.id, ShareHandoffNames.DeviceField.name: $0.name,
+             ShareHandoffNames.DeviceField.symbol: $0.deviceType.systemImageName,
+             ShareHandoffNames.DeviceField.share: $0.isPluginEnabled(.share) ? "on" : "off"]
         }
         guard list != publishedDevices,
               let json = try? JSONSerialization.data(withJSONObject: list) else { return }
@@ -57,7 +47,7 @@ final class ShareInbox {
         guard observer == nil else { return }
         OutgoingStaging.removeOld()
         observer = DistributedNotificationCenter.default().addObserver(
-            forName: Self.notificationName, object: nil, queue: .main
+            forName: ShareHandoffNames.notification, object: nil, queue: .main
         ) { _ in
             Task { @MainActor in ShareInbox.shared.drain() }
         }
@@ -114,30 +104,28 @@ final class ShareInbox {
             }
             guard let created = string(Key.created).flatMap(Double.init),
                   now - created < Self.maximumAge,
-                  let kind = string(Key.kind) else { continue }
+                  let kind = string(Key.kind).flatMap(ShareHandoffNames.Kind.init) else { continue }
             shared.deviceId = shared.deviceId ?? string(Key.device)
 
             switch kind {
-            case "file":
+            case .file:
                 // Folders too: SharePlugin sends them whole, or zips a package.
                 guard let path = string(Key.path), FileManager.default.fileExists(atPath: path) else { continue }
                 shared.files.append(URL(fileURLWithPath: path))
-            case "data":
+            case .data:
                 if let data = item[Key.data],
                    let url = writeOutgoing(data, name: string(Key.name) ?? "Shared") {
                     shared.files.append(url)
                 }
-            case "url":
+            case .url:
                 if let url = string(Key.value).flatMap(URL.init(string:)),
                    ["http", "https"].contains(url.scheme?.lowercased()) {
                     shared.links.append(url)
                 }
-            case "text":
+            case .text:
                 if let text = string(Key.value), !text.isEmpty {
                     shared.texts.append(text)
                 }
-            default:
-                continue
             }
         }
         return shared

@@ -28,7 +28,7 @@ MIN_MACOS=$(xcodebuild -project Pairfoil.xcodeproj -target Pairfoil -configurati
 [[ -n "$VERSION" ]] || { echo "Could not read MARKETING_VERSION" >&2; exit 1; }
 
 IDENTITY="Pairfoil Self-Signed"
-# Named outright: gh otherwise picks a remote, and `origin` is Tether.
+# Named outright, so gh never picks another remote.
 REPO="harshmandan/pairfoil"
 security find-identity -p codesigning | grep -q "\"$IDENTITY\"" \
   || { echo "The \"$IDENTITY\" signing identity isn't in the keychain (see docs/signing.md)" >&2; exit 1; }

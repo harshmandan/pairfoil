@@ -47,7 +47,8 @@ PairfoilTests/  PairfoilUITests/
 | `Core/Plugins/` | `PairfoilPlugin`, the protocol every plugin follows | `core/kdeconnectplugin.*`, `core/pluginloader.*` |
 | `Plugins/<Name>/` | One KDE plugin each, plus the Mac pieces it needs | `plugins/<name>/` |
 | `UI/MainWindow/`, `UI/Components/`, `UI/ViewModels/` | The main window and what it shares | `app/` (`app/qml/`) |
-| `UI/MenuBar/` | The menu bar icon and popover | `indicator/` |
+| `UI/MenuBar/` | The menu bar icon and its menu, in two styles (see "The menu bar menu") | `indicator/` |
+| `UI/Photos/` | The Photos page and the large viewer | none |
 | `UI/Messages/` | Conversations and compose | `smsapp/` |
 | `UI/Settings/` | The Settings window, one file per tab | `app/qml/Settings.qml`, `app/qml/PluginSettings.qml` |
 | `UI/Notifications/`, `Files/`, `Commands/`, `Calls/` | The main window's pages for those plugins | the plugin pages in `app/qml/` |
@@ -70,7 +71,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 | `RemoteControl/` | `plugins/remotecontrol` | moves the phone's pointer through KDE Connect's mouse receiver there; the panel is `UI/Remote/` |
 | `RemoteKeyboard/` | `plugins/remotekeyboard` | types on the phone through KDE Connect's keyboard there; the panel is `UI/Remote/` |
 | `RunCommand/` | `plugins/runcommand` | |
-| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB. `RecentPhotos/` reads the camera roll for the popover |
+| `Sftp/` | `plugins/sftp` | `PhoneDrive/` mounts the phone in Finder over a local NFS server, backed by SFTP or ADB. `RecentPhotos/` reads the camera roll for the menu and the Photos page |
 | `Share/` | `plugins/share` | |
 | `Sms/` | `plugins/sms` | |
 | `SystemVolume/` | `plugins/systemvolume` | |
@@ -219,10 +220,38 @@ the tab's keys, or resets the phone's options and plugin switches; it never
 touches pairings, this Mac's name and identity, a phone's own commands, or
 what's kept from phones (filters, muted apps, chats).
 
+## The menu bar menu
+
+`GlassMenuController` owns the status item and opens one of two menus,
+chosen in Settings › General › Menu Bar › Menu Style
+(`pairfoil_menu_style`):
+
+- **Glass** (`UI/MenuBar/Glass/`): Notification Center's look, a stack of
+  Liquid Glass cards in a borderless, non-activating panel. The soft blur
+  behind it is a `CALayer` mask on the material's own layer
+  (`HaloBackdrop.swift`).
+- **Classic** (`MenuBarView`, `Popover*.swift`): a menu bar menu in the
+  system's glass, in a scroll view when it's taller than the screen. Rows
+  share the glass cards' hover pills and states.
+
+Both close on a Space change, sleep and a click outside, and start each
+opening with replies closed and long lists folded. The phone's status
+shows as separate stats or as one ring (`pairfoil_menu_status_style`).
+
+The two menus and the main window show the same states (loading, empty,
+paused). Where one decision covers all three, it's a function they share,
+such as `NotificationListState`, so a state fixed in one isn't missed in
+another.
+
+In debug builds a distributed notification, `PairfoilDebugGlassMenu`,
+drives the menu without anyone's focus moving: `open`, `show`, `hide`,
+`all` (show every notification), `hover`/`unhover`, `photo`/`unphoto` (the
+Photos page opens its first photo), `sizes` and `layers` (logged).
+
 ## Photos
 
 The phone's photos on the Mac, read over the same SFTP server as the Finder
-drive, whether or not the drive is on: the popover's strip of the newest 12,
+drive, whether or not the drive is on: the menu's strip of the newest 12,
 and each phone's Photos page in the main window
 (`Plugins/Sftp/RecentPhotos/`, `UI/MenuBar/PopoverPhotos.swift`,
 `UI/Photos/`). KDE Connect has no packet for a camera roll.
@@ -277,6 +306,15 @@ and each phone's Photos page in the main window
   double-click shows one large (`PhotoViewer`), fetching only that one; a
   video downloads only on Play. Drops on the page don't send files back to
   the phone.
+- **Opening one.** The thumbnail flies into the viewer and back: one
+  picture (`MovingPhoto`) animates its frame between the cell's frame and
+  the viewer's photo area, both measured on the page. A
+  `matchedGeometryEffect` from a cell of the lazy grid cross-faded instead
+  of moving, so the flight is driven directly. The viewer's carousel (a
+  paging scroll view) is made at once, hidden under the flight, and shown
+  once it lands, so it's already on the right page. The page runs under the
+  floating sidebar on macOS 26: the carousel and the flight both start at
+  the sidebar's edge.
 - **Cache.** `Caches/Pairfoil/Photos/<device>/`: `Thumbnails/` and, once
   someone copies, saves, opens, views or drags one, whole photos in
   `Files/`. Separate caps for every phone together, least recently used
@@ -285,7 +323,7 @@ and each phone's Photos page in the main window
   each of which costs the phone a read to make again. The file just
   fetched is never the one dropped. Out of Spotlight. Removed when the
   phone is unpaired (`forgetDevice`) and when the setting is turned off.
-- **When.** The strip: each time the popover opens, at most every 30 s, and
+- **When.** The strip: each time the menu opens, at most every 30 s, and
   on its Refresh button. The page: when it opens and on Refresh (⌘R).
   Nothing runs in the background; closing the page stops its listing and
   thumbnail loads. A Copy or Save already started finishes.

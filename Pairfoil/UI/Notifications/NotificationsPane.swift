@@ -91,7 +91,8 @@ struct NotificationsPane: View {
                                     .padding(.horizontal, NotificationRow.inset)
                             }
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        // To the right, as the menu's cards.
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
                             if notification.isDismissable {
                                 Button("Dismiss", systemImage: "xmark", role: .destructive) {
                                     device.dismiss(notification)

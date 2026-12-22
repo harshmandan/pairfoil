@@ -1,18 +1,18 @@
 {
-  "version": "1.10",
-  "tag": "v1.10",
-  "notes": "### ✨ What's new\n\n**Menu bar**\n- In the glass menu, swipe right with two fingers on a message or notification to dismiss it, as in Notification Center.\n\n**Messages**\n- Filter your conversations by All, People, Businesses or Unread, as in Mail.\n- The conversation's header stays clear until you point at it.\n- The list gets a blurred bar behind search and filters when you scroll or point at it, so they're easy to read.\n\n**Notifications**\n- Texts you can't reply to, such as a bank's, now have **Mark as Read** on their Mac notification.\n- On the Notifications page, swipe right to dismiss, the same way as in the menu.\n\n### 🛠 Fixes\n- The search field in Messages can be clicked again.\n\n[Every change since 1.9](https://github.com/harshmandan/pairfoil/compare/v1.9...v1.10)",
+  "version": "1.10.1",
+  "tag": "v1.10.1",
+  "notes": "### 🛠 Fixes\n\n**Photos**\n- Rows have more space between them, so a selected photo's border no longer touches the photo below.\n- The spinner shown while looking for new photos no longer sits against the edge of the toolbar.\n\n**Everywhere**\n- Pages with nothing to scroll, such as an empty Notifications page, no longer show a bar behind their title.\n- Loading messages no longer end in \"…\", since a spinner or progress bar already shows that something is happening.\n\n[Every change since 1.10](https://github.com/harshmandan/pairfoil/compare/v1.10...v1.10.1)",
   "minimumMacOS": "15.0",
   "archives": {
     "AppleSilicon": {
-      "name": "Pairfoil-1.10-AppleSilicon.zip",
-      "size": 5750131,
-      "sha256": "f74d794ffc1c24ea4092813108f547e9720b7c901cb6bd675bc159d018c6d558"
+      "name": "Pairfoil-1.10.1-AppleSilicon.zip",
+      "size": 5751102,
+      "sha256": "df73abe441c96620618ead834e7f0ac659d6afde11cf52431382cf9b293de6a3"
     },
     "Intel": {
-      "name": "Pairfoil-1.10-Intel.zip",
-      "size": 6014804,
-      "sha256": "9f1d4ba362a2259fc359e766a42eb954aa9cc98ec59aa2dcbbcc53a89ab4d725"
+      "name": "Pairfoil-1.10.1-Intel.zip",
+      "size": 6014827,
+      "sha256": "a7902183612415289846df11aff6ae34d782779bf0c155ab5e06cd72bbec80ed"
     }
   }
 }

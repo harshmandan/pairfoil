@@ -517,7 +517,10 @@ import ScreenCaptureKit
             // behind the header at rest, its backing under the pointer. The
             // pointer is at the header's far end, not on the name.
             // Then the list filtered to businesses.
+            // And the list's own bar: under the pointer, and scrolled.
             let states: [(String, CGPoint?, ThreadFilter)] = [
+                ("phone-9d-list-hover", CGPoint(x: 400, y: 84), .all),
+                ("phone-9e-list-scrolled", nil, .all),
                 ("phone-9-conversation", nil, .all),
                 ("phone-9b-conversation-hover", CGPoint(x: 1070, y: 30), .all),
                 ("phone-9c-filter-businesses", nil, .businesses),
@@ -526,9 +529,19 @@ import ScreenCaptureKit
                 let model = PairfoilAppModel.mock()
                 let messages = model.connectedDevices.first { $0.id == "mock_phone" }?.messages
                 messages?.filter = filter
+                let isScrolled = name.hasSuffix("list-scrolled")
+                if isScrolled, let phone = model.connectedDevices.first(where: { $0.id == "mock_phone" }) {
+                    // More conversations than fit, so there's somewhere to scroll.
+                    phone.smsThreads += (1...3).flatMap { copy in
+                        phone.smsThreads.map {
+                            SMSConversation(threadId: $0.threadId + Int64(copy) * 1000, addresses: $0.addresses, messages: $0.messages)
+                        }
+                    }
+                }
                 messages?.choose(filter == .all ? 101 : 104)
                 try await render(MainWindowView(appModel: model, initialSection: .messages),
-                                 size: CGSize(width: 1100, height: 520), dark: dark, pointer: pointer, to: file(name, look))
+                                 size: CGSize(width: 1100, height: 520), dark: dark, pointer: pointer,
+                                 scroll: isScrolled ? 60 : nil, to: file(name, look))
             }
             let offline = PairfoilAppModel.mock()
             offline.selectedDeviceId = "mock_offline"
@@ -587,6 +600,7 @@ import ScreenCaptureKit
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
     private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, pointer: CGPoint? = nil,
+                                 scroll: CGFloat? = nil,
                                  to url: URL) async throws {
         let environment = ProcessInfo.processInfo.environment
         // PAIRFOIL_SNAPSHOT_ONLY=main-messages,menubar renders just those files.
@@ -613,6 +627,10 @@ import ScreenCaptureKit
             Self.movePointer(to: pointer, in: window)
             try await Task.sleep(for: .milliseconds(500))
         }
+        if let scroll {
+            Self.scrollList(by: scroll, in: window)
+            try await Task.sleep(for: .milliseconds(500))
+        }
 
         // PAIRFOIL_SNAPSHOT_SCALE=2 draws at that scale, for crisp marketing
         // images on a 1x display, at the cost of Liquid Glass.
@@ -631,6 +649,23 @@ import ScreenCaptureKit
         }
         guard let frameView = window.contentView?.superview ?? window.contentView else { return }
         try SnapshotDrawing.write(frameView, scale: window.backingScaleFactor, to: url)
+    }
+
+    /// Scrolls the window's first list right of the sidebar.
+    private static func scrollList(by distance: CGFloat, in window: NSWindow) {
+        func lists(in view: NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView, scroll.documentView is NSTableView { return [scroll] }
+            return view.subviews.flatMap(lists)
+        }
+        let found = window.contentView.map(lists) ?? []
+        guard let scroll = found.first(where: { $0.convert($0.bounds, to: nil).minX > 100 }) else {
+            Issue.record("No list to scroll")
+            return
+        }
+        let top = scroll.contentView.bounds.minY
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: top + distance))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(scroll.contentView.bounds.minY == top + distance)
     }
 
     /// Tells the views tracking `point`, from the window's top left, that

@@ -221,6 +221,9 @@ struct EdgeBlurBar<Content: View>: View {
 /// is over it, the backing the other pages' toolbars take: the bar material
 /// to a hard edge, with a hairline.
 struct HoverBlurBar<Content: View>: View {
+    /// Keeps the backing on with the pointer elsewhere, such as over a
+    /// scrolled list whose rows would show through the controls.
+    var isPinned = false
     @ViewBuilder var content: Content
     @State private var isHovering = false
 
@@ -232,11 +235,11 @@ struct HoverBlurBar<Content: View>: View {
                     .fill(.bar)
                     .overlay(alignment: .bottom) { Divider() }
                     .ignoresSafeArea()
-                    .opacity(isHovering ? 1 : 0)
+                    .opacity(isHovering || isPinned ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .onHoverUnderToolbar { isHovering = $0 }
-            .animation(.easeOut(duration: 0.15), value: isHovering)
+            .animation(.easeOut(duration: 0.15), value: isHovering || isPinned)
     }
 }
 

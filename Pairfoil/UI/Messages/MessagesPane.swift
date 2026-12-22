@@ -296,6 +296,8 @@ private struct ThreadListColumn: View {
     /// The search the list is filtered by: the typed text, folded, once
     /// typing pauses. Nil until the first search is applied.
     @State private var appliedQuery: String?
+    /// Rows have gone up under the search row and filters.
+    @State private var isScrolled = false
 
     private var state: MessagesState { device.messages }
 
@@ -309,11 +311,13 @@ private struct ThreadListColumn: View {
     /// list stays below them and has the search row itself.
     private static let toolbarHeight: CGFloat = 52
     private static let filterHeight: CGFloat = 28
+    /// Under the filters, where the bar behind them ends and the rows start.
+    private static let filterGap: CGFloat = 6
     private static let topId = "top"
 
     /// Room for what floats over the top of the list.
     private var topRoom: CGFloat {
-        (isSidebarCollapsed ? 36 + 8 : Self.toolbarHeight) + Self.filterHeight + 6
+        (isSidebarCollapsed ? 36 + 8 : Self.toolbarHeight) + Self.filterHeight + Self.filterGap
     }
 
     /// Flush left, where the selection fill sets its own inset, and clear
@@ -382,14 +386,21 @@ private struct ThreadListColumn: View {
         }
         // Overlaid, not inset: the system draws the toolbar's band and its
         // line over any top inset, and the pill should have only rows
-        // behind it, as in Messages.
+        // behind it, as in Messages. Once rows are behind it, or the
+        // pointer is over it, a blurred bar keeps them apart.
         .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if isSidebarCollapsed { SearchRow(device: device) }
-                FilterBar(selection: Bindable(state).filter)
+            HoverBlurBar(isPinned: isScrolled) {
+                VStack(spacing: 8) {
+                    if isSidebarCollapsed { SearchRow(device: device) }
+                    FilterBar(selection: Bindable(state).filter)
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, isSidebarCollapsed ? 0 : Self.toolbarHeight)
+                .padding(.bottom, Self.filterGap)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, isSidebarCollapsed ? 0 : Self.toolbarHeight)
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 } action: { _, scrolled in
+            isScrolled = scrolled
         }
         .overlay {
             if appliedQuery != nil, filteredThreads.isEmpty, !state.isComposing {

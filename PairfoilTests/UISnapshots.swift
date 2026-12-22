@@ -427,6 +427,17 @@ import ScreenCaptureKit
             PairfoilPause.shared.showForScreenshot(pausedFor: nil)
         }
 
+        // Two fingers to the right on a card: just begun, about to dismiss,
+        // and nearly gone.
+        defaults.set(false, forKey: RecentPhotos.settingKey)
+        for (name, offset) in [("25-swipe-begun", 40.0), ("25b-swipe-halfway", 75), ("26-swipe-ready", 110), ("27-swipe-far", 260)] {
+            let menu = GlassMenuRoot(menu: .shown(onePhone()), state: GlassMenuState(), scrolls: false)
+                .environment(\.forcedHighlight, "notification-n1")
+                .environment(\.forcedSwipe, ForcedSwipe(id: "notification-n1", offset: offset))
+            try await render(GlassMenuCapture(menu: menu, dark: dark), size: GlassMenuCapture.size(of: menu, dark: dark),
+                             dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-glass-\(name)-\(look).png"))
+        }
+
         // Both styles: the status ring on Wi-Fi and over Tailscale, a
         // battery at 20 %, files held over the menu, and two phones
         // transferring. Files: catalogue-glass-… and catalogue-menubar-….

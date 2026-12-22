@@ -7,7 +7,8 @@
 //  lines of text and the time. On hover: an × on the card's top-left
 //  corner and the actions stacked on the right where the time was. Click
 //  it and it expands: the whole text, a line, the other actions as wide
-//  buttons, and a reply field with Send under it.
+//  buttons, and a reply field with Send under it. Two fingers to the right
+//  dismiss it (GlassCardSwipe).
 //
 
 import AppKit
@@ -94,6 +95,7 @@ struct GlassNotificationCard: View {
     @Binding var isExpanded: Bool
 
     @State private var isHovering = false
+    @State private var isSwiping = false
     @Environment(\.glassIsScrolling) private var isScrolling
     /// The hover actions' width: the text fades out under them.
     @State private var actionsWidth: CGFloat = 0
@@ -101,9 +103,11 @@ struct GlassNotificationCard: View {
     @State private var copied = false
     @Environment(\.forcedHighlight) private var forcedHighlight
     @Environment(\.forcedExpansion) private var forcedExpansion
+    @Environment(\.forcedSwipe) private var forcedSwipe
     @Environment(\.reducesMotion) private var reducesMotion
 
-    private var showsHover: Bool { isHovering || forcedHighlight == id }
+    private var swiping: Bool { isSwiping || forcedSwipe?.id == id }
+    private var showsHover: Bool { (isHovering || forcedHighlight == id) && !swiping }
     /// Lines a closed card shows: two, or three when the second line is
     /// blank, as in "Offers on NOW!", a blank line, then "Shop again…".
     static func previewLines(_ text: String) -> Int {
@@ -177,13 +181,14 @@ struct GlassNotificationCard: View {
         .onTapGesture { toggle() }
         .glassMenuCard()
         .overlay(alignment: .topLeading) {
-            if let dismiss, showsHover || expanded {
+            if let dismiss, showsHover || (expanded && !swiping) {
                 // On the rounded corner itself, as Notification Center's ×:
                 // its middle a few points in from both edges.
                 GlassDismissButton(action: dismiss)
                     .offset(x: -6, y: -6)
             }
         }
+        .modifier(SwipeToDismiss(id: id, dismiss: dismiss, isSwiping: $isSwiping))
         // Not while scrolling: cards passing under a still pointer would
         // light up one after another, as Notification Center's don't.
         .onHover { isHovering = $0 && !isScrolling }

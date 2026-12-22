@@ -56,6 +56,8 @@ nonisolated enum GlassMenuLayout {
 /// closes on Escape.
 final class GlassMenuPanel: NSPanel {
     var onCancel: (() -> Void)?
+    /// Two fingers to the right on a card dismiss it.
+    let swipes = CardSwipeRouter()
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -75,6 +77,11 @@ final class GlassMenuPanel: NSPanel {
         // as other menus go; opening again brings it to the current one.
         // Joining every desktop kept it on screen through the swipe.
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .scrollWheel else { return super.sendEvent(event) }
+        swipes.route(event) { super.sendEvent($0) }
     }
 
     override var canBecomeKey: Bool { true }

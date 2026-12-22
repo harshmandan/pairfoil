@@ -263,7 +263,9 @@ struct GlassClearButton: View {
     }
 }
 
-private struct GlassClearShape: ViewModifier {
+/// The glass of a small capsule on the cards: the clear button, and a
+/// swipe's Dismiss.
+struct GlassClearShape: ViewModifier {
     func body(content: Content) -> some View {
         if #available(macOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: .capsule)

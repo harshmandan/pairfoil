@@ -230,6 +230,9 @@ chosen in Settings › General › Menu Bar › Menu Style
   Liquid Glass cards in a borderless, non-activating panel. The soft blur
   behind it is a `CALayer` mask on the material's own layer
   (`HaloBackdrop.swift`).
+  Two fingers to the right on a card dismiss it (`GlassCardSwipe.swift`): the
+  panel takes the swipe out of its scroll events before the scroll view sees
+  them, and hands it to the card under the pointer.
 - **Classic** (`MenuBarView`, `Popover*.swift`): a menu bar menu in the
   system's glass, in a scroll view when it's taller than the screen. Rows
   share the glass cards' hover pills and states.

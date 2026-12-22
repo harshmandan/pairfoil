@@ -72,7 +72,7 @@ final class PairfoilAppModel {
     /// the first-run page.
     var isShowingAddPhone = false
     /// True while a search the user asked for, or opened a window for, is
-    /// running: what the "Looking for phones…" spinners show. It ends after
+    /// running: what the "Looking for phones" spinners show. It ends after
     /// `lookingDuration`, so a spinner never turns for good. Discovery
     /// itself goes on quietly in the background.
     private(set) var isLooking = false

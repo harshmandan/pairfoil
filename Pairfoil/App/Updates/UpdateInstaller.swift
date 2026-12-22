@@ -46,9 +46,9 @@ nonisolated struct UpdateInstaller: Sendable {
         var message: String {
             switch self {
             case .downloading(let received, let expected):
-                String(localized: "Downloading… \(received.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))")
-            case .verifying: String(localized: "Verifying…")
-            case .installing: String(localized: "Installing…")
+                String(localized: "Downloading \(received.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))")
+            case .verifying: String(localized: "Verifying")
+            case .installing: String(localized: "Installing")
             }
         }
 

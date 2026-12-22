@@ -197,7 +197,7 @@ struct AddPhoneSheet: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityHidden(true)
-                Text("Waiting for \(name)…")
+                Text("Waiting for \(name)")
                     .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)

@@ -28,7 +28,7 @@ struct MessagesPane: View {
             ContentUnavailableView {
                 if isSyncing {
                     Label {
-                        Text("Syncing Messages…")
+                        Text("Syncing Messages")
                     } icon: {
                         ProgressView()
                             .controlSize(.large)
@@ -64,7 +64,6 @@ struct MessagesPane: View {
             }
             // Each pane decides for itself how far up it reaches.
             .ignoresSafeArea(.container, edges: .top)
-            .clearTitlebar()
             .toolbar {
                 // In the toolbar itself, above the list: the toolbar takes
                 // every click in its height, so a field drawn under it

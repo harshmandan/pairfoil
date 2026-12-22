@@ -101,7 +101,7 @@ struct PhotoFoldersSheet: View {
         if isLooking {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("Looking for folders on \(deviceName)…")
+                Text("Looking for folders on \(deviceName)")
             }
             .foregroundStyle(.secondary)
         } else if let problem {

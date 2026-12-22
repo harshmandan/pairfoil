@@ -191,7 +191,7 @@ private struct PhoneDriveSection: View {
                         Button("Show in Finder") { files.setShowsInFinder(true, for: device.id) }
                             .buttonStyle(.bordered)
                     case .mounting:
-                        // The title beside it says "Mounting…".
+                        // The title beside it says "Mounting".
                         ProgressView().controlSize(.small)
                             .accessibilityHidden(true)
                     case .notConnected:
@@ -206,7 +206,7 @@ private struct PhoneDriveSection: View {
     private func title(for state: PhoneFilesController.DriveState) -> String {
         switch state {
         case .mounted: String(localized: "Mounted in Finder")
-        case .mounting: String(localized: "Mounting…")
+        case .mounting: String(localized: "Mounting")
         case .ejected: String(localized: "Ejected")
         case .failed: String(localized: "Couldn't mount")
         case .turnedOff: String(localized: "Turned off")
@@ -327,7 +327,7 @@ struct TransferRow: View {
         let size = item.totalBytes.formatted(.byteCount(style: .file))
         switch item.status {
         case .transferring where item.isPreparing:
-            Text("\(direction) · Preparing…")
+            Text("\(direction) · Preparing")
         case .transferring where item.folder != nil:
             let folder = item.folder!
             let done = item.transferredBytes.formatted(.byteCount(style: .file))

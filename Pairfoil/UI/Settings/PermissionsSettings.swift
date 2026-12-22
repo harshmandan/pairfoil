@@ -97,7 +97,7 @@ private struct PhoneFileAccessRow: View {
         case .notConnected, .ejected:
             return "Shows \(deviceName) in Finder as a drive. Checked when the phone connects."
         case .mounting:
-            return "Checking…"
+            return "Checking"
         case .mounted:
             return "\(deviceName) shares its storage, and shows in Finder as a drive."
         }

@@ -91,7 +91,7 @@ extension DeviceViewModel {
             if phoneDoNotDisturb?.isEnabled == true { items.append(.doNotDisturb) }
             return items
         case .available:
-            return [.note(isAwaitingPairing ? String(localized: "Waiting for phone…") : String(localized: "Ready to pair"))]
+            return [.note(isAwaitingPairing ? String(localized: "Waiting for phone") : String(localized: "Ready to pair"))]
         case .offline:
             return DeviceStatusItem.away(lastSeen: lastSeen)
         }

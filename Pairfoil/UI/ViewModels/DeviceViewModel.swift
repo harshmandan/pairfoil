@@ -157,7 +157,7 @@ final class DeviceViewModel: Identifiable, Hashable {
     @ObservationIgnored var pairingTimeout: Duration = .seconds(30)
     /// Ends the wait however pairing was started. It was a task on the
     /// Nearby page, so pairing from the menu bar or the sidebar, or leaving
-    /// the page, left "Waiting…" up for good when the phone didn't answer.
+    /// the page, left "Waiting" up for good when the phone didn't answer.
     @ObservationIgnored private var pairingTimeoutTask: Task<Void, Never>?
     /// While this Mac's pairing request waits for an answer: the code the
     /// device shows for it, which the user should compare.

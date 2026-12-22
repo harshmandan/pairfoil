@@ -274,7 +274,7 @@ private struct RingPhoneButton: View {
     @State private var isRinging = false
 
     var body: some View {
-        Button(isRinging ? String(localized: "Ringing…") : String(localized: "Ring Phone"),
+        Button(isRinging ? String(localized: "Ringing") : String(localized: "Ring Phone"),
                systemImage: DeviceAction.findPhone.systemImage) {
             let refusal = device.findMyPhone()
             RefusalNotice.post(refusal)
@@ -533,7 +533,7 @@ private struct RecentPhotosPanel: View {
                 }
                 .padding(.horizontal, 10)
             } else if feed.photos.isEmpty {
-                Text(feed.isRefreshing ? "Looking for photos…" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
+                Text(feed.isRefreshing ? "Looking for photos" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
                     .foregroundStyle(.secondary)
                     .lineLimit(3)
                     .padding(.horizontal, 10)

@@ -508,6 +508,17 @@ import ScreenCaptureKit
                                  size: CGSize(width: 1100, height: 860), dark: dark,
                                  to: file("phone-\(index + 1)-\(section.rawValue)", look))
             }
+            // Photos selected one above the other: their rings mustn't touch.
+            let gallery = RecentPhotos.shared.gallery(for: "mock_phone")
+            gallery.selection.selectAll(gallery.photos)
+            try await render(MainWindowView(appModel: .mock(), initialSection: .photos),
+                             size: CGSize(width: 1100, height: 860), dark: dark, to: file("phone-photos-selected", look))
+            gallery.selection.clear()
+            // Refreshing: the spinner where the arrow was.
+            gallery.showDemo(gallery.photos, isRefreshing: true)
+            try await render(MainWindowView(appModel: .mock(), initialSection: .photos),
+                             size: CGSize(width: 1100, height: 860), dark: dark, to: file("phone-photos-refreshing", look))
+            gallery.showDemo(gallery.photos)
             if let phone = PairfoilAppModel.mock().connectedDevices.first(where: { $0.id == "mock_phone" }) {
                 // On its own, as with the sidebar hidden: the list has the search row.
                 try await render(MessagesPane(device: phone, startsComposing: true).environment(\.isSidebarCollapsed, true),
@@ -590,6 +601,24 @@ import ScreenCaptureKit
         }
     }
 
+    /// The toolbar over pages with nothing to scroll: no backing, opened
+    /// first or after Messages, which changes the window's title bar.
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderEmptyPageToolbar() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for dark in [false, true] {
+            for afterMessages in [false, true] {
+                let model = PairfoilAppModel.mock()
+                model.connectedDevices.first { $0.id == "mock_phone" }?.notifications = []
+                try await render(MainWindowView(appModel: model, initialSection: afterMessages ? .messages : .notifications),
+                                 size: CGSize(width: 1000, height: 560), dark: dark,
+                                 before: { model.show(.notifications, of: "mock_phone") },
+                                 to: dir.appendingPathComponent("toolbar-empty-\(afterMessages ? "after-messages" : "first")-\(dark ? "dark" : "light").png"))
+            }
+        }
+    }
+
     /// The size `view` takes when nothing constrains it, as a sheet sizes
     /// itself, so a capture neither cuts it off nor pads it.
     private func fittingSize<V: View>(of view: V) -> CGSize {
@@ -600,7 +629,7 @@ import ScreenCaptureKit
     /// Hosts `view` in a real window and snapshots the window frame, so toolbars
     /// and other window chrome are included.
     private func render<V: View>(_ view: V, size: CGSize, dark: Bool, titled: Bool = true, pointer: CGPoint? = nil,
-                                 scroll: CGFloat? = nil,
+                                 scroll: CGFloat? = nil, before change: (() -> Void)? = nil,
                                  to url: URL) async throws {
         let environment = ProcessInfo.processInfo.environment
         // PAIRFOIL_SNAPSHOT_ONLY=main-messages,menubar renders just those files.
@@ -623,6 +652,10 @@ import ScreenCaptureKit
         defer { window.close() }
 
         try await Task.sleep(for: .milliseconds(900))
+        if let change {
+            change()
+            try await Task.sleep(for: .milliseconds(700))
+        }
         if let pointer {
             Self.movePointer(to: pointer, in: window)
             try await Task.sleep(for: .milliseconds(500))

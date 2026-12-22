@@ -183,7 +183,7 @@ struct MenuNotificationsStateCard: View {
         switch content.state {
         case .loading:
             // Asked for, not all in yet: the protocol sends no "that's all".
-            GlassStateCard(title: String(localized: "Loading notifications…"),
+            GlassStateCard(title: String(localized: "Loading notifications"),
                            detail: phone.map { String(localized: "Getting what's on \($0).") }
                                ?? String(localized: "Getting what's on your phones."),
                            isPlainInClassic: true) {

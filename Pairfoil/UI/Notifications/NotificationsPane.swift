@@ -35,7 +35,7 @@ struct NotificationsPane: View {
                 // As the menus show it, from the same decision.
                 ContentUnavailableView {
                     Label {
-                        Text("Loading Notifications…")
+                        Text("Loading Notifications")
                     } icon: {
                         ProgressView().controlSize(.large)
                     }

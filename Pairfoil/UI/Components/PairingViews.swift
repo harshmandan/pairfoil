@@ -143,7 +143,7 @@ struct PhoneSearchButton: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityHidden(true)
-                Text("Looking…")
+                Text("Looking")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)

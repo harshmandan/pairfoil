@@ -79,8 +79,9 @@ final class PhotoGallery {
     #if DEBUG
     /// Fills the gallery with `photos`, spread over its albums, for
     /// screenshots and previews.
-    func showDemo(_ photos: [PhonePhoto]) {
+    func showDemo(_ photos: [PhonePhoto], isRefreshing: Bool = false) {
         isDemo = true
+        self.isRefreshing = isRefreshing
         let folders = albums.filter { $0 != .all }.map(\.id)
         guard !folders.isEmpty else { return }
         byFolder = [:]

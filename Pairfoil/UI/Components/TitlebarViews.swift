@@ -2,18 +2,20 @@
 //  TitlebarViews.swift
 //  Pairfoil
 //
-//  For a page that runs up under the window's toolbar, as Messages does.
-//  The toolbar lies over the page there, with a backing of its own, and
-//  takes the pointer before SwiftUI's views see it.
+//  For pages under the window's toolbar. The toolbar lies over the page,
+//  with a backing of its own, and takes the pointer before SwiftUI's views
+//  see it.
 //
 
 import AppKit
 import SwiftUI
 
 extension View {
-    /// No system backing under the toolbar while this page is in the
-    /// window; as it was once the page goes. `noTopScrollEdge` alone leaves
-    /// a solid strip that cuts content off at the toolbar's height.
+    /// No system backing under the toolbar while this view is in the
+    /// window; as it was once the view goes. Pages draw their own once
+    /// scrolled (`pageScrollEdge`). macOS shows its backing over a page with
+    /// nothing to scroll, such as an empty one, and cuts Messages off at the
+    /// toolbar's height.
     func clearTitlebar() -> some View {
         background(ClearTitlebar().accessibilityHidden(true))
     }

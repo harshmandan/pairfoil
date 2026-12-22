@@ -158,6 +158,8 @@ struct MainWindowView: View {
                 // Fills the window, so the banner above stays at the top.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Here, not on a page: it lasts as pages and phones change.
+        .clearTitlebar()
     }
 
     @ViewBuilder

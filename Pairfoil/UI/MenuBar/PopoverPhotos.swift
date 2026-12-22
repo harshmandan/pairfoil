@@ -52,7 +52,7 @@ struct PopoverRecentPhotos: View {
                     }
                     .padding(.horizontal, PopoverMetrics.textInset)
                 } else if feed.photos.isEmpty {
-                    Text(feed.isRefreshing ? "Looking for photos…" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
+                    Text(feed.isRefreshing ? "Looking for photos" : (feed.problem ?? String(localized: "No photos or screenshots found.")))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
@@ -136,7 +136,7 @@ struct PopoverRecentPhotos: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .controlSize(.mini)
-                    Text("Looking on \(device.name)…")
+                    Text("Looking on \(device.name)")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }

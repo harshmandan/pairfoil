@@ -55,6 +55,9 @@ private struct PhotoGalleryView: View {
 
     static let sizes: ClosedRange<Double> = 64...256
     static let spacing: CGFloat = 3
+    /// Upright photos fill their cell's height, so only this parts the rows:
+    /// room for the rings of two selected photos, each 6 points outside its own.
+    static let rowSpacing: CGFloat = 16
     static let margin: CGFloat = 16
 
     /// As many columns of `cellSize` as fit: worked out here rather than
@@ -140,7 +143,7 @@ private struct PhotoGalleryView: View {
         if gallery.isRefreshing {
             VStack(spacing: 10) {
                 ProgressView()
-                Text(listingText ?? String(localized: "Looking for photos…"))
+                Text(listingText ?? String(localized: "Looking for photos"))
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -159,7 +162,7 @@ private struct PhotoGalleryView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: columns),
-                          alignment: .leading, spacing: Self.spacing) {
+                          alignment: .leading, spacing: Self.rowSpacing) {
                     ForEach(gallery.sections) { section in
                         Section {
                             ForEach(gallery.photos[section.range]) { photo in
@@ -382,14 +385,19 @@ private struct PhotoGalleryView: View {
             .labelStyle(.iconOnly)
             .help("Thumbnail size")
 
-            if gallery.isRefreshing {
-                ProgressView()
-                    .controlSize(.small)
-            } else {
-                // ⌘R is the menu's Refresh Photos while this page is open.
-                Button("Refresh", systemImage: "arrow.clockwise") { gallery.refresh() }
-                    .help("Look for new photos (⌘R)")
+            // ⌘R is the menu's Refresh Photos while this page is open.
+            // The spinner takes the arrow's place inside the button: on its
+            // own it's narrower, and sat against the glass's edge. A click
+            // while refreshing does nothing.
+            Button { gallery.refresh() } label: {
+                Image(systemName: "arrow.clockwise")
+                    .opacity(gallery.isRefreshing ? 0 : 1)
+                    .overlay {
+                        if gallery.isRefreshing { ProgressView().controlSize(.small) }
+                    }
             }
+            .accessibilityLabel(gallery.isRefreshing ? "Looking for photos" : "Refresh")
+            .help("Look for new photos (⌘R)")
         }
     }
 
@@ -429,9 +437,9 @@ private struct PhotoGalleryView: View {
     private var listingText: String? {
         guard let listing = gallery.listing else { return nil }
         if let expected = listing.expected, expected > 0 {
-            return String(localized: "Listing \(listing.name)… \(listing.count.formatted()) of about \(expected.formatted())")
+            return String(localized: "Listing \(listing.name): \(listing.count.formatted()) of about \(expected.formatted())")
         }
-        return String(localized: "Listing \(listing.name)… \(listing.count.formatted()) items")
+        return String(localized: "Listing \(listing.name): \(listing.count.formatted()) items")
     }
 
     @ViewBuilder
@@ -499,9 +507,9 @@ private struct PhotoGalleryView: View {
     private func batchText(_ batch: PhotoBatch) -> String {
         let current = min(batch.done + 1, batch.photos.count)
         return switch batch.purpose {
-        case .save: String(localized: "Saving \(current) of \(batch.photos.count)…")
-        case .copy: String(localized: "Copying \(current) of \(batch.photos.count)…")
-        case .open, .quickLook: String(localized: "Getting \(current) of \(batch.photos.count)…")
+        case .save: String(localized: "Saving \(current) of \(batch.photos.count)")
+        case .copy: String(localized: "Copying \(current) of \(batch.photos.count)")
+        case .open, .quickLook: String(localized: "Getting \(current) of \(batch.photos.count)")
         }
     }
 }
@@ -519,8 +527,8 @@ private struct SectionHeading: View {
                 .foregroundStyle(.secondary)
             Spacer()
         }
+        // The grid's row spacing parts it from its photos.
         .padding(.top, 14)
-        .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Plain bold text that scrolls with its photos: pinned, its band
         // stayed over the grid and read as a separator that didn't move.

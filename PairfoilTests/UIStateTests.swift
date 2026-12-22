@@ -128,7 +128,7 @@ struct UIStateTests {
         let nearby = DeviceViewModel.mockAvailablePhone()
         #expect(nearby.statusItems == [.note("Ready to pair")])
         nearby.isAwaitingPairing = true
-        #expect(nearby.statusItems == [.note("Waiting for phone…")])
+        #expect(nearby.statusItems == [.note("Waiting for phone")])
     }
 
     @Test func keepsWhereTheWindowPointsInOnePlace() {

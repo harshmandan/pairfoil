@@ -39,7 +39,7 @@ struct UpdateWindowView: View {
         case .installed(let release): String(localized: "Pairfoil \(release.version.description) is installed")
         case .upToDate: String(localized: "Pairfoil is up to date")
         case .failed: String(localized: "Update failed")
-        case .checking, .idle: String(localized: "Checking for updates…")
+        case .checking, .idle: String(localized: "Checking for updates")
         }
     }
 

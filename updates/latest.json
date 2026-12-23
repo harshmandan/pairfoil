@@ -1,18 +1,18 @@
 {
-  "version": "1.10.1",
-  "tag": "v1.10.1",
-  "notes": "### 🛠 Fixes\n\n**Photos**\n- Rows have more space between them, so a selected photo's border no longer touches the photo below.\n- The spinner shown while looking for new photos no longer sits against the edge of the toolbar.\n\n**Everywhere**\n- Pages with nothing to scroll, such as an empty Notifications page, no longer show a bar behind their title.\n- Loading messages no longer end in \"…\", since a spinner or progress bar already shows that something is happening.\n\n[Every change since 1.10](https://github.com/harshmandan/pairfoil/compare/v1.10...v1.10.1)",
+  "version": "1.10.2",
+  "tag": "v1.10.2",
+  "notes": "### 📞 Call cards\n\n- The cards are now real Liquid Glass on macOS 26 and later, like the cards in the menu, with no black line around them.\n- The incoming call card is shorter and wider, with Silence and Dismiss as labelled buttons.\n- During a call, the time is in a green pill that's easier to read. Point at the card and it turns into Dismiss. The × is gone, because it looked like it would hang up.\n- Swipe a card to the right with two fingers to dismiss it. This only hides the card; the call goes on.\n- Cards slide in from the edge of the screen and back out.\n\n[Every change since 1.10.1](https://github.com/harshmandan/pairfoil/compare/v1.10.1...v1.10.2)",
   "minimumMacOS": "15.0",
   "archives": {
     "AppleSilicon": {
-      "name": "Pairfoil-1.10.1-AppleSilicon.zip",
-      "size": 5751102,
-      "sha256": "df73abe441c96620618ead834e7f0ac659d6afde11cf52431382cf9b293de6a3"
+      "name": "Pairfoil-1.10.2-AppleSilicon.zip",
+      "size": 5751409,
+      "sha256": "9cc32a0d25235f7354024d928f90cf05ed5552039428fc6ec9d3be2675c0522f"
     },
     "Intel": {
-      "name": "Pairfoil-1.10.1-Intel.zip",
-      "size": 6014827,
-      "sha256": "a7902183612415289846df11aff6ae34d782779bf0c155ab5e06cd72bbec80ed"
+      "name": "Pairfoil-1.10.2-Intel.zip",
+      "size": 6016422,
+      "sha256": "f920ec1eef44d271c54c222b4d7b7a4b23904361584e304265f279143d53ea79"
     }
   }
 }

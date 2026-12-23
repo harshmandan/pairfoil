@@ -36,11 +36,15 @@ Read `docs/ARCHITECTURE.md` first. The source mirrors KDE Connect's tree:
 ```bash
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcodebuild test -project Pairfoil.xcodeproj -scheme Pairfoil \
-  -destination 'platform=macOS' -only-testing:PairfoilTests
+  -destination 'platform=macOS' -only-testing:PairfoilTests \
+  -parallel-testing-enabled NO
 ```
 
 - Always pass `-only-testing:PairfoilTests`. Use your own `-derivedDataPath`
   when several builds run at once, and delete it afterwards.
+- Keep `-parallel-testing-enabled NO` for a full run, as CI does: in parallel
+  the tests starve each other and about ten stall for 20 seconds and fail.
+  One at a time takes about two minutes.
 - Timing tests can fail under heavy load in a full run; rerun them alone
   before treating them as real failures: `CallMediaPauserTests`,
   `ReceivedFilePreviewTests`, `UIStateTests`, `EmptyStateTests`,

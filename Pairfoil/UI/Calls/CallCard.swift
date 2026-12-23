@@ -43,7 +43,7 @@ final class CallCard: CallCardShowing {
         /// Shown under a contact's name.
         var number: String?
         /// The photo as the phone sent it, decoded at the size it's drawn:
-        /// a contact photo can be far larger than the 76-point avatar.
+        /// a contact photo can be far larger than the 46-point avatar.
         var photo: Data?
         var deviceName: String
     }
@@ -67,6 +67,11 @@ final class CallCard: CallCardShowing {
     /// corner of the screen when the call is answered.
     private var userAnchor: NSPoint?
     private var observers: [NSObjectProtocol] = []
+    /// Where the card belongs, wherever a slide or a swipe has it now.
+    private var restFrame = NSRect.zero
+    private var gesture = CardSwipe()
+    /// How far two fingers have the card to the right; nil between swipes.
+    private var swipeOffset: CGFloat?
 
     // MARK: - Events from the phone
 
@@ -124,6 +129,38 @@ final class CallCard: CallCardShowing {
         hidePanel()
     }
 
+    // MARK: - Swipe
+
+    /// Two fingers to the right dismiss the card, as the menu's cards. The
+    /// window itself follows the fingers. `point` is in its coordinates.
+    func swipe(_ sample: CardSwipe.Sample, at point: NSPoint) {
+        guard let panel else { return }
+        let card = NSRect(origin: .zero, size: panel.frame.size)
+            .insetBy(dx: CallCardView.shadowRoom, dy: CallCardView.shadowRoom)
+        switch gesture.take(sample, canSwipe: card.contains(point)) {
+        case .pass, .hold, .swallow:
+            break
+        case .move(let offset):
+            swipeOffset = offset
+            // Through the animator, so it takes over from a slide that's
+            // still running instead of fighting it.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                panel.animator().setFrame(restFrame.offsetBy(dx: offset, dy: 0), display: true)
+            }
+        case .settle:
+            swipeOffset = nil
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.reduceMotion ? 0 : 0.25
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().setFrame(restFrame, display: true)
+            }
+        case .dismiss(let velocity):
+            isDismissed = true
+            hidePanel(velocity: velocity)
+        }
+    }
+
     // MARK: - Panel
 
     private func close() {
@@ -176,38 +213,60 @@ final class CallCard: CallCardShowing {
         )
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        // The glass draws its own edge; a window shadow put a black line
+        // around it in Dark Mode. The material on macOS 15 still needs one.
+        if #available(macOS 26.0, *) {
+            panel.hasShadow = false
+        } else {
+            panel.hasShadow = true
+        }
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.hidesOnDeactivate = false
         panel.isMovableByWindowBackground = true
         panel.contentView = hosting
+        panel.onScroll = { [weak self] event in
+            self?.swipe(CardSwipe.Sample(event), at: event.locationInWindow)
+        }
+        gesture = CardSwipe()
+        swipeOffset = nil
         self.panel = panel
         self.hosting = hosting
         userAnchor = nil
         observe(panel)
 
-        // Slides in from the right edge, like a notification.
+        // Slides in from the screen's right edge, like a notification.
         place(panel, size: hosting.fittingSize, animated: false)
         let target = panel.frame
         if Self.reduceMotion {
             panel.orderFrontRegardless()
             return
         }
-        panel.alphaValue = 0
-        panel.setFrame(target.offsetBy(dx: 40, dy: 0), display: false)
+        let start = Self.offEdge(target)
+        // Only the short move beside another display needs a fade.
+        panel.alphaValue = start.minX - target.minX <= Self.nudge ? 0 : 1
+        panel.setFrame(start, display: false)
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.28
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.duration = 0.55
+            // Quick at first, then a soft stop.
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.7, 0.3, 1)
             panel.animator().alphaValue = 1
             panel.animator().setFrame(target, display: true)
         }
     }
 
-    private func hidePanel() {
+    /// `velocity`: how fast a swipe let go of the card, which goes on at
+    /// about that speed.
+    private func hidePanel(velocity: CGFloat? = nil) {
         guard let panel else { return }
         PairfoilLog("[CallCard] Hiding")
+        // Back out the way it came; a card dragged elsewhere just fades.
+        var exit = userAnchor == nil ? Self.offEdge(restFrame) : restFrame
+        let fades = exit.minX - restFrame.minX <= Self.nudge
+        // Never back against the swipe.
+        if velocity != nil, fades { exit = panel.frame.offsetBy(dx: Self.nudge, dy: 0) }
+        let distance = exit.minX - panel.frame.minX
         self.panel = nil
         hosting = nil
         userAnchor = nil
@@ -218,8 +277,15 @@ final class CallCard: CallCardShowing {
             return
         }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            panel.animator().alphaValue = 0
+            if let velocity {
+                context.duration = min(max(distance / max(velocity, 1), 0.12), 0.25)
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            } else {
+                context.duration = 0.3
+                context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            }
+            if fades { panel.animator().alphaValue = 0 }
+            panel.animator().setFrame(exit, display: true)
         } completionHandler: {
             // AppKit runs the completion handler on the main thread, but the
             // SDK declares it as a plain @Sendable closure.
@@ -227,6 +293,24 @@ final class CallCard: CallCardShowing {
                 panel.orderOut(nil)
             }
         }
+    }
+
+    /// Where the card slides in from and out to: past the right edge of its
+    /// screen. With another display there it would cross onto that one, so
+    /// it only moves a little and fades.
+    private static func offEdge(_ frame: NSRect) -> NSRect {
+        let corner = NSPoint(x: frame.midX, y: frame.midY)
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(corner) }) else { return frame }
+        return offEdge(frame, screen: screen.frame, others: NSScreen.screens.filter { $0 != screen }.map(\.frame))
+    }
+
+    /// The short move, faded, for when there's no edge to leave by.
+    private static let nudge: CGFloat = 40
+
+    static func offEdge(_ frame: NSRect, screen: NSRect, others: [NSRect]) -> NSRect {
+        let outside = frame.offsetBy(dx: max(0, screen.maxX - frame.minX), dy: 0)
+        guard !others.contains(where: { $0.intersects(outside) }) else { return frame.offsetBy(dx: nudge, dy: 0) }
+        return outside
     }
 
     /// Notices the user dragging the card, and screens being added, removed
@@ -240,6 +324,7 @@ final class CallCard: CallCardShowing {
                 MainActor.assumeIsolated {
                     guard NSEvent.pressedMouseButtons & 1 != 0, let self, let frame = self.panel?.frame else { return }
                     self.userAnchor = NSPoint(x: frame.maxX, y: frame.maxY)
+                    self.restFrame = frame
                 }
             },
             center.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -260,19 +345,23 @@ final class CallCard: CallCardShowing {
     /// Top right of the screen the user is looking at, under the menu bar,
     /// where banners appear, or wherever the user dragged the card.
     private func place(_ panel: NSPanel, size: NSSize, animated: Bool) {
-        let frame: NSRect
+        var frame: NSRect
         if let anchor = userAnchor {
             frame = NSRect(x: anchor.x - size.width, y: anchor.y - size.height, width: size.width, height: size.height)
         } else {
             guard let screen = Self.screen(for: panel) else { return }
             let visible = screen.visibleFrame
-            let margin: CGFloat = 14
+            // From the screen's edge to the card itself, not to its shadow's room.
+            let margin = 15 - CallCardView.shadowRoom
             frame = NSRect(
                 x: visible.maxX - size.width - margin,
                 y: visible.maxY - size.height - margin,
                 width: size.width, height: size.height
             )
         }
+        restFrame = frame
+        // Answered in the middle of a swipe: it stays under the fingers.
+        frame.origin.x += swipeOffset ?? 0
         guard animated, !Self.reduceMotion else {
             panel.setFrame(frame, display: true)
             return
@@ -317,6 +406,20 @@ final class CallCard: CallCardShowing {
 /// Borderless, so it needs telling that it may take clicks.
 private final class CallCardPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    var onScroll: ((NSEvent) -> Void)?
+
+    // Nothing in the card scrolls, so every scroll is the swipe's.
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .scrollWheel, let onScroll else { return super.sendEvent(event) }
+        onScroll(event)
+    }
+
+    /// macOS draws Liquid Glass flat, a plain blur with no bent edges, in a
+    /// window that isn't key. The menu's cards are in a key window; this one
+    /// never takes focus, so it only says it looks key. It isn't public API:
+    /// if the name goes, nothing calls this and the glass is flat again.
+    @objc(hasKeyAppearance) var hasKeyAppearance: Bool { true }
 }
 
 /// Buttons work on the first click, without focusing the panel first.
@@ -331,6 +434,24 @@ struct CallCardView: View {
     let phase: CallCard.Phase
     let silence: () -> Void
     let dismiss: () -> Void
+    @State private var isHovering = false
+    @Environment(\.forcedHighlight) private var forcedHighlight
+
+    private var showsDismiss: Bool { isHovering || forcedHighlight != nil }
+
+    /// Dark enough for white text over any wallpaper: green text straight
+    /// on the glass was barely readable.
+    private static let callGreen = Color(red: 0.12, green: 0.58, blue: 0.27)
+
+    /// Fixed, as the green: on glass the system yellow turned lemon in Dark
+    /// Mode and brown in light.
+    private static let silenceYellow = Color(red: 1, green: 0.8, blue: 0.2)
+
+    /// Clear space round the card inside its window, for the soft shadow
+    /// the glass draws: any tighter and it's cut off square at the corners.
+    static var shadowRoom: CGFloat {
+        if #available(macOS 26.0, *) { 30 } else { 1 }
+    }
 
     var body: some View {
         Group {
@@ -363,73 +484,102 @@ struct CallCardView: View {
         return number
     }
 
+    /// Short on purpose: macOS frosts Liquid Glass more the taller it is.
+    /// At this height it's as see-through as the menu's cards.
     private func ringing(silenced: Bool) -> some View {
-        VStack(spacing: 14) {
-            CallerAvatar(caller: caller, size: 76, pulses: !silenced)
-                .padding(.top, 4)
-            VStack(spacing: 3) {
+        HStack(spacing: 12) {
+            CallerAvatar(caller: caller, size: 46, pulses: !silenced)
+            VStack(alignment: .leading, spacing: 1) {
                 Text(caller.isContact ? caller.name : Self.spaced(caller.name))
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
+                    .font(.system(size: 15, weight: .semibold))
                     .minimumScaleFactor(0.8)
                 if let number = caller.number {
                     Text(Self.spaced(number))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .font(.system(size: 12))
                 }
-                Label("Incoming call on \(caller.deviceName)", systemImage: "phone.arrow.down.left.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.top, 2)
+                Text("Incoming call on \(caller.deviceName)")
+                    .font(.system(size: 12))
             }
-            HStack(spacing: 36) {
-                GlassCircleButton(
-                    title: silenced ? "Silenced" : "Silence",
-                    systemImage: silenced ? "bell.slash.fill" : "bell.slash",
-                    size: 50, color: .yellow, glyphColor: .black.opacity(0.8), action: silence
-                )
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            VStack(spacing: 6) {
+                Button(action: silence) {
+                    Text(silenced ? "Silenced" : "Silence")
+                        .foregroundStyle(.black.opacity(0.85))
+                        .modifier(CallPill(fill: AnyShapeStyle(Self.silenceYellow), width: 72))
+                }
                 .disabled(silenced)
-                GlassCircleButton(title: "Dismiss", systemImage: "xmark", size: 50, color: .red, action: dismiss)
+                Button(action: dismiss) {
+                    Text("Dismiss")
+                        .modifier(CallPill(fill: AnyShapeStyle(.quaternary), width: 72))
+                }
+                .help("Hide this card. The phone keeps ringing.")
             }
+            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 20)
-        .frame(width: 280)
-        .glassPanel(radius: 32)
-        .padding(1)
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .frame(width: 340, height: 70)
+        .glassPanel(radius: 24)
+        .padding(Self.shadowRoom)
     }
 
     private func onCall(since: Date) -> some View {
         HStack(spacing: 10) {
             CallerAvatar(caller: caller, size: 32, pulses: false)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(caller.name)
-                    .font(.callout.weight(.semibold))
-                    .lineLimit(1)
-                Text(since, style: .timer)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.green)
-            }
+            Text(caller.name)
+                .font(.callout.weight(.semibold))
+                .lineLimit(1)
             Spacer(minLength: 4)
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
-                    .contentShape(.circle)
+            // One place for both, as wide as the wider: the name doesn't
+            // move when Dismiss takes over from the time.
+            ZStack(alignment: .trailing) {
+                Text(since, style: .timer)
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .modifier(CallPill(fill: AnyShapeStyle(Self.callGreen)))
+                    .opacity(showsDismiss ? 0 : 1)
+                // In words: an × on a call reads as hanging up.
+                Button(action: dismiss) {
+                    Text("Dismiss")
+                        .modifier(CallPill(fill: AnyShapeStyle(.quaternary)))
+                }
+                .buttonStyle(.plain)
+                .help("Hide this card. The call goes on.")
+                .opacity(showsDismiss ? 1 : 0)
+                .allowsHitTesting(showsDismiss)
             }
-            .buttonStyle(.plain)
-            .help("Dismiss")
-            .accessibilityLabel("Dismiss")
         }
         .padding(.leading, 8)
         .padding(.trailing, 10)
         .padding(.vertical, 8)
-        .frame(width: 230)
+        .frame(width: 250)
         .glassPanel(radius: 100)
-        .padding(1)
+        .onHoverUnderToolbar(inAnyApp: true) { isHovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: isHovering)
+        // The button is only there under the pointer; VoiceOver has none.
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: Text("Dismiss"), dismiss)
+        .padding(Self.shadowRoom)
+    }
+}
+
+/// A capsule at the end of a call card: the time, Silence or Dismiss.
+private struct CallPill: ViewModifier {
+    let fill: AnyShapeStyle
+    /// The same for buttons above each other; nil fits the text.
+    var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        content
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(minWidth: width)
+            .frame(height: 24)
+            .background(fill, in: .capsule)
+            .contentShape(.capsule)
     }
 }
 

@@ -105,6 +105,15 @@ nonisolated struct CardSwipe {
     }
 }
 
+extension CardSwipe.Sample {
+    /// As the fingers moved, whichever way the person has scrolling set.
+    init(_ event: NSEvent) {
+        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+        self.init(dx: event.scrollingDeltaX * sign, dy: event.scrollingDeltaY * sign,
+                  phase: event.phase, momentum: event.momentumPhase, time: event.timestamp)
+    }
+}
+
 /// Takes the swipes out of a menu panel's scroll events and gives them to
 /// the card under the pointer. In the panel rather than in each card's
 /// view: the scroll view round the cards gets the events, not the cards.
@@ -121,11 +130,7 @@ final class CardSwipeRouter {
 
     /// Handles the event, or passes it on with those held before it.
     func route(_ event: NSEvent, pass: (NSEvent) -> Void) {
-        // As the fingers moved, whichever way the person has scrolling set.
-        let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
-        let sample = CardSwipe.Sample(dx: event.scrollingDeltaX * sign, dy: event.scrollingDeltaY * sign,
-                                      phase: event.phase, momentum: event.momentumPhase, time: event.timestamp)
-        switch take(sample, at: event.locationInWindow) {
+        switch take(CardSwipe.Sample(event), at: event.locationInWindow) {
         case .pass:
             let earlier = held
             held = []

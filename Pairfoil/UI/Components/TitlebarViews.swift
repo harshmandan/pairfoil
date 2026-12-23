@@ -22,8 +22,10 @@ extension View {
 
     /// Whether the pointer is over the view, under the toolbar or not.
     /// SwiftUI's `onHover` isn't told about the part the toolbar covers.
-    func onHoverUnderToolbar(_ action: @escaping (Bool) -> Void) -> some View {
-        background(HoverArea(action: action).accessibilityHidden(true))
+    /// `inAnyApp` also reports it while another app is in front, for a
+    /// floating card.
+    func onHoverUnderToolbar(inAnyApp: Bool = false, _ action: @escaping (Bool) -> Void) -> some View {
+        background(HoverArea(inAnyApp: inAnyApp, action: action).accessibilityHidden(true))
     }
 }
 
@@ -54,17 +56,19 @@ private struct ClearTitlebar: NSViewRepresentable {
 }
 
 private struct HoverArea: NSViewRepresentable {
+    let inAnyApp: Bool
     let action: (Bool) -> Void
 
     final class Area: NSView {
         var action: (Bool) -> Void = { _ in }
+        var inAnyApp = false
 
         /// The view's own bounds, not its visible rect: a view hosted in
         /// SwiftUI doesn't clip, and its visible rect ran the pane's height.
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             trackingAreas.forEach(removeTrackingArea)
-            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: self))
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, inAnyApp ? .activeAlways : .activeInActiveApp], owner: self))
         }
 
         override func layout() {
@@ -77,6 +81,10 @@ private struct HoverArea: NSViewRepresentable {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    func makeNSView(context: Context) -> Area { Area() }
+    func makeNSView(context: Context) -> Area {
+        let area = Area()
+        area.inAnyApp = inAnyApp
+        return area
+    }
     func updateNSView(_ view: Area, context: Context) { view.action = action }
 }

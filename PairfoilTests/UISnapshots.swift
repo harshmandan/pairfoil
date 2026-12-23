@@ -384,9 +384,8 @@ import ScreenCaptureKit
             let caller = CallCard.Caller(name: "+918952815902", isContact: false, number: nil, photo: nil,
                                          deviceName: "Pixel 9")
             let card = CallCardView(caller: caller, phase: .ringing(silenced: false), silence: {}, dismiss: {})
-                .padding(30)
                 .background(Color(white: dark ? 0.18 : 0.85))
-            try await render(card, size: CGSize(width: 340, height: 420), dark: dark, titled: false,
+            try await render(card, size: CGSize(width: 440, height: 170), dark: dark, titled: false,
                              to: dir.appendingPathComponent("catalogue-glass-18-call-\(look).png"))
         }
         // The empty states: photos off, looking, failed and none, on a

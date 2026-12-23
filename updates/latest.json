@@ -1,18 +1,18 @@
 {
-  "version": "1.10.2",
-  "tag": "v1.10.2",
-  "notes": "### 📞 Call cards\n\n- The cards are now real Liquid Glass on macOS 26 and later, like the cards in the menu, with no black line around them.\n- The incoming call card is shorter and wider, with Silence and Dismiss as labelled buttons.\n- During a call, the time is in a green pill that's easier to read. Point at the card and it turns into Dismiss. The × is gone, because it looked like it would hang up.\n- Swipe a card to the right with two fingers to dismiss it. This only hides the card; the call goes on.\n- Cards slide in from the edge of the screen and back out.\n\n[Every change since 1.10.1](https://github.com/harshmandan/pairfoil/compare/v1.10.1...v1.10.2)",
+  "version": "1.11",
+  "tag": "v1.11",
+  "notes": "### 🔑 Sign-in codes\n\n- Android 15 and later hide sign-in codes and other sensitive text from KDE Connect. Pairfoil now tells you when that happens, and can turn it off for you.\n- A setup window takes you through it step by step: it checks for adb, the cable, USB debugging and the phone's permission, and ticks each off as it's done. You need a USB cable. You can undo it in the same window.\n- It also covers texts with codes, which Android 17 keeps out of Messages for three hours.\n- A Mac notification with hidden text has a Show Text button that opens the setup.\n- Settings › Devices shows whether your phone hides this text, and has a switch for the warning.\n\nSome phone makers may not allow this change. If yours doesn't, the window tells you.\n\n[Every change since 1.10.2](https://github.com/harshmandan/pairfoil/compare/v1.10.2...v1.11)",
   "minimumMacOS": "15.0",
   "archives": {
     "AppleSilicon": {
-      "name": "Pairfoil-1.10.2-AppleSilicon.zip",
-      "size": 5751409,
-      "sha256": "9cc32a0d25235f7354024d928f90cf05ed5552039428fc6ec9d3be2675c0522f"
+      "name": "Pairfoil-1.11-AppleSilicon.zip",
+      "size": 5825770,
+      "sha256": "faeb1bce3358f98900c1f4853edea654d35fe8f25354ebf79bc5ab413fe31ac3"
     },
     "Intel": {
-      "name": "Pairfoil-1.10.2-Intel.zip",
-      "size": 6016422,
-      "sha256": "f920ec1eef44d271c54c222b4d7b7a4b23904361584e304265f279143d53ea79"
+      "name": "Pairfoil-1.11-Intel.zip",
+      "size": 6099111,
+      "sha256": "3cb99496371732d6df3fcb06005f0a11fb192ea03d35de734924465391244973"
     }
   }
 }

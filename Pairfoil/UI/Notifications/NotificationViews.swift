@@ -252,33 +252,12 @@ struct ConversationText: View {
     }
 }
 
-/// What Android 15 shows apps like KDE Connect instead of a notification it
-/// thinks is sensitive, with what can be done about it.
+/// In place of the text Android 15 hides from apps like KDE Connect. What
+/// can be done about it is said once, in HiddenTextWarning.
 struct RedactedText: View {
-    @State private var isShowingHelp = false
-
     var body: some View {
-        HStack(spacing: 6) {
-            Text("Android hid this notification's text")
-                .foregroundStyle(.secondary)
-            Button("Why?", systemImage: "info.circle") { isShowingHelp.toggle() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .popover(isPresented: $isShowingHelp, arrowEdge: .bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Hidden by Android")
-                            .font(.headline)
-                        Text("Android 15 hides notifications it thinks are sensitive, like sign-in codes, from apps such as KDE Connect. It can be allowed from a computer with adb:")
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text("adb shell appops set org.kde.kdeconnect_tp RECEIVE_SENSITIVE_NOTIFICATIONS allow")
-                            .font(.system(.callout, design: .monospaced))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(14)
-                    .frame(width: 320, alignment: .leading)
-                }
-        }
+        Text(PhoneNotification.hiddenText)
+            .foregroundStyle(.secondary)
     }
 }
 

@@ -417,6 +417,16 @@ private struct ClipboardOptions: View {
 
 private struct NotificationOptions: View {
     let device: PairedDevice
+
+    /// As the phone last said, or as its notifications last showed.
+    private static func hiddenTextStatus(_ isAllowed: Bool?) -> Text {
+        switch isAllowed {
+        case true?: Text("Shown")
+        case false?: Text("Hidden by Android")
+        case nil: Text("Not checked")
+        }
+    }
+
     @Environment(SettingsNavigation.self) private var navigation: SettingsNavigation?
     private let preferences = NotificationPreferences.shared
 
@@ -427,6 +437,13 @@ private struct NotificationOptions: View {
                        value: Text(verbatim: DevicesSettings.filtersSummary(filters: filters, muted: muted))) {
             navigation?.show(.notifications)
         }
+        SettingLinkRow(title: "Sign-in Codes and Sensitive Text",
+                       value: Self.hiddenTextStatus(preferences.hiddenText[device.deviceId]?.isAllowed)) {
+            HiddenTextWindow.shared.show(deviceId: device.deviceId)
+        }
+        SettingSubSwitch("Warn When Android Hides Text",
+                         isOn: Binding(get: { preferences.warnsOfHiddenText(device.deviceId) },
+                                       set: { preferences.setWarnsOfHiddenText($0, deviceId: device.deviceId) }))
     }
 }
 

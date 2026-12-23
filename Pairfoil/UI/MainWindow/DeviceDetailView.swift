@@ -61,6 +61,15 @@ struct DeviceDetailView: View {
         section != .photos && DeviceAction.sendFiles.isAvailable(on: device)
     }
 
+    private var showsNotificationsBanner: Bool {
+        Permissions.shared.notifications == .off && !isNotificationsBannerDismissed
+    }
+
+    /// Where hidden notifications are listed, not over Files or Photos.
+    private var showsHiddenTextWarning: Bool {
+        [.overview, .notifications, .messages].contains(section) && device.showsHiddenTextWarning
+    }
+
     private var connectedContent: some View {
         Group {
             switch section {
@@ -77,13 +86,25 @@ struct DeviceDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Under the toolbar. A safe-area bar, not an inset: the toolbar's
         // scroll edge blur then still reaches the page's scroll view.
-        .modifier(TopBar(isShown: Permissions.shared.notifications == .off && !isNotificationsBannerDismissed) {
-            PermissionBanner(
-                systemImage: "bell.slash.fill",
-                message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
-                action: Permissions.shared.turnOnNotifications,
-                onDismiss: { isNotificationsBannerDismissed = true }
-            )
+        // One at a time, the Mac's own first.
+        .modifier(TopBar(isShown: showsNotificationsBanner || showsHiddenTextWarning) {
+            if showsNotificationsBanner {
+                PermissionBanner(
+                    systemImage: "bell.slash.fill",
+                    message: "Notifications are turned off for Pairfoil, so phone alerts and replies won't appear on this Mac.",
+                    action: Permissions.shared.turnOnNotifications,
+                    onDismiss: { isNotificationsBannerDismissed = true }
+                )
+            } else {
+                PermissionBanner(
+                    systemImage: "eye.slash.fill",
+                    message: "Android is hiding sign-in codes and other sensitive text from this Mac.",
+                    actionTitle: "Set Up",
+                    action: { HiddenTextWindow.shared.show(deviceId: device.id) },
+                    onNeverAgain: { NotificationPreferences.shared.setWarnsOfHiddenText(false, deviceId: device.id) },
+                    onDismiss: { NotificationPreferences.shared.dismissHiddenTextWarning(device.id) }
+                )
+            }
         })
         // Files dropped anywhere on a connected device's page are sent to it.
         .dropDestination(for: URL.self) { urls, _ in
@@ -135,7 +156,10 @@ private struct DropOverlay: View {
 struct PermissionBanner: View {
     let systemImage: String
     let message: LocalizedStringKey
+    var actionTitle: LocalizedStringKey = "Turn On…"
     let action: () -> Void
+    /// Shows Don't Show Again, for one that comes back after it's closed.
+    var onNeverAgain: (() -> Void)?
     /// Shows a close button; nil for a banner that can't be put away.
     var onDismiss: (() -> Void)?
 
@@ -147,7 +171,11 @@ struct PermissionBanner: View {
             Text(message)
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button("Turn On…", action: action)
+            if let onNeverAgain {
+                Button("Don't Show Again", action: onNeverAgain)
+                    .controlSize(.small)
+            }
+            Button(actionTitle, action: action)
                 .controlSize(.small)
             if let onDismiss {
                 Button("Hide", systemImage: "xmark", action: onDismiss)

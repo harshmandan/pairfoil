@@ -96,6 +96,7 @@ enum SettingsReset {
         if defaults == .standard {
             // Through their owners, which keep copies and reconnect.
             RecentPhotos.shared.setFolders(PhotoFolderChoice(), for: deviceId)
+            NotificationPreferences.shared.setWarnsOfHiddenText(true, deviceId: deviceId)
             // Only if changed: each change reconnects the phone's drive.
             let files = PhoneFilesController.shared
             if !files.showsInFinder(deviceId) { files.setShowsInFinder(true, for: deviceId) }

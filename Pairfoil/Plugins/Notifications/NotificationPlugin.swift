@@ -63,6 +63,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
     private static let pairRejectAction = "PAIRFOIL_PAIR_REJECT_ACTION"
     private static let copyCodeAction = "PAIRFOIL_COPY_CODE_ACTION"
     private static let markReadAction = "PAIRFOIL_MARK_READ_ACTION"
+    private static let showHiddenAction = "PAIRFOIL_SHOW_HIDDEN_ACTION"
     private let preferences: NotificationPreferences
 
     private func setupNotificationCategories() {
@@ -70,6 +71,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
                                                   textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Type a reply..."))
         let copyCode = UNNotificationAction(identifier: Self.copyCodeAction, title: String(localized: "Copy Code"), options: [])
         let markRead = UNNotificationAction(identifier: Self.markReadAction, title: String(localized: "Mark as Read"), options: [])
+        // In front: it opens the window that sets it up.
+        let showHidden = UNNotificationAction(identifier: Self.showHiddenAction, title: PhoneNotification.showHiddenTitle,
+                                              options: [.foreground])
         func category(_ id: String, _ actions: [UNNotificationAction],
                       options: UNNotificationCategoryOptions = []) -> UNNotificationCategory {
             UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: options)
@@ -89,6 +93,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             category(Self.codeReplyCategory, [copyCode], options: .customDismissAction),
             // A text that can't be answered, such as a business's.
             category(Self.textCategory, [markRead], options: .customDismissAction),
+            // Android hid what it says.
+            category(Self.hiddenCategory, [showHidden], options: .customDismissAction),
             category("PAIRFOIL_PAIR_REQUEST_CATEGORY", [
                 UNNotificationAction(identifier: Self.pairAcceptAction, title: String(localized: "Accept"), options: [.foreground]),
                 UNNotificationAction(identifier: Self.pairRejectAction, title: String(localized: "Reject"), options: [.destructive])
@@ -121,9 +127,13 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
 
     nonisolated static let textCategory = "PAIRFOIL_TEXT_CATEGORY"
 
+    nonisolated static let hiddenCategory = "PAIRFOIL_HIDDEN_CATEGORY"
+
     /// `isText`: a text message whose conversation can be marked read.
-    nonisolated static func category(hasCode: Bool, hasReply: Bool, isText: Bool) -> String {
-        switch (hasCode, hasReply) {
+    /// `isHidden`: Android hid the text, so there's nothing to reply to yet.
+    nonisolated static func category(hasCode: Bool, hasReply: Bool, isText: Bool, isHidden: Bool = false) -> String {
+        if isHidden, !hasCode { return hiddenCategory }
+        return switch (hasCode, hasReply) {
         case (false, false): isText ? textCategory : plainCategory
         case (false, true): replyCategory
         case (true, false): codeCategory
@@ -475,6 +485,9 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             // are listed but never alert.
             silent = !alerts || preferences.isMuted(item) || preferences.isFiltered(item)
         }
+        if item.isRedacted, previous?.isRedacted != true {
+            preferences.noteHiddenNotification(deviceId, isNew: !packet.bool(for: "silent"))
+        }
         list.removeAll { $0.id == notifId }
         list.insert(item, at: 0)
         list.sort { $0.date > $1.date }
@@ -672,7 +685,7 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         guard quietly || !PauseState.isPaused() else { return }
         let content = UNMutableNotificationContent()
         content.title = item.title.isEmpty ? item.appName : "\(item.appName): \(item.title)"
-        content.body = item.text
+        content.body = item.shownText
         content.sound = quietly ? nil : NotificationPreferences.notificationSound(for: preferences.sound)
         if quietly { content.interruptionLevel = .passive }
         // A chat's banners stack together in Notification Center.
@@ -680,7 +693,8 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
         content.categoryIdentifier = Self.category(
             hasCode: item.code != nil, hasReply: item.replyId != nil,
             isText: SMSNotificationMatcher.isSMSApp(appName: item.appName, notificationId: item.id)
-                && hasConversations?(item.deviceId) == true)
+                && hasConversations?(item.deviceId) == true,
+            isHidden: item.isRedacted)
         content.userInfo = [
             "deviceId": item.deviceId,
             "notifId": item.id,
@@ -809,6 +823,11 @@ final class NotificationPlugin: NSObject, ObservableObject, PairfoilPlugin, UNUs
             if let code = userInfo["code"] as? String, !code.isEmpty {
                 Self.copyToPasteboard(code)
             }
+            return
+        }
+
+        if response.actionIdentifier == Self.showHiddenAction {
+            if let deviceId = userInfo["deviceId"] as? String { HiddenTextWindow.shared.show(deviceId: deviceId) }
             return
         }
 

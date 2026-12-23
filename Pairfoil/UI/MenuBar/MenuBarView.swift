@@ -177,6 +177,7 @@ struct MenuBarView: View {
     /// The sections under the separator, each only when it has something.
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
+        HiddenTextMenuWarnings(devices: scope.devices, menu: menu)
         PopoverMessagesSection(scope: scope, menu: menu)
         PopoverNotificationsSection(scope: scope, menu: menu)
         ForEach(scope.devices) { device in

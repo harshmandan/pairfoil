@@ -238,6 +238,7 @@ struct GlassMenuStack: View, Equatable {
 
     @ViewBuilder
     private func sections(_ scope: PopoverScope, photosOf photosDevice: DeviceViewModel?) -> some View {
+        HiddenTextMenuWarnings(devices: scope.devices, menu: menu)
         GlassMessagesSection(scope: scope, menu: menu)
         GlassNotificationsSection(scope: scope, menu: menu)
         // The count, not the transfer: that changes many times a second, and
@@ -447,7 +448,7 @@ struct GlassNotificationsSection: View {
             id: "notification-\(item.id)",
             title: item.displayTitle,
             subject: item.groupName,
-            text: item.text,
+            text: item.shownText,
             date: item.date,
             chip: scope.chip(for: device.id),
             avatar: GlassMenuFeed.avatar(for: item, glyph: icon.glyph, picture: icon.picture),

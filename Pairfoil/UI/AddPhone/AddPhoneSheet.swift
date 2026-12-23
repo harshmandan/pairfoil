@@ -206,14 +206,38 @@ struct AddPhoneSheet: View {
 
     private func donePage(_ id: String) -> some View {
         let name = device(id)?.name ?? String(localized: "Your phone")
-        return header(
-            Text("\(name) Is Paired"),
-            Text("Its notifications, texts and files now come to this Mac whenever it’s nearby.")
-        ) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 56))
-                .symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .green)
+        return VStack(spacing: 24) {
+            header(
+                Text("\(name) Is Paired"),
+                Text("Its notifications, texts and files now come to this Mac whenever it’s nearby.")
+            ) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 56))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .green)
+            }
+            // Offered here, before the first code comes through hidden.
+            GroupBox {
+                HStack(spacing: 12) {
+                    Image(systemName: "eye.slash")
+                        .font(.title3)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Want sign-in codes on this Mac?")
+                        Text("Android 15 and later hide them. Pairfoil can change that. You need a USB cable.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Set Up") {
+                        finish(showing: id)
+                        HiddenTextWindow.shared.show(deviceId: id)
+                    }
+                }
+                .padding(6)
+            }
         }
         .padding(.top, 24)
     }

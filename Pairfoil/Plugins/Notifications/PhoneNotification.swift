@@ -45,6 +45,12 @@ nonisolated struct PhoneNotification: Identifiable, Hashable, Sendable {
     /// Android 15 replaced the text with "Sensitive notification content hidden".
     var isRedacted = false
 
+    /// In place of a hidden notification's text, and its banner's button.
+    static let hiddenText = String(localized: "Android hid this notification's text")
+    static let showHiddenTitle = String(localized: "Show Text")
+    /// The text as a list or a banner shows it.
+    var shownText: String { isRedacted ? Self.hiddenText : text }
+
     struct ConversationLine: Hashable, Sendable {
         let sender: String
         let content: String

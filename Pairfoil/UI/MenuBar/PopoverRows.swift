@@ -194,7 +194,7 @@ struct PopoverNotificationRow: View {
     private var showsDismiss: Bool { showsHover && item.isDismissable && !(isReplying?.wrappedValue ?? false) }
 
     private var subtitle: String {
-        [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.text]
+        [item.title.isEmpty ? nil : item.appName, item.text.isEmpty ? nil : item.shownText]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

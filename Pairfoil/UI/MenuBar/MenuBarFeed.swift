@@ -72,7 +72,7 @@ enum MenuBarFeed {
                     if let code = note.code, codes[threadId] == nil { codes[threadId] = code }
                     continue
                 }
-                let preview = MenuBarMessages.preview(sender: note.title, snippet: note.text, unreadCount: 1,
+                let preview = MenuBarMessages.preview(sender: note.title, snippet: note.shownText, unreadCount: 1,
                                                       hidesPreviews: hidesPreviews)
                 items.append(MessageItem(deviceId: device.id, source: .notification(note), title: preview.title,
                                          snippet: preview.snippet, date: note.date, isUnread: true,

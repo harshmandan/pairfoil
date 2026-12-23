@@ -21,6 +21,7 @@ final class NotificationPreferences {
     static let soundKey = "pairfoil_notification_sound"
     static let mutedKey = "pairfoil_muted_notification_apps"
     static let filtersKey = "pairfoil_notification_filters"
+    static let hiddenTextKey = "pairfoil_hidden_notification_text"
     /// Where macOS keeps the sounds offered in System Settings › Sound.
     nonisolated static let systemSoundsDirectory = URL(fileURLWithPath: "/System/Library/Sounds")
 
@@ -56,6 +57,21 @@ final class NotificationPreferences {
         didSet { defaults.set(try? JSONEncoder().encode(filters), forKey: Self.filtersKey) }
     }
 
+    /// What's known about text Android hides, by device ID.
+    struct HiddenText: Codable, Equatable, Sendable {
+        /// Whether KDE Connect may read it; nil until something says.
+        var isAllowed: Bool?
+        /// Off after Don't Show Again.
+        var warns = true
+    }
+
+    private(set) var hiddenText: [String: HiddenText] {
+        didSet { defaults.set(try? JSONEncoder().encode(hiddenText), forKey: Self.hiddenTextKey) }
+    }
+    /// Phones whose warning was closed, until another notification comes
+    /// hidden.
+    private var dismissedHiddenText = Set<String>()
+
     /// Tests pass their own defaults so they never touch the real settings.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -64,6 +80,8 @@ final class NotificationPreferences {
             .flatMap { try? JSONDecoder().decode([String: [MutedApp]].self, from: $0) } ?? [:]
         filters = defaults.data(forKey: Self.filtersKey)
             .flatMap { try? JSONDecoder().decode([String: [NotificationFilterRule]].self, from: $0) } ?? [:]
+        hiddenText = defaults.data(forKey: Self.hiddenTextKey)
+            .flatMap { try? JSONDecoder().decode([String: HiddenText].self, from: $0) } ?? [:]
     }
 
     // MARK: - Sound
@@ -165,9 +183,42 @@ final class NotificationPreferences {
         if filters[deviceId]?.isEmpty == true { filters[deviceId] = nil }
     }
 
+    // MARK: - Text Android hides
+
+    /// Whether to say that Android hid something, on this phone.
+    func warnsOfHiddenText(_ deviceId: String) -> Bool { hiddenText[deviceId]?.warns ?? true }
+
+    func setWarnsOfHiddenText(_ warns: Bool, deviceId: String) {
+        if warnsOfHiddenText(deviceId) != warns { hiddenText[deviceId, default: HiddenText()].warns = warns }
+        if warns { dismissedHiddenText.remove(deviceId) }
+    }
+
+    /// The warning in the window and the menus, while a hidden notification
+    /// is listed.
+    func showsHiddenTextWarning(_ deviceId: String) -> Bool {
+        warnsOfHiddenText(deviceId) && !dismissedHiddenText.contains(deviceId)
+    }
+
+    func dismissHiddenTextWarning(_ deviceId: String) { dismissedHiddenText.insert(deviceId) }
+
+    /// A notification came hidden. `isNew`: not one the phone sends again
+    /// after reconnecting, which would bring back a warning just closed.
+    func noteHiddenNotification(_ deviceId: String, isNew: Bool) {
+        setHiddenTextAllowed(false, deviceId: deviceId)
+        if isNew { dismissedHiddenText.remove(deviceId) }
+    }
+
+    func setHiddenTextAllowed(_ isAllowed: Bool, deviceId: String) {
+        if hiddenText[deviceId]?.isAllowed != isAllowed {
+            hiddenText[deviceId, default: HiddenText()].isAllowed = isAllowed
+        }
+    }
+
     /// The device was unpaired; what was muted and filtered for it goes too.
     func forget(deviceId: String) {
         if muted[deviceId] != nil { muted[deviceId] = nil }
         if filters[deviceId] != nil { filters[deviceId] = nil }
+        if hiddenText[deviceId] != nil { hiddenText[deviceId] = nil }
+        dismissedHiddenText.remove(deviceId)
     }
 }

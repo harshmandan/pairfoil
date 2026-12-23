@@ -65,7 +65,7 @@ Plugin folder names are KDE's, in UpperCamelCase:
 | `Mousepad/` | `plugins/mousepad` | |
 | `MprisControl/` | `plugins/mpriscontrol` | the phone controls what plays on the Mac |
 | `MprisRemote/` | `plugins/mprisremote` | the Mac controls what plays on the phone |
-| `Notifications/` | `plugins/notifications` | |
+| `Notifications/` | `plugins/notifications` | `HiddenTextAccess` lets KDE Connect read text Android 15 hides (and texts with codes, on Android 17), over adb, from the window in `UI/Notifications/HiddenTextWindow.swift` |
 | `Ping/` | `plugins/ping` | |
 | `Presenter/` | `plugins/presenter` | |
 | `RemoteControl/` | `plugins/remotecontrol` | moves the phone's pointer through KDE Connect's mouse receiver there; the panel is `UI/Remote/` |

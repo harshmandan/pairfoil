@@ -307,8 +307,82 @@ import ScreenCaptureKit
                 try await render(AddPhoneSheet(appModel: model, initialFlow: flow), size: CGSize(width: 500, height: 480),
                                  dark: dark, titled: false, to: dir.appendingPathComponent("catalogue-addphone-\(name)-\(look).png"))
             }
+            try await renderHiddenText(dark: dark, to: dir)
             try await render(MainWindowView(appModel: .mockEmpty()), size: CGSize(width: 1100, height: 760), dark: dark,
                              to: dir.appendingPathComponent("catalogue-addphone-5-first-run-\(look).png"))
+        }
+    }
+
+    /// Only the captures about notifications Android hides.
+    @Test(.enabled(if: outputDirectory != nil))
+    func renderHiddenTextScreens() async throws {
+        let dir = URL(fileURLWithPath: Self.outputDirectory!)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for dark in [false, true] {
+            try await renderHiddenText(dark: dark, to: dir)
+            let phone = PairedDevice(deviceId: "mock_phone", deviceName: "Pixel 9 Pro", deviceType: .phone, certificateFingerprint: "")
+            try await render(DeviceSettingsPage(viewModel: .mock(), device: phone, back: {}), size: CGSize(width: 600, height: 1100),
+                             dark: dark, to: dir.appendingPathComponent("catalogue-hidden-settings-\(dark ? "dark" : "light").png"))
+            try await render(AddPhoneSheet(appModel: .mock(), initialFlow: AddPhoneFlow(pairedIds: [], nearbyCount: 1)),
+                             size: CGSize(width: 500, height: 480), dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-addphone-4-done-\(dark ? "dark" : "light").png"))
+        }
+    }
+
+    /// The setup window at each step, and a hidden notification and text in
+    /// the window and both menus, under the warning.
+    private func renderHiddenText(dark: Bool, to dir: URL) async throws {
+        let look = dark ? "dark" : "light"
+        let pixel = HiddenTextAccess.Phone(serial: "demo", name: "Pixel 9 Pro")
+        let stages: [(String, HiddenTextFixer.Stage)] = [
+            ("1-needs-adb", .needsADB),
+            ("2-needs-phone", .needsPhone),
+            ("3-needs-debugging", .needsDebugging(name: pixel.name)),
+            ("4-needs-approval", .needsApproval(pixel)),
+            ("4b-needs-reconnect", .needsReconnect(name: pixel.name)),
+            ("5-ready", .ready(pixel, isAllowed: false)),
+            ("5b-already-allowed", .ready(pixel, isAllowed: true)),
+            ("6-working", .working(pixel)),
+            ("7-failed", .failed(pixel, HiddenTextError.blockedByPhone.localizedDescription)),
+            ("8-done", .done(pixel, isAllowed: true)),
+        ]
+        for (name, stage) in stages {
+            let view = HiddenTextSetupView(fixer: HiddenTextFixer(showing: stage)) {}
+            try await render(view, size: NSHostingView(rootView: view).fittingSize, dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-hidden-\(name)-\(look).png"))
+        }
+
+        func model() -> PairfoilAppModel {
+            let phone = DeviceViewModel.mockConnectedPhone()
+            for (id, app) in [("h1", "Bank"), ("h2", "Messages")] {
+                var note = PhoneNotification(id: id, deviceId: phone.id, appName: app, title: "Northwind",
+                                             text: "Sensitive notification content hidden", date: .now,
+                                             replyId: nil, isDismissable: true)
+                note.isRedacted = true
+                phone.notifications.insert(note, at: 0)
+            }
+            let model = PairfoilAppModel.mockEmpty()
+            model.connectedDevices = [phone]
+            model.devicesChanged()
+            model.recountWaiting()
+            return model
+        }
+        for section in [DeviceSection.overview, .notifications] {
+            let window = model()
+            window.selectedDeviceId = "mock_phone"
+            try await render(MainWindowView(appModel: window, initialSection: section), size: CGSize(width: 1100, height: 720),
+                             dark: dark, to: dir.appendingPathComponent("catalogue-hidden-window-\(section.rawValue)-\(look).png"))
+        }
+        do {
+            let glass = GlassMenuRoot(menu: .shown(model()), state: GlassMenuState(), scrolls: false)
+            try await render(GlassMenuCapture(menu: glass, dark: dark), size: GlassMenuCapture.size(of: glass, dark: dark),
+                             dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-hidden-glass-\(look).png"))
+            let classic = MenuBarView(menu: .shown(model()))
+                .defaultAppStorage(GlassMenuCapture<EmptyView>.store)
+            try await render(MenuCapture(menu: classic, dark: dark), size: MenuCapture.size(of: classic, dark: dark),
+                             dark: dark, titled: false,
+                             to: dir.appendingPathComponent("catalogue-hidden-classic-\(look).png"))
         }
     }
 

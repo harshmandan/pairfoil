@@ -103,7 +103,23 @@ actor ADBTransport: PhoneFileTransport {
     }()
 
     static var executable: String? {
-        searchPaths.first { FileManager.default.isExecutableFile(atPath: $0) }
+        let chosen = UserDefaults.standard.string(forKey: chosenPathKey)
+        return ([chosen].compactMap { $0 } + searchPaths).first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// Where the person said adb is, when they downloaded it from Google
+    /// rather than installing it.
+    static let chosenPathKey = "pairfoil_adb_path"
+
+    /// adb in what the person picked: the tool, or the folder it came in.
+    static func executable(in picked: URL) -> String? {
+        [picked, picked.appendingPathComponent("adb"), picked.appendingPathComponent("platform-tools/adb")]
+            .first { url in
+                var isFolder: ObjCBool = false
+                return url.lastPathComponent == "adb"
+                    && FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && !isFolder.boolValue
+                    && FileManager.default.isExecutableFile(atPath: url.path)
+            }?.path
     }
 
     let address: String
